@@ -49,10 +49,17 @@ import {
   pickAndScanMedia,
   pickDirectory,
 } from '../lib/desktop/media';
-import { getStorageOverview, inspectPaths, revealPath } from '../lib/desktop/api';
+import {
+  enqueueTransferJob,
+  getStorageOverview,
+  inspectPaths,
+  revealPath,
+  startTransferQueue,
+} from '../lib/desktop/api';
 import type { StorageOverview } from '../lib/desktop/api';
 import { isDesktop } from '../lib/desktop/tauri';
 import type { NativeScanResult, PathStatus, SystemDriveInfo } from '../lib/desktop/types';
+import { TransferQueuePanel } from './TransferQueuePanel';
 
 interface DrivesWorkspaceProps {
   drives: StorageDrive[];
@@ -124,6 +131,7 @@ export function DrivesWorkspace({
     file: string;
   } | null>(null);
   const [transferFeedback, setTransferFeedback] = useState<string | null>(null);
+  const [queueRefreshTick, setQueueRefreshTick] = useState(0);
   const [sourceStatus, setSourceStatus] = useState<Record<string, PathStatus>>({});
 
   const [showScriptPanel, setShowScriptPanel] = useState(false);
@@ -512,6 +520,35 @@ export function DrivesWorkspace({
     setTransferringId(item.id);
     setTransferProgress({ pct: 0, file: 'آماده‌سازی...' });
     setTransferFeedback(null);
+
+    // نسخه دسکتاپ: کار واقعی در صف پایدار Rust/SQLite ثبت و شروع می‌شود؛
+    // وضعیت «منتقل شد» را فقط ثبت نهایی موفق Backend تغییر می‌دهد.
+    if (isDesktop() && plan.drive) {
+      try {
+        const job = await enqueueTransferJob({
+          mediaId: item.id,
+          driveId: plan.drive.id,
+          deleteSource: deleteFromSource,
+          sourcePath: item.sourcePath ?? null,
+          priority: 0,
+        });
+        await startTransferQueue();
+        setQueueRefreshTick((tick) => tick + 1);
+        setTransferFeedback(
+          `«${item.title}» به صف انتقال واقعی اضافه شد (${job.filesTotal} فایل، ${formatFileSize(
+            job.totalBytes
+          )}). پیشرفت و کنترل‌ها در «صف واقعی انتقال» است.`
+        );
+      } catch (error) {
+        setTransferFeedback(
+          error instanceof Error ? error.message : 'افزودن کار به صف انتقال ناموفق بود.'
+        );
+      } finally {
+        setTransferringId(null);
+        setTransferProgress(null);
+      }
+      return;
+    }
 
     const res = await executeBrowserDriveTransfer({
       item,
@@ -1035,6 +1072,41 @@ export function DrivesWorkspace({
             </button>
           </div>
         </div>
+
+        {/* Real Persistent Transfer Queue (Rust/SQLite) */}
+        <TransferQueuePanel
+          refreshSignal={queueRefreshTick}
+          onJobCompleted={(job) => {
+            if (job.state !== 'completed') return;
+            onBatchUpdateLibrary((prev) =>
+              prev.map((existing) => {
+                if (existing.id !== job.mediaId) return existing;
+                const separator = job.destinationRoot.includes('\\') ? '\\' : '/';
+                const primaryName = existing.mediaFiles?.primaryFileName;
+                return {
+                  ...existing,
+                  driveId: job.driveId,
+                  targetFolderPath: job.destinationRoot,
+                  organizationStatus: 'moved',
+                  sourcePath: job.mode === 'move' ? null : existing.sourcePath,
+                  mediaFiles: {
+                    ...existing.mediaFiles,
+                    sourcePathHint:
+                      job.mode === 'move'
+                        ? undefined
+                        : existing.mediaFiles?.sourcePathHint,
+                    primaryFilePath: primaryName
+                      ? `${job.destinationRoot}${separator}${primaryName}`
+                      : existing.mediaFiles?.primaryFilePath,
+                  },
+                };
+              })
+            );
+            setTransferFeedback(
+              `«${job.title || job.mediaId}» با تأیید کامل در «${job.destinationRoot}» ثبت شد.`
+            );
+          }}
+        />
 
         {/* Filter Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-2 bg-[#101217]">

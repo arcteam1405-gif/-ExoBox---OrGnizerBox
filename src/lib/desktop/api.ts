@@ -652,6 +652,125 @@ export interface StoragePlanResult {
   destinations: StorageDestinationEvaluation[];
 }
 
+export interface TransferJobView {
+  id: string;
+  mediaId: string;
+  title: string;
+  driveId: string;
+  mode: string;
+  priority: number;
+  state: string;
+  message: string;
+  error: string;
+  sourcePath: string;
+  destinationRoot: string;
+  diskKey: string;
+  currentFile: string;
+  totalBytes: number;
+  copiedBytes: number;
+  remainingBytes: number;
+  percent: number;
+  speedBps: number;
+  etaSeconds: number;
+  filesTotal: number;
+  filesDone: number;
+  filesFailed: number;
+  filesSkipped: number;
+  attempts: number;
+  finalized: boolean;
+  createdAt: number;
+  updatedAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+function requireDesktopTransfer(): void {
+  if (!isDesktop()) {
+    throw new Error('صف انتقال فقط در نسخه دسکتاپ در دسترس است.');
+  }
+}
+
+/** افزودن کار انتقال واقعی به صف (اعتبارسنجی مسیر/مقصد/فضا در Backend). */
+export async function enqueueTransferJob(params: {
+  mediaId: string;
+  driveId: string;
+  deleteSource: boolean;
+  sourcePath?: string | null;
+  priority?: number;
+}): Promise<TransferJobView> {
+  requireDesktopTransfer();
+  return invokeCommand<TransferJobView>('enqueue_transfer_job', {
+    mediaId: params.mediaId,
+    driveId: params.driveId,
+    deleteSource: params.deleteSource,
+    sourcePath: params.sourcePath ?? null,
+    priority: params.priority ?? 0,
+  });
+}
+
+export async function listTransferJobs(): Promise<TransferJobView[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<TransferJobView[]>('list_transfer_jobs');
+}
+
+export async function startTransferQueue(): Promise<void> {
+  requireDesktopTransfer();
+  await invokeCommand<void>('start_transfer_queue');
+}
+
+export async function pauseTransferQueue(): Promise<void> {
+  requireDesktopTransfer();
+  await invokeCommand<void>('pause_transfer_queue');
+}
+
+export async function pauseTransferJob(jobId: string): Promise<void> {
+  requireDesktopTransfer();
+  await invokeCommand<void>('pause_transfer_job', { jobId });
+}
+
+export async function resumeTransferJob(jobId: string): Promise<void> {
+  requireDesktopTransfer();
+  await invokeCommand<void>('resume_transfer_job', { jobId });
+}
+
+export async function skipTransferCurrentFile(jobId: string): Promise<void> {
+  requireDesktopTransfer();
+  await invokeCommand<void>('skip_transfer_current_file', { jobId });
+}
+
+export async function skipTransferJob(jobId: string): Promise<void> {
+  requireDesktopTransfer();
+  await invokeCommand<void>('skip_transfer_job', { jobId });
+}
+
+export async function cancelTransferJob(jobId: string): Promise<void> {
+  requireDesktopTransfer();
+  await invokeCommand<void>('cancel_transfer_job', { jobId });
+}
+
+export async function retryTransferJob(jobId: string): Promise<void> {
+  requireDesktopTransfer();
+  await invokeCommand<void>('retry_transfer_job', { jobId });
+}
+
+export async function retryFailedTransferFiles(jobId: string): Promise<number> {
+  requireDesktopTransfer();
+  return invokeCommand<number>('retry_failed_transfer_files', { jobId });
+}
+
+export async function clearCompletedTransferJobs(): Promise<number> {
+  requireDesktopTransfer();
+  return invokeCommand<number>('clear_completed_transfer_jobs');
+}
+
+export async function setTransferJobPriority(
+  jobId: string,
+  priority: number
+): Promise<void> {
+  requireDesktopTransfer();
+  await invokeCommand<void>('set_transfer_job_priority', { jobId, priority });
+}
+
 /** پیش‌نمایش انتخاب مقصد (فقط خواندنی؛ رزرو یا انتقالی ایجاد نمی‌کند). */
 export async function computeStoragePlan(
   mediaId: string,

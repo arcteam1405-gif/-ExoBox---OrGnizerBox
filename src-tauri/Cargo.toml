@@ -37,6 +37,7 @@ sha2 = "0.10"
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
+transfer-engine = { package = "exobox-transfer-engine", path = "transfer_engine" }
 
 [profile.release]
 panic = "abort"

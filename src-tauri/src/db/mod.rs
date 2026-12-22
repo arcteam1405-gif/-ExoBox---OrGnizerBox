@@ -71,6 +71,9 @@ pub async fn init(app_data_dir: &Path) -> Result<SqlitePool, String> {
     .await
     .map_err(|e| format!("ساخت جدول‌های ذخیره‌سازی ناموفق بود: {e}"))?;
 
+    // نسخه 1.2.0 (نشست تکمیل موتور انتقال): جدول‌های صف واقعی انتقال.
+    transfer_engine::schema::ensure(&pool).await?;
+
     for (column, definition) in [
         ("volume_guid", "volume_guid TEXT"),
         ("volume_serial", "volume_serial TEXT"),

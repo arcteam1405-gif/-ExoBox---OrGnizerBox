@@ -17,7 +17,7 @@ use std::sync::RwLock;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{TrayIconBuilder, TrayIconEvent},
-    Manager, Runtime, WindowEvent,
+    Emitter, Manager, Runtime, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
@@ -125,6 +125,21 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
         .build()
         .map_err(|error| format!("ساخت کلاینت HTTP ناموفق بود: {error}"))?;
 
+    // موتور صف واقعی انتقال: ثبت‌کننده نهایی به پایگاه‌داده آرشیو/پوشه جانبی وصل می‌شود.
+    let transfer_engine = std::sync::Arc::new(transfer_engine::TransferEngine::new(
+        pool.clone(),
+        transfer_engine::EngineConfig::default(),
+    ));
+    let finalizer_app = app.handle().clone();
+    let finalizer = move |ctx: transfer_engine::FinalizeContext| -> transfer_engine::FinalizeFuture {
+        let app_handle = finalizer_app.clone();
+        Box::pin(async move {
+            let state = app_handle.state::<AppState>();
+            commands::mover::finalize_queue_job(&state, &app_handle, &ctx).await
+        })
+    };
+    transfer_engine.set_finalizer(std::sync::Arc::new(finalizer));
+
     app.manage(AppState {
         pool,
         app_dir,
@@ -134,6 +149,41 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
         extension: std::sync::Mutex::new(None),
         enrich_cache: RwLock::new(std::collections::HashMap::new()),
         f2m_pid: std::sync::Mutex::new(None),
+        transfer: transfer_engine.clone(),
+    });
+
+    // رویدادهای صف انتقال به رابط کاربری فرستاده می‌شوند.
+    let mut transfer_events = transfer_engine.subscribe();
+    let event_app = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match transfer_events.recv().await {
+                Ok(event) => {
+                    let _ = event_app.emit("transfer-queue", &event);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+    });
+
+    // بازیابی کارهای نیمه‌تمام پس از قطع/بسته شدن قبلی برنامه و شروع زمان‌بند.
+    let engine_for_start = transfer_engine.clone();
+    tauri::async_runtime::spawn(async move {
+        match engine_for_start.recover().await {
+            Ok(report) => {
+                if report.interrupted_jobs > 0 || !report.leftover_temp_files.is_empty() {
+                    eprintln!(
+                        "[transfer-queue] recovery: {} interrupted jobs, {} verified files kept, {} leftover temp files kept",
+                        report.interrupted_jobs,
+                        report.verified_files_kept,
+                        report.leftover_temp_files.len()
+                    );
+                }
+            }
+            Err(error) => eprintln!("[transfer-queue] recovery failed: {error}"),
+        }
+        engine_for_start.start();
     });
 
     // پل افزونه مرورگر همان ابتدا بالا می‌آید تا داده سایت‌ها از دست نرود.
@@ -278,6 +328,20 @@ pub fn run() {
             commands::drives::reserve_storage_job,
             commands::drives::cancel_storage_job,
             commands::drives::list_storage_jobs,
+            // صف واقعی انتقال (پایدار، قابل بازیابی، هم‌زمانی بر اساس دیسک فیزیکی)
+            commands::transfer_queue::enqueue_transfer_job,
+            commands::transfer_queue::list_transfer_jobs,
+            commands::transfer_queue::start_transfer_queue,
+            commands::transfer_queue::pause_transfer_queue,
+            commands::transfer_queue::pause_transfer_job,
+            commands::transfer_queue::resume_transfer_job,
+            commands::transfer_queue::skip_transfer_current_file,
+            commands::transfer_queue::skip_transfer_job,
+            commands::transfer_queue::cancel_transfer_job,
+            commands::transfer_queue::retry_transfer_job,
+            commands::transfer_queue::retry_failed_transfer_files,
+            commands::transfer_queue::clear_completed_transfer_jobs,
+            commands::transfer_queue::set_transfer_job_priority,
             commands::drives::save_drive_config,
             commands::drives::delete_drive,
             commands::drives::compute_routing_plan,
