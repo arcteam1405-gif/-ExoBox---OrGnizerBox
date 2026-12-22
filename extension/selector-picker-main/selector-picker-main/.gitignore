@@ -1,0 +1,39 @@
+# Node
+node_modules/
+npm-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+package-lock.json
+
+# Python (icon tooling)
+__pycache__/
+*.py[cod]
+
+# Packaged extension artifacts
+*.zip
+*.crx
+*.pem
+web-ext-artifacts/
+dist/
+
+# Editors / IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# AI agent files — keep local only
+AGENTS.md
+CLAUDE.md
+.claude/
+.cursor/
+.aider*
+
+# Local secrets / scratch
+.env
+.env.*
+scratch/

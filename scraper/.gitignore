@@ -1,0 +1,11 @@
+# Runtime output (JSON library, images, trailers, captcha images, logs)
+output/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets
+.env

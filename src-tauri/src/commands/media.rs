@@ -1,0 +1,1139 @@
+//! CRUD آرشیو و جستجوی فیلترشده در SQLite.
+//!
+//! پایگاه‌داده منبع حقیقت است: رابط کاربری کل آرشیو را می‌خواند و پس از هر تغییر
+//! با `save_library` در یک تراکنش اتمیک ذخیره می‌کند.
+
+use std::collections::{HashMap, HashSet};
+
+use sqlx::sqlite::SqliteRow;
+use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
+use uuid::Uuid;
+
+use crate::models::*;
+use crate::state::{db_error, AppState};
+
+fn s(row: &SqliteRow, name: &str) -> String {
+    row.try_get::<String, _>(name).unwrap_or_default()
+}
+
+fn os(row: &SqliteRow, name: &str) -> Option<String> {
+    row.try_get::<Option<String>, _>(name).ok().flatten()
+}
+
+fn i(row: &SqliteRow, name: &str) -> i64 {
+    row.try_get::<i64, _>(name).unwrap_or(0)
+}
+
+fn oi(row: &SqliteRow, name: &str) -> Option<i64> {
+    row.try_get::<Option<i64>, _>(name).ok().flatten()
+}
+
+fn f(row: &SqliteRow, name: &str) -> f64 {
+    row.try_get::<f64, _>(name).unwrap_or(0.0)
+}
+
+fn json_vec<T: serde::de::DeserializeOwned>(raw: Option<String>) -> Vec<T> {
+    raw.and_then(|value| serde_json::from_str::<Vec<T>>(&value).ok())
+        .unwrap_or_default()
+}
+
+/// عنوان نرمال‌شده برای تطبیق قطعی: حروف کوچک، بدون علائم و فاصله اضافی.
+pub fn normalize_title(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut last_space = true;
+    for ch in value.chars() {
+        let lower = ch.to_lowercase().next().unwrap_or(ch);
+        let keep = lower.is_alphanumeric() || ('\u{0600}'..='\u{06FF}').contains(&lower);
+        if keep {
+            out.push(lower);
+            last_space = false;
+        } else if !last_space {
+            out.push(' ');
+            last_space = true;
+        }
+    }
+    out.trim().to_string()
+}
+
+fn is_series_like(item: &MediaItem) -> bool {
+    item.media_type == MediaType::Series
+        || (item.media_type == MediaType::Animation
+            && item.animation_format == Some(AnimationFormat::Series))
+}
+
+/// تعداد قسمت‌های ثبت‌شده از پوشه‌های فصل.
+pub fn recorded_episodes(item: &MediaItem) -> i64 {
+    item.seasons.iter().map(|season| season.episode_count as i64).sum()
+}
+
+/// اگر تعداد قسمت‌های ثبت‌شده از تعداد اعلام‌شده در متادیتا کمتر باشد،
+/// سریال ناقص است و باید در صف بازبینی بماند.
+pub fn missing_episodes(item: &MediaItem) -> bool {
+    let expected = item.episodes_count.unwrap_or(0);
+    is_series_like(item) && expected > 0 && recorded_episodes(item) < expected
+}
+
+/// آیا این دو رکورد واقعاً یک اثر هستند؟ (شناسه TMDb، مسیر، یا عنوان+سال+نوع)
+fn identity_matches(left: &MediaItem, right: &MediaItem) -> bool {
+    if let (Some(a), Some(b)) = (left.tmdb_id, right.tmdb_id) {
+        if a > 0 && a == b {
+            return true;
+        }
+    }
+
+    for (a, b) in [
+        (
+            left.target_folder_path.as_deref(),
+            right.target_folder_path.as_deref(),
+        ),
+        (left.source_path.as_deref(), right.source_path.as_deref()),
+    ] {
+        if let (Some(a), Some(b)) = (a, b) {
+            let a = a.trim_end_matches(['\\', '/']).to_lowercase();
+            let b = b.trim_end_matches(['\\', '/']).to_lowercase();
+            if !a.is_empty() && a == b {
+                return true;
+            }
+        }
+    }
+
+    let left_title = normalize_title(&left.title);
+    !left_title.is_empty()
+        && left_title == normalize_title(&right.title)
+        && left.media_type == right.media_type
+        && left.year.unwrap_or(0) == right.year.unwrap_or(0)
+}
+
+/// ادغام دو رکورد از یک اثر: فیلدهای خالی پر می‌شوند و مسیرهای واقعی روی دیسک
+/// هرگز با مقدار خالی یا قدیمی بازنویسی نمی‌شوند.
+fn merge_media(base: &MediaItem, incoming: &MediaItem) -> MediaItem {
+    let mut merged = incoming.clone();
+
+    let blank = |value: Option<&str>| value.map(str::trim).filter(|item| item.is_empty()).is_some()
+        || value.is_none();
+
+    if merged.title.trim().is_empty() {
+        merged.title = base.title.clone();
+    }
+    if blank(merged.original_title.as_deref()) {
+        merged.original_title = base.original_title.clone();
+    }
+    if merged.year.is_none() {
+        merged.year = base.year;
+    }
+    if merged.rating <= 0.0 {
+        merged.rating = base.rating;
+    }
+    if merged.runtime.is_none() {
+        merged.runtime = base.runtime;
+    }
+    if merged.seasons_count.is_none() {
+        merged.seasons_count = base.seasons_count;
+    }
+    if merged.episodes_count.is_none() {
+        merged.episodes_count = base.episodes_count;
+    }
+    if merged.director.trim().is_empty() {
+        merged.director = base.director.clone();
+    }
+    if merged.cast.is_empty() {
+        merged.cast = base.cast.clone();
+    }
+    if merged.genres.is_empty() {
+        merged.genres = base.genres.clone();
+    }
+    if merged.countries.is_empty() {
+        merged.countries = base.countries.clone();
+    }
+    if merged.overview.trim().is_empty() {
+        merged.overview = base.overview.clone();
+    }
+    if merged.poster_url.trim().is_empty() {
+        merged.poster_url = base.poster_url.clone();
+    }
+    if blank(merged.backdrop_url.as_deref()) {
+        merged.backdrop_url = base.backdrop_url.clone();
+    }
+    if merged.trailer_url.trim().is_empty() {
+        merged.trailer_url = base.trailer_url.clone();
+    }
+    if blank(merged.age_rating.as_deref()) {
+        merged.age_rating = base.age_rating.clone();
+    }
+    merged.is_kids = super::local_assets::resolve_kids(
+        merged.age_rating.as_deref(), merged.is_kids || base.is_kids,
+    );
+    if merged.tmdb_id.is_none() {
+        merged.tmdb_id = base.tmdb_id;
+    }
+
+    merged.target_folder_path = keep_path(
+        merged.target_folder_path.as_deref(),
+        base.target_folder_path.as_deref(),
+    );
+    merged.source_path = keep_path(merged.source_path.as_deref(), base.source_path.as_deref());
+
+    let base_meta = base.media_files.clone().unwrap_or_default();
+    let mut meta = merged.media_files.clone().unwrap_or_default();
+    meta.primary_file_path = keep_path(
+        meta.primary_file_path.as_deref(),
+        base_meta.primary_file_path.as_deref(),
+    );
+    meta.poster_path = keep_path(
+        meta.poster_path.as_deref(),
+        base_meta.poster_path.as_deref(),
+    );
+    meta.trailer_path = keep_path(
+        meta.trailer_path.as_deref(),
+        base_meta.trailer_path.as_deref(),
+    );
+    meta.metadata_path = keep_path(
+        meta.metadata_path.as_deref(),
+        base_meta.metadata_path.as_deref(),
+    );
+    meta.source_path_hint = keep_path(
+        meta.source_path_hint.as_deref(),
+        base_meta.source_path_hint.as_deref(),
+    );
+    if meta.primary_file_name.is_none() {
+        meta.primary_file_name = base_meta.primary_file_name.clone();
+    }
+    if meta.format.is_none() {
+        meta.format = base_meta.format.clone();
+    }
+    if meta.total_size_bytes.unwrap_or(0) == 0 {
+        meta.total_size_bytes = base_meta.total_size_bytes;
+    }
+    let has_meta = meta.primary_file_name.is_some()
+        || meta.total_size_bytes.unwrap_or(0) > 0
+        || meta.primary_file_path.is_some()
+        || meta.source_path_hint.is_some()
+        || meta.poster_path.is_some()
+        || meta.trailer_path.is_some()
+        || meta.metadata_path.is_some();
+    merged.media_files = if has_meta { Some(meta) } else { None };
+
+    let mut seasons = merged.seasons.clone();
+    for base_season in base.seasons.iter() {
+        if let Some(existing) = seasons
+            .iter_mut()
+            .find(|season| season.season_number == base_season.season_number)
+        {
+            existing.folder_path = keep_path(
+                existing.folder_path.as_deref(),
+                base_season.folder_path.as_deref(),
+            );
+            if existing.episode_count == 0 {
+                existing.episode_count = base_season.episode_count;
+            }
+            if existing.episode_files.is_none() {
+                existing.episode_files = base_season.episode_files.clone();
+            }
+            if existing.folder_name.is_none() {
+                existing.folder_name = base_season.folder_name.clone();
+            }
+        } else {
+            seasons.push(base_season.clone());
+        }
+    }
+    if !seasons.is_empty() {
+        seasons.sort_by_key(|season| season.season_number);
+        merged.seasons_count = Some(seasons.len() as i64);
+        merged.seasons = seasons;
+    }
+
+    let base_moved = base.organization_status.as_deref() == Some("moved")
+        && base
+            .target_folder_path
+            .as_deref()
+            .map(|path| std::path::Path::new(path.trim()).is_dir())
+            .unwrap_or(false);
+    if base_moved {
+        merged.organization_status = Some("moved".to_string());
+        if merged.target_folder_path.is_none() {
+            merged.target_folder_path = base.target_folder_path.clone();
+        }
+    }
+
+    merged.needs_review = merged.needs_review || missing_episodes(&merged);
+    merged
+}
+
+/// حذف تکراری‌ها: دو رکورد با یک هویت یکی می‌شوند و مسیرهای واقعی حفظ می‌شوند.
+fn dedupe_items(items: &[MediaItem], existing: &[MediaItem]) -> Vec<MediaItem> {
+    let mut result: Vec<MediaItem> = Vec::new();
+    for item in items {
+        if let Some(index) = result
+            .iter()
+            .position(|candidate| identity_matches(candidate, item))
+        {
+            let merged = merge_media(&result[index].clone(), item);
+            result[index] = merged;
+            continue;
+        }
+        if let Some(base) = existing
+            .iter()
+            .find(|candidate| candidate.id != item.id && identity_matches(candidate, item))
+        {
+            result.push(merge_media(base, item));
+            continue;
+        }
+        result.push(item.clone());
+    }
+    result
+}
+
+pub fn row_to_media(row: &SqliteRow) -> MediaItem {
+    let media_files = {
+        let format = os(row, "media_format");
+        let primary = os(row, "primary_file_name");
+        let total = i(row, "total_size_bytes").max(0) as u64;
+        let source = os(row, "source_path");
+        let primary_file_path = os(row, "primary_file_path");
+        let poster_path = os(row, "poster_path");
+        let trailer_path = os(row, "trailer_path");
+        let metadata_path = os(row, "metadata_path");
+        if format.is_none()
+            && primary.is_none()
+            && total == 0
+            && source.is_none()
+            && primary_file_path.is_none()
+            && poster_path.is_none()
+            && trailer_path.is_none()
+            && metadata_path.is_none()
+        {
+            None
+        } else {
+            Some(MediaFileMeta {
+                primary_file_name: primary,
+                total_size_bytes: Some(total),
+                format,
+                source_path_hint: source,
+                season_folders_count: None,
+                imported_at: Some(i(row, "created_at")),
+                primary_file_path,
+                poster_path,
+                trailer_path,
+                metadata_path,
+            })
+        }
+    };
+
+    MediaItem {
+        id: s(row, "id"),
+        media_type: MediaType::from_db(&s(row, "media_type")),
+        animation_format: os(row, "animation_format")
+            .and_then(|raw| AnimationFormat::from_db(&raw)),
+        title: s(row, "title"),
+        original_title: os(row, "original_title"),
+        year: oi(row, "year"),
+        rating: f(row, "rating"),
+        age_rating: os(row, "age_rating"),
+        is_kids: super::local_assets::resolve_kids(
+            os(row, "age_rating").as_deref(), i(row, "is_kids") != 0,
+        ),
+        needs_review: i(row, "needs_review") != 0,
+        runtime: oi(row, "runtime"),
+        seasons_count: oi(row, "seasons_count"),
+        episodes_count: oi(row, "episodes_count"),
+        seasons: Vec::new(),
+        director: s(row, "director"),
+        cast: Vec::new(),
+        genres: json_vec(os(row, "genres_json")),
+        countries: json_vec(os(row, "countries_json")),
+        overview: s(row, "overview"),
+        poster_url: s(row, "poster_url"),
+        backdrop_url: os(row, "backdrop_url"),
+        trailer_url: s(row, "trailer_url"),
+        folder_name: os(row, "folder_name"),
+        source_html_name: os(row, "source_html_name"),
+        media_files,
+        source_path: os(row, "source_path"),
+        drive_id: os(row, "drive_id"),
+        target_folder_path: os(row, "target_folder_path"),
+        organization_status: Some(s(row, "organization_status")),
+        tmdb_id: oi(row, "tmdb_id"),
+        custom_order: i(row, "custom_order"),
+        notes: os(row, "notes"),
+        created_at: i(row, "created_at"),
+    }
+}
+
+pub(crate) async fn attach_relations(pool: &SqlitePool, items: &mut [MediaItem]) -> Result<(), String> {
+    let mut seasons_by_media: HashMap<String, Vec<SeasonInfo>> = HashMap::new();
+    let season_rows = sqlx::query(
+        "SELECT media_id, season_number, episode_count, folder_name, episode_files_json, folder_path
+         FROM seasons ORDER BY media_id ASC, season_number ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_error)?;
+
+    for row in season_rows.iter() {
+        let media_id = s(row, "media_id");
+        let files: Vec<String> = json_vec(os(row, "episode_files_json"));
+        seasons_by_media
+            .entry(media_id)
+            .or_default()
+            .push(SeasonInfo {
+                season_number: i(row, "season_number").max(0) as u32,
+                episode_count: i(row, "episode_count").max(0) as u32,
+                folder_name: os(row, "folder_name"),
+                episode_files: if files.is_empty() { None } else { Some(files) },
+                folder_path: os(row, "folder_path"),
+            });
+    }
+
+    let mut cast_by_media: HashMap<String, Vec<CastMember>> = HashMap::new();
+    let cast_rows = sqlx::query(
+        "SELECT mc.media_id AS media_id, a.name AS name, mc.character_name AS character_name
+         FROM media_cast mc
+         JOIN actors a ON a.id = mc.actor_id
+         ORDER BY mc.media_id ASC, mc.cast_order ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_error)?;
+
+    for row in cast_rows.iter() {
+        cast_by_media
+            .entry(s(row, "media_id"))
+            .or_default()
+            .push(CastMember {
+                name: s(row, "name"),
+                character: os(row, "character_name"),
+            });
+    }
+
+    for item in items.iter_mut() {
+        let seasons = seasons_by_media.remove(&item.id).unwrap_or_default();
+        if !seasons.is_empty() {
+            let total: i64 = seasons.iter().map(|season| season.episode_count as i64).sum();
+            // تعداد اعلام‌شده متادیتا حفظ می‌شود تا کمبود قسمت قابل تشخیص بماند.
+            if item.seasons_count.is_none() {
+                item.seasons_count = Some(seasons.len() as i64);
+            }
+            if item.episodes_count.is_none() && total > 0 {
+                item.episodes_count = Some(total);
+            }
+            item.seasons = seasons;
+        }
+        item.cast = cast_by_media.remove(&item.id).unwrap_or_default();
+    }
+
+    Ok(())
+}
+
+pub async fn fetch_library(pool: &SqlitePool) -> Result<Vec<MediaItem>, String> {
+    let rows = sqlx::query("SELECT * FROM media_items ORDER BY custom_order ASC, created_at ASC")
+        .fetch_all(pool)
+        .await
+        .map_err(db_error)?;
+
+    let mut items: Vec<MediaItem> = rows.iter().map(row_to_media).collect();
+    attach_relations(pool, &mut items).await?;
+    Ok(items)
+}
+
+pub async fn load_item(pool: &SqlitePool, media_id: &str) -> Result<MediaItem, String> {
+    let row = sqlx::query("SELECT * FROM media_items WHERE id = ?")
+        .bind(media_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| format!("اثر با شناسه «{media_id}» پیدا نشد."))?;
+
+    let mut items = vec![row_to_media(&row)];
+    attach_relations(pool, &mut items).await?;
+    Ok(items.remove(0))
+}
+
+/// مسیرهای ثبت‌شده توسط Rust (دیسک واقعی) برای یک اثر.
+///
+/// رابط کاربری ممکن است وضعیت قدیمی در حافظه داشته باشد؛ این ساختار جلوی
+/// پاک‌شدن مسیرهای معتبر منتقل‌شده با `save_library` را می‌گیرد.
+#[derive(Debug, Default, Clone)]
+struct StoredPaths {
+    organization_status: Option<String>,
+    target_folder_path: Option<String>,
+    primary_file_path: Option<String>,
+    poster_path: Option<String>,
+    trailer_path: Option<String>,
+    metadata_path: Option<String>,
+    age_rating: Option<String>,
+    is_kids: bool,
+    needs_review: bool,
+    seasons: HashMap<i64, Option<String>>,
+}
+
+/// یک مسیر را انتخاب می‌کند: مقدار تازه اگر روی دیسک باشد، وگرنه مقدار ذخیره‌شدهٔ
+/// معتبر. این کار منبع حقیقت را Rust/SQLite نگه می‌دارد.
+fn keep_path(incoming: Option<&str>, stored: Option<&str>) -> Option<String> {
+    let clean = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let incoming = clean(incoming);
+    let stored = clean(stored);
+
+    match (incoming, stored) {
+        (None, stored) => stored,
+        (Some(incoming), None) => Some(incoming),
+        (Some(incoming), Some(stored)) => {
+            if incoming == stored {
+                return Some(incoming);
+            }
+            let incoming_exists = std::path::Path::new(&incoming).exists();
+            let stored_exists = std::path::Path::new(&stored).exists();
+            if incoming_exists || !stored_exists {
+                Some(incoming)
+            } else {
+                Some(stored)
+            }
+        }
+    }
+}
+
+async fn load_stored_paths(
+    pool: &SqlitePool,
+) -> Result<HashMap<String, StoredPaths>, String> {
+    let mut map: HashMap<String, StoredPaths> = HashMap::new();
+    let rows = sqlx::query(
+        "SELECT id, organization_status, target_folder_path, primary_file_path, poster_path,
+                trailer_path, metadata_path, age_rating, is_kids, needs_review
+         FROM media_items",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_error)?;
+    for row in rows.iter() {
+        map.insert(
+            s(row, "id"),
+            StoredPaths {
+                organization_status: os(row, "organization_status"),
+                target_folder_path: os(row, "target_folder_path"),
+                primary_file_path: os(row, "primary_file_path"),
+                poster_path: os(row, "poster_path"),
+                trailer_path: os(row, "trailer_path"),
+                metadata_path: os(row, "metadata_path"),
+                age_rating: os(row, "age_rating"),
+                is_kids: i(row, "is_kids") != 0,
+                needs_review: i(row, "needs_review") != 0,
+                seasons: HashMap::new(),
+            },
+        );
+    }
+
+    let season_rows = sqlx::query("SELECT media_id, season_number, folder_path FROM seasons")
+        .fetch_all(pool)
+        .await
+        .map_err(db_error)?;
+    for row in season_rows.iter() {
+        if let Some(stored) = map.get_mut(&s(row, "media_id")) {
+            stored
+                .seasons
+                .insert(i(row, "season_number"), os(row, "folder_path"));
+        }
+    }
+
+    Ok(map)
+}
+
+/// ساخت/به‌روزرسانی بازیگران یک اثر (مشترک بین ذخیره آرشیو و داده افزونه).
+async fn sync_cast(
+    tx: &mut sqlx::Transaction<'_, Sqlite>,
+    media_id: &str,
+    cast: &[CastMember],
+    created_at: i64,
+) -> Result<(), String> {
+    sqlx::query("DELETE FROM media_cast WHERE media_id = ?")
+        .bind(media_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+
+    let mut next_actor_order: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(custom_order), 0) FROM actors")
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(db_error)?;
+
+    for (index, member) in cast.iter().enumerate() {
+        let name = member.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+
+        let existing: Option<String> =
+            sqlx::query_scalar("SELECT id FROM actors WHERE name = ? COLLATE NOCASE LIMIT 1")
+                .bind(name)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(db_error)?;
+
+        let actor_id = match existing {
+            Some(id) => id,
+            None => {
+                next_actor_order += 1;
+                let id = format!("actor-{}", Uuid::new_v4());
+                sqlx::query(
+                    "INSERT INTO actors
+                        (id, name, original_name, photo_path_or_url, bio, nationality,
+                         tmdb_person_id, custom_order, created_at)
+                     VALUES (?,?,?,?,?,?,?,?,?)",
+                )
+                .bind(&id)
+                .bind(name)
+                .bind(Option::<String>::None)
+                .bind("")
+                .bind("")
+                .bind(Option::<String>::None)
+                .bind(Option::<i64>::None)
+                .bind(next_actor_order)
+                .bind(created_at)
+                .execute(&mut **tx)
+                .await
+                .map_err(db_error)?;
+                id
+            }
+        };
+
+        sqlx::query(
+            "INSERT OR REPLACE INTO media_cast (media_id, actor_id, character_name, cast_order)
+             VALUES (?,?,?,?)",
+        )
+        .bind(media_id)
+        .bind(&actor_id)
+        .bind(member.character.as_deref())
+        .bind(index as i64)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+    }
+
+    Ok(())
+}
+
+async fn insert_item(
+    tx: &mut sqlx::Transaction<'_, Sqlite>,
+    item: &MediaItem,
+    drive_ids: &HashSet<String>,
+    stored: Option<&StoredPaths>,
+) -> Result<(), String> {
+    let genres_json = serde_json::to_string(&item.genres).unwrap_or_else(|_| "[]".to_string());
+    let countries_json = serde_json::to_string(&item.countries).unwrap_or_else(|_| "[]".to_string());
+    let media_files = item.media_files.clone().unwrap_or_default();
+    // مسیر مبدأ می‌تواند در `source_path` یا در متادیتای فایل (`sourcePathHint`) باشد.
+    let effective_source_path = item
+        .source_path
+        .clone()
+        .or_else(|| media_files.source_path_hint.clone());
+    let drive_id = item
+        .drive_id
+        .clone()
+        .filter(|id| drive_ids.contains(id));
+
+    // مسیرهای دیسک را Rust نگه می‌دارد؛ مقدار خالی یا قدیمی UI جایگزین معتبر نمی‌شود.
+    let target_folder_path = keep_path(
+        item.target_folder_path.as_deref(),
+        stored.and_then(|value| value.target_folder_path.as_deref()),
+    );
+    let primary_file_path = keep_path(
+        media_files.primary_file_path.as_deref(),
+        stored.and_then(|value| value.primary_file_path.as_deref()),
+    );
+    let poster_path = keep_path(
+        media_files.poster_path.as_deref(),
+        stored.and_then(|value| value.poster_path.as_deref()),
+    );
+    let trailer_path = keep_path(
+        media_files.trailer_path.as_deref(),
+        stored.and_then(|value| value.trailer_path.as_deref()),
+    );
+    let metadata_path = keep_path(
+        media_files.metadata_path.as_deref(),
+        stored.and_then(|value| value.metadata_path.as_deref()),
+    );
+    // وضعیت «منتقل‌شده» فقط وقتی پایین آورده می‌شود که مسیر مقصد واقعاً روی
+    // دیسک نباشد؛ وضعیت کهنهٔ UI آن را برنمی‌گرداند.
+    let incoming_status = item.organization_status_or_default();
+    let stored_is_moved_with_files = stored
+        .map(|value| {
+            value.organization_status.as_deref() == Some("moved")
+                && value
+                    .target_folder_path
+                    .as_deref()
+                    .map(|path| std::path::Path::new(path.trim()).is_dir())
+                    .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    let organization_status = if incoming_status == "moved" || !stored_is_moved_with_files {
+        incoming_status
+    } else {
+        "moved".to_string()
+    };
+
+    // رده سنی/کودکانه از متادیتا یا ژانرها استخراج می‌شود؛ مقدار ذخیره‌شده نیز حفظ
+    // می‌شود تا UI قدیمی این پرچم را پاک نکند.
+    let age_rating = item
+        .age_rating
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| stored.and_then(|value| value.age_rating.clone()));
+    let is_kids = super::local_assets::resolve_kids(
+        age_rating.as_deref(), item.is_kids || stored.is_some_and(|value| value.is_kids),
+    );
+    // کمبود قسمت نسبت به تعداد اعلام‌شده، وضعیت بازبینی را فعال می‌کند.
+    let stored_needs_review = stored
+        .map(|value| value.needs_review)
+        .unwrap_or(false)
+        && item.episodes_count.is_none();
+    // وقتی تعداد اعلام‌شده و فصل‌ها هر دو موجودند، پرچم دوباره حساب می‌شود تا با
+    // تکمیل قسمت‌ها پاک شود. داده ناقص UI پرچم قبلی را حفظ می‌کند.
+    let needs_review = if item.episodes_count.is_some() && !item.seasons.is_empty() {
+        missing_episodes(item)
+    } else {
+        item.needs_review || stored_needs_review
+    };
+
+    sqlx::query(
+        "INSERT INTO media_items (
+            id, media_type, animation_format, title, original_title, year, rating, age_rating,
+            is_kids, needs_review, runtime, seasons_count, episodes_count, director,
+            genres_json, countries_json, overview, poster_url, backdrop_url, trailer_url,
+            source_path, drive_id, target_folder_path, organization_status, total_size_bytes,
+            custom_order, tmdb_id, folder_name, source_html_name, media_format,
+            primary_file_name, primary_file_path, poster_path, trailer_path, metadata_path,
+            notes, created_at
+         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET
+            media_type = excluded.media_type,
+            animation_format = excluded.animation_format,
+            title = excluded.title,
+            original_title = excluded.original_title,
+            year = excluded.year,
+            rating = excluded.rating,
+            age_rating = excluded.age_rating,
+            is_kids = excluded.is_kids,
+            needs_review = excluded.needs_review,
+            runtime = excluded.runtime,
+            seasons_count = excluded.seasons_count,
+            episodes_count = excluded.episodes_count,
+            director = excluded.director,
+            genres_json = excluded.genres_json,
+            countries_json = excluded.countries_json,
+            overview = excluded.overview,
+            poster_url = excluded.poster_url,
+            backdrop_url = excluded.backdrop_url,
+            trailer_url = excluded.trailer_url,
+            source_path = excluded.source_path,
+            drive_id = excluded.drive_id,
+            target_folder_path = excluded.target_folder_path,
+            organization_status = excluded.organization_status,
+            total_size_bytes = excluded.total_size_bytes,
+            custom_order = excluded.custom_order,
+            tmdb_id = excluded.tmdb_id,
+            folder_name = excluded.folder_name,
+            source_html_name = excluded.source_html_name,
+            media_format = excluded.media_format,
+            primary_file_name = excluded.primary_file_name,
+            primary_file_path = excluded.primary_file_path,
+            poster_path = excluded.poster_path,
+            trailer_path = excluded.trailer_path,
+            metadata_path = excluded.metadata_path,
+            notes = excluded.notes",
+    )
+    .bind(&item.id)
+    .bind(item.media_type.as_str())
+    .bind(item.animation_format.map(|format| format.as_str()))
+    .bind(&item.title)
+    .bind(item.original_title.as_deref())
+    .bind(item.year)
+    .bind(item.rating)
+    .bind(age_rating.as_deref())
+    .bind(if is_kids { 1i64 } else { 0i64 })
+    .bind(if needs_review { 1i64 } else { 0i64 })
+    .bind(item.runtime)
+    .bind(item.seasons_count)
+    .bind(item.episodes_count)
+    .bind(&item.director)
+    .bind(&genres_json)
+    .bind(&countries_json)
+    .bind(&item.overview)
+    .bind(&item.poster_url)
+    .bind(item.backdrop_url.as_deref())
+    .bind(&item.trailer_url)
+    .bind(effective_source_path.as_deref())
+    .bind(drive_id.as_deref())
+    .bind(target_folder_path.as_deref())
+    .bind(&organization_status)
+    .bind(media_files.total_size_bytes.unwrap_or(0) as i64)
+    .bind(item.custom_order)
+    .bind(item.tmdb_id)
+    .bind(item.folder_name.as_deref())
+    .bind(item.source_html_name.as_deref())
+    .bind(media_files.format.as_deref())
+    .bind(media_files.primary_file_name.as_deref())
+    .bind(primary_file_path.as_deref())
+    .bind(poster_path.as_deref())
+    .bind(trailer_path.as_deref())
+    .bind(metadata_path.as_deref())
+    .bind(item.notes.as_deref())
+    .bind(item.created_at)
+    .execute(&mut **tx)
+    .await
+    .map_err(db_error)?;
+
+    // فصل‌ها به‌صورت رابطه‌ای به‌روزرسانی می‌شوند؛ ردیف media_items حذف نمی‌شود تا
+    // روابط extension_queue و media_cast با CASCADE از بین نروند.
+    sqlx::query("DELETE FROM seasons WHERE media_id = ?")
+        .bind(&item.id)
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+
+    for season in item.seasons.iter() {
+        let episode_files = serde_json::to_string(&season.episode_files.clone().unwrap_or_default())
+            .unwrap_or_else(|_| "[]".to_string());
+        let season_folder_path = keep_path(
+            season.folder_path.as_deref(),
+            stored
+                .and_then(|value| value.seasons.get(&(season.season_number as i64)))
+                .and_then(|path| path.as_deref()),
+        );
+        sqlx::query(
+            "INSERT OR REPLACE INTO seasons
+                (media_id, season_number, episode_count, folder_name, episode_files_json,
+                 folder_path)
+             VALUES (?,?,?,?,?,?)",
+        )
+        .bind(&item.id)
+        .bind(season.season_number as i64)
+        .bind(season.episode_count as i64)
+        .bind(season.folder_name.as_deref())
+        .bind(episode_files)
+        .bind(season_folder_path.as_deref())
+        .execute(&mut **tx)
+        .await
+        .map_err(db_error)?;
+    }
+
+    sync_cast(tx, &item.id, &item.cast, item.created_at).await?;
+
+    Ok(())
+}
+
+/// جایگزینی کل بازیگران یک اثر (برای به‌روزرسانی داده افزونه).
+pub async fn replace_cast(
+    pool: &SqlitePool,
+    media_id: &str,
+    cast: &[CastMember],
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(db_error)?;
+    sync_cast(&mut tx, media_id, cast, crate::commands::drives::now_millis()).await?;
+    tx.commit().await.map_err(db_error)?;
+    Ok(())
+}
+
+/// ذخیره کل آرشیو در یک تراکنش؛ پروفایل بازیگران (عکس/بیو) حفظ می‌شود.
+pub async fn persist_library(pool: &SqlitePool, items: &[MediaItem]) -> Result<usize, String> {
+    let drive_ids: HashSet<String> = sqlx::query_scalar::<_, String>("SELECT id FROM storage_drives")
+        .fetch_all(pool)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .collect();
+
+    let stored = load_stored_paths(pool).await?;
+    // رکوردهای قبلی پیش از پاک‌شدن خوانده می‌شوند تا تکرارها با هم ادغام شوند و
+    // مسیرهای منتقل‌شده از دست نروند.
+    let existing = fetch_library(pool).await?;
+    let unique = dedupe_items(items, &existing);
+
+    // به‌روزرسانی مبتنی بر شناسه: رکوردهای موجود به‌جای DELETE همه‌چیز به‌روز می‌شوند
+    // تا روابط فرزند (فصل‌ها، بازیگران، صف افزونه) حفظ شود. حذف فقط برای شناسه‌هایی
+    // است که در فهرست ورودی وجود ندارند (حذف صریح).
+    let mut tx = pool.begin().await.map_err(db_error)?;
+    for item in unique.iter() {
+        insert_item(&mut tx, item, &drive_ids, stored.get(&item.id)).await?;
+    }
+    let keep: HashSet<&str> = unique.iter().map(|item| item.id.as_str()).collect();
+    let existing_ids: Vec<String> = sqlx::query_scalar("SELECT id FROM media_items")
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    for id in existing_ids {
+        if !keep.contains(id.as_str()) {
+            sqlx::query("DELETE FROM media_items WHERE id = ?")
+                .bind(&id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+        }
+    }
+
+    tx.commit().await.map_err(db_error)?;
+    Ok(unique.len())
+}
+
+/// یافتن شناسه اثر موجود برای داده یک صفحه سایت (اول TMDb، بعد عنوان+سال+نوع).
+pub async fn find_matching_id(
+    pool: &SqlitePool,
+    title: &str,
+    year: Option<i64>,
+    media_type: &str,
+    tmdb_id: Option<i64>,
+) -> Result<Option<String>, String> {
+    let rows = sqlx::query("SELECT * FROM media_items")
+        .fetch_all(pool)
+        .await
+        .map_err(db_error)?;
+    let items: Vec<MediaItem> = rows.iter().map(row_to_media).collect();
+
+    if let Some(payload_tmdb) = tmdb_id.filter(|value| *value > 0) {
+        if let Some(item) = items
+            .iter()
+            .find(|item| item.tmdb_id == Some(payload_tmdb))
+        {
+            return Ok(Some(item.id.clone()));
+        }
+    }
+
+    let target_title = normalize_title(title);
+    if target_title.is_empty() {
+        return Ok(None);
+    }
+    let kind_series = matches!(media_type, "series" | "tv" | "animation_series");
+
+    let found = items.into_iter().find(|item| {
+        if is_series_like(item) != kind_series {
+            return false;
+        }
+        if normalize_title(&item.title) != target_title {
+            return false;
+        }
+        match (year, item.year) {
+            (Some(expected), Some(actual)) => expected == actual,
+            _ => true,
+        }
+    });
+
+    Ok(found.map(|item| item.id))
+}
+
+pub async fn upsert_item(pool: &SqlitePool, item: &MediaItem) -> Result<(), String> {
+    let drive_ids: HashSet<String> = sqlx::query_scalar::<_, String>("SELECT id FROM storage_drives")
+        .fetch_all(pool)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .collect();
+
+    let stored = load_stored_paths(pool).await?;
+    // اگر همین اثر با شناسه دیگری وجود دارد، در همان تراکنش ادغام می‌شود؛ شناسه رکورد
+    // قبلی حفظ می‌شود تا روابط فرزند آن (فصل، بازیگر، صف افزونه) از بین نروند.
+    let existing = fetch_library(pool).await?;
+    let duplicate = existing
+        .iter()
+        .find(|candidate| candidate.id != item.id && identity_matches(candidate, item))
+        .cloned();
+
+    let mut tx = pool.begin().await.map_err(db_error)?;
+    let mut target = item.clone();
+    if let Some(base) = duplicate {
+        target = merge_media(&base, item);
+        target.id = base.id.clone();
+        // انتقال صف افزونه از شناسه قدیمی به شناسه حفظ‌شده.
+        sqlx::query(
+            "INSERT OR IGNORE INTO extension_queue (media_id, season_number, status, added_at)
+             SELECT ?, season_number, status, added_at FROM extension_queue WHERE media_id = ?",
+        )
+        .bind(&base.id)
+        .bind(&item.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        if item.id != base.id {
+            sqlx::query("DELETE FROM media_items WHERE id = ?")
+                .bind(&item.id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+        }
+    }
+
+    insert_item(&mut tx, &target, &drive_ids, stored.get(&target.id)).await?;
+    tx.commit().await.map_err(db_error)?;
+    Ok(())
+}
+
+/// جستجوی فیلترشده روی SQLite (نوع، ژانر، کشور، بازیگر، هارد، وضعیت و مرتب‌سازی).
+pub async fn search(pool: &SqlitePool, filter: &MediaFilter) -> Result<Vec<MediaItem>, String> {
+    let mut builder: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT * FROM media_items WHERE 1=1");
+
+    if let Some(query) = filter
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let like = format!("%{query}%");
+        builder
+            .push(" AND (title LIKE ")
+            .push_bind(like.clone())
+            .push(" OR IFNULL(original_title, '') LIKE ")
+            .push_bind(like.clone())
+            .push(" OR director LIKE ")
+            .push_bind(like.clone())
+            .push(" OR IFNULL(folder_name, '') LIKE ")
+            .push_bind(like)
+            .push(")");
+    }
+
+    if let Some(media_type) = filter.media_type {
+        builder
+            .push(" AND media_type = ")
+            .push_bind(media_type.as_str().to_string());
+    }
+
+    if let Some(genre) = filter.genre.as_deref().filter(|value| !value.is_empty()) {
+        builder
+            .push(" AND genres_json LIKE ")
+            .push_bind(format!("%\"{genre}\"%"));
+    }
+
+    if let Some(country) = filter.country.as_deref().filter(|value| !value.is_empty()) {
+        builder
+            .push(" AND countries_json LIKE ")
+            .push_bind(format!("%\"{country}\"%"));
+    }
+
+    if let Some(drive_id) = filter.drive_id.as_deref().filter(|value| !value.is_empty()) {
+        builder.push(" AND drive_id = ").push_bind(drive_id.to_string());
+    }
+
+    if let Some(status) = filter
+        .organization_status
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        builder
+            .push(" AND organization_status = ")
+            .push_bind(status.to_string());
+    }
+
+    if let Some(actor_name) = filter
+        .actor_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        builder
+            .push(
+                " AND EXISTS (SELECT 1 FROM media_cast mc JOIN actors a ON a.id = mc.actor_id
+                   WHERE mc.media_id = media_items.id AND a.name LIKE ",
+            )
+            .push_bind(format!("%{actor_name}%"))
+            .push(")");
+    }
+
+    let sort_column = match filter.sort_field.as_deref().unwrap_or("custom") {
+        "title" => "title",
+        "year" => "year",
+        "rating" => "rating",
+        "director" => "director",
+        "createdAt" | "created_at" => "created_at",
+        _ => "custom_order",
+    };
+    let direction = if filter.sort_direction.as_deref() == Some("desc") {
+        "DESC"
+    } else {
+        "ASC"
+    };
+    builder.push(format!(
+        " ORDER BY {sort_column} {direction}, custom_order ASC"
+    ));
+
+    if let Some(limit) = filter.limit.filter(|value| *value > 0) {
+        builder.push(" LIMIT ").push_bind(limit);
+    }
+    if let Some(offset) = filter.offset.filter(|value| *value > 0) {
+        builder.push(" OFFSET ").push_bind(offset);
+    }
+
+    let rows = builder
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(db_error)?;
+
+    let mut items: Vec<MediaItem> = rows.iter().map(row_to_media).collect();
+    attach_relations(pool, &mut items).await?;
+    Ok(items)
+}
+
+// ---------------------------------------------------------------------------
+// Tauri Commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn load_library(state: tauri::State<'_, AppState>) -> Result<Vec<MediaItem>, String> {
+    fetch_library(&state.pool).await
+}
+
+#[tauri::command]
+pub async fn save_library(
+    state: tauri::State<'_, AppState>,
+    items: Vec<MediaItem>,
+) -> Result<usize, String> {
+    persist_library(&state.pool, &items).await
+}
+
+#[tauri::command]
+pub async fn upsert_media_item(
+    state: tauri::State<'_, AppState>,
+    item: MediaItem,
+) -> Result<(), String> {
+    upsert_item(&state.pool, &item).await
+}
+
+#[tauri::command]
+pub async fn delete_media_item(
+    state: tauri::State<'_, AppState>,
+    media_id: String,
+) -> Result<(), String> {
+    sqlx::query("DELETE FROM media_items WHERE id = ?")
+        .bind(&media_id)
+        .execute(&state.pool)
+        .await
+        .map_err(db_error)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn search_media(
+    state: tauri::State<'_, AppState>,
+    filter: MediaFilter,
+) -> Result<Vec<MediaItem>, String> {
+    search(&state.pool, &filter).await
+}
+
+#[tauri::command]
+pub async fn reorder_media(
+    state: tauri::State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    for (index, id) in ids.iter().enumerate() {
+        sqlx::query("UPDATE media_items SET custom_order = ? WHERE id = ?")
+            .bind((index + 1) as i64)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+    }
+    tx.commit().await.map_err(db_error)?;
+    Ok(())
+}

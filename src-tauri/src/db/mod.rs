@@ -1,0 +1,173 @@
+//! لایه ماندگاری: SQLite با حالت WAL و کلیدهای خارجی فعال.
+
+use std::path::Path;
+use std::time::Duration;
+
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+};
+use sqlx::{Row, SqlitePool};
+
+pub const DB_FILE_NAME: &str = "cinematec.db";
+
+/// اتصال به پایگاه‌داده محلی و اجرای Migration اولیه.
+/// اگر فایل وجود نداشته باشد ساخته می‌شود؛ داده‌ها هرگز از سیستم خارج نمی‌شوند.
+pub async fn init(app_data_dir: &Path) -> Result<SqlitePool, String> {
+    std::fs::create_dir_all(app_data_dir)
+        .map_err(|e| format!("ساخت پوشه داده برنامه ناموفق بود: {e}"))?;
+
+    let db_path = app_data_dir.join(DB_FILE_NAME);
+
+    let options = SqliteConnectOptions::new()
+        .filename(&db_path)
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(10));
+
+    let pool = SqlitePoolOptions::new()
+        .max_connections(5)
+        .acquire_timeout(Duration::from_secs(15))
+        .connect_with(options)
+        .await
+        .map_err(|e| format!("اتصال به پایگاه‌داده SQLite ناموفق بود: {e}"))?;
+
+    sqlx::raw_sql(include_str!("migrations/001_init.sql"))
+        .execute(&pool)
+        .await
+        .map_err(|e| format!("اجرای Migration اولیه ناموفق بود: {e}"))?;
+
+    // جدول‌های کاتالوگ باید پیش از مایگریشن ستون‌ها ساخته شوند تا روی پایگاه‌داده‌ی
+    // تازه هم `ALTER TABLE` روی جدول موجود اجرا شود.
+    sqlx::raw_sql(include_str!("migrations/002_film2media.sql"))
+        .execute(&pool)
+        .await
+        .map_err(|e| format!("ساخت جدول‌های فیلم‌۲مدیا ناموفق بود: {e}"))?;
+
+    migrate_path_indexes(&pool).await?;
+
+    // پوشه‌های خام/Inbox برای اسکن خودکار هنگام اجرای برنامه.
+    sqlx::raw_sql(
+        "CREATE TABLE IF NOT EXISTS inbox_folders (\n            path TEXT PRIMARY KEY,\n            added_at INTEGER NOT NULL\n        )",
+    )
+    .execute(&pool)
+    .await
+    .map_err(|e| format!("ساخت جدول پوشه‌های خام ناموفق بود: {e}"))?;
+
+    // صف «ارسال به افزونه»: اهدافی که کاربر برای تکمیل در مرورگر انتخاب کرده است.
+    sqlx::raw_sql(
+        "CREATE TABLE IF NOT EXISTS extension_queue (\n            media_id TEXT PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,\n            season_number INTEGER,\n            status TEXT NOT NULL DEFAULT 'pending',\n            added_at INTEGER NOT NULL\n        )",
+    )
+    .execute(&pool)
+    .await
+    .map_err(|e| format!("ساخت جدول صف افزونه ناموفق بود: {e}"))?;
+
+    // نسخه 1.2.0: ژورنال انتقال، رزرو ظرفیت و صف کارهای ذخیره‌سازی.
+    sqlx::raw_sql(
+        "CREATE TABLE IF NOT EXISTS transfer_journal (\n            id TEXT PRIMARY KEY,\n            media_id TEXT NOT NULL,\n            drive_id TEXT NOT NULL,\n            phase TEXT NOT NULL,\n            detail TEXT NOT NULL DEFAULT '',\n            created_at INTEGER NOT NULL,\n            updated_at INTEGER NOT NULL\n        );\n        CREATE TABLE IF NOT EXISTS storage_reservations (\n            job_id TEXT PRIMARY KEY,\n            volume_key TEXT NOT NULL,\n            drive_id TEXT NOT NULL,\n            media_id TEXT NOT NULL,\n            reserved_bytes INTEGER NOT NULL,\n            state TEXT NOT NULL DEFAULT 'reserved',\n            created_at INTEGER NOT NULL,\n            updated_at INTEGER NOT NULL\n        );\n        CREATE INDEX IF NOT EXISTS idx_reservations_volume ON storage_reservations(volume_key, state);\n        CREATE TABLE IF NOT EXISTS storage_jobs (\n            id TEXT PRIMARY KEY,\n            media_id TEXT NOT NULL,\n            drive_id TEXT NOT NULL,\n            volume_key TEXT NOT NULL,\n            size_bytes INTEGER NOT NULL,\n            mode TEXT NOT NULL DEFAULT 'move',\n            state TEXT NOT NULL DEFAULT 'queued',\n            message TEXT NOT NULL DEFAULT '',\n            created_at INTEGER NOT NULL,\n            updated_at INTEGER NOT NULL\n        );\n        CREATE INDEX IF NOT EXISTS idx_storage_jobs_state ON storage_jobs(state, created_at);",
+    )
+    .execute(&pool)
+    .await
+    .map_err(|e| format!("ساخت جدول‌های ذخیره‌سازی ناموفق بود: {e}"))?;
+
+    for (column, definition) in [
+        ("volume_guid", "volume_guid TEXT"),
+        ("volume_serial", "volume_serial TEXT"),
+        ("is_enabled", "is_enabled INTEGER NOT NULL DEFAULT 1"),
+        ("min_free_bytes", "min_free_bytes INTEGER"),
+    ] {
+        ensure_column(&pool, "storage_drives", column, definition).await?;
+    }
+
+    // اسکریپت‌های استخراج سایت (مشترک بین برنامه و افزونه مرورگر).
+    sqlx::raw_sql(
+        "CREATE TABLE IF NOT EXISTS extractor_scripts (\n            id TEXT PRIMARY KEY,\n            name TEXT NOT NULL,\n            url_pattern TEXT NOT NULL,\n            version TEXT NOT NULL DEFAULT '',\n            script_json TEXT NOT NULL,\n            updated_at INTEGER NOT NULL\n        );\n        CREATE TABLE IF NOT EXISTS extension_captures (\n            id TEXT PRIMARY KEY,\n            page_url TEXT NOT NULL,\n            title TEXT NOT NULL DEFAULT '',\n            payload_json TEXT NOT NULL,\n            received_at INTEGER NOT NULL,\n            consumed INTEGER NOT NULL DEFAULT 0\n        );",
+    )
+    .execute(&pool)
+    .await
+    .map_err(|e| format!("ساخت جدول‌های افزونه ناموفق بود: {e}"))?;
+
+    Ok(pool)
+}
+
+/// ستون مسیرهای دقیق را به پایگاه‌داده‌های قبلی هم اضافه می‌کند.
+///
+/// `CREATE TABLE IF NOT EXISTS` جدول‌های موجود را تغییر نمی‌دهد؛ بنابراین برای
+/// نصب‌های قدیمی باید ستون‌ها را با `ALTER TABLE` (فقط اگر وجود ندارند) اضافه کنیم.
+async fn migrate_path_indexes(pool: &SqlitePool) -> Result<(), String> {
+    for (table, column, definition) in [
+        ("media_items", "primary_file_path", "primary_file_path TEXT"),
+        ("media_items", "poster_path", "poster_path TEXT"),
+        ("media_items", "trailer_path", "trailer_path TEXT"),
+        ("media_items", "metadata_path", "metadata_path TEXT"),
+        ("media_items", "age_rating", "age_rating TEXT"),
+        ("media_items", "is_kids", "is_kids INTEGER NOT NULL DEFAULT 0"),
+        ("media_items", "needs_review", "needs_review INTEGER NOT NULL DEFAULT 0"),
+        ("media_items", "seasons_count", "seasons_count INTEGER"),
+        ("media_items", "episodes_count", "episodes_count INTEGER"),
+        ("seasons", "folder_path", "folder_path TEXT"),
+        // ستون‌های کاتالوگ کامل (فیلم‌۲مدیا + زردفیلم) برای نصب‌های قدیمی.
+        ("f2m_items", "site", "site TEXT NOT NULL DEFAULT 'f2m'"),
+        ("f2m_items", "poster_url", "poster_url TEXT"),
+        ("f2m_items", "links_count", "links_count INTEGER NOT NULL DEFAULT 0"),
+        ("f2m_items", "is_iranian", "is_iranian INTEGER NOT NULL DEFAULT 0"),
+        ("f2m_items", "is_anime", "is_anime INTEGER NOT NULL DEFAULT 0"),
+        ("f2m_items", "animation_type", "animation_type TEXT"),
+        ("f2m_items", "media_type", "media_type TEXT"),
+    ] {
+        ensure_column(pool, table, column, definition).await?;
+    }
+
+    for index in [
+        "CREATE INDEX IF NOT EXISTS idx_media_target_folder ON media_items(target_folder_path)",
+        "CREATE INDEX IF NOT EXISTS idx_media_primary_path ON media_items(primary_file_path)",
+        "CREATE INDEX IF NOT EXISTS idx_media_status_drive ON media_items(organization_status, drive_id)",
+        "CREATE INDEX IF NOT EXISTS idx_seasons_folder_path ON seasons(folder_path)",
+        "CREATE INDEX IF NOT EXISTS idx_f2m_items_site_year ON f2m_items(site, year DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_f2m_items_rating ON f2m_items(imdb_rating DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_f2m_items_title ON f2m_items(title COLLATE NOCASE)",
+        "CREATE INDEX IF NOT EXISTS idx_f2m_items_iranian ON f2m_items(is_iranian, year DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_f2m_items_kind_year ON f2m_items(kind, year DESC)",
+    ] {
+        sqlx::raw_sql(index)
+            .execute(pool)
+            .await
+            .map_err(|e| format!("ساخت ایندکس مسیر ناموفق بود: {e}"))?;
+    }
+
+    Ok(())
+}
+
+async fn ensure_column(
+    pool: &SqlitePool,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<(), String> {
+    let pragma = format!("PRAGMA table_info('{table}')");
+    let rows = sqlx::query(&pragma)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("خواندن ساختار جدول {table} ناموفق بود: {e}"))?;
+
+    let exists = rows.iter().any(|row| {
+        row.try_get::<String, _>("name")
+            .map(|name| name.eq_ignore_ascii_case(column))
+            .unwrap_or(false)
+    });
+    if exists {
+        return Ok(());
+    }
+
+    let alter = format!("ALTER TABLE {table} ADD COLUMN {definition}");
+    sqlx::raw_sql(&alter)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("افزودن ستون {table}.{column} ناموفق بود: {e}"))?;
+    Ok(())
+}
+
+pub fn db_path(app_data_dir: &Path) -> std::path::PathBuf {
+    app_data_dir.join(DB_FILE_NAME)
+}

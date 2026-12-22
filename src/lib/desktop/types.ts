@@ -1,0 +1,673 @@
+import type {
+  ActorProfile,
+  AnimationFormat,
+  MediaItem,
+  MediaType,
+  SeasonInfo,
+  StorageDrive,
+} from '../../types/media';
+import type { SiteProfile } from '../../types/siteProfile';
+
+export interface NativeScannedFile {
+  relativePath: string;
+  fileName: string;
+  sizeBytes: number;
+}
+
+export interface MediaEnrichment {
+  tmdbId: number | null;
+  mediaType: string | null;
+  matchedTitle: string;
+  year: number | null;
+  posterUrl: string | null;
+  posterRemoteUrl: string | null;
+  posterCachePath: string | null;
+  backdropUrl: string | null;
+  trailerUrl: string | null;
+  overview: string;
+  rating: number | null;
+  genres: string[];
+  countries: string[];
+  director: string;
+  runtime: number | null;
+  seasonsCount: number | null;
+  episodesCount: number | null;
+  error: string | null;
+}
+
+export interface NativeScanResult {
+  kind: 'movie_file' | 'series_folder';
+  suggestedMediaType: MediaType;
+  suggestedAnimationFormat?: AnimationFormat;
+  title: string;
+  year: number | null;
+  rootFolderName: string;
+  sourcePath: string;
+  primaryFileName: string;
+  totalSizeBytes: number;
+  format: string;
+  filesCount: number;
+  seasons: SeasonInfo[];
+  seasonsCount: number | null;
+  episodesCount: number | null;
+  files: NativeScannedFile[];
+  /** جستجوی فوری TMDb هنگام شناسایی: پوستر data URL و لینک تریلر. */
+  enrichment?: MediaEnrichment | null;
+}
+
+export interface ExtensionQueueItem {
+  mediaId: string;
+  title: string;
+  mediaType: MediaType;
+  year: number | null;
+  seasonNumber: number | null;
+  recordedEpisodes: number;
+  expectedEpisodes: number | null;
+  status: string;
+  addedAt: number;
+}
+
+export interface DesktopSnapshot {
+  library: MediaItem[];
+  drives: StorageDrive[];
+  actors: ActorProfile[];
+  siteProfiles: SiteProfile[];
+}
+
+export interface TransferProgressPayload {
+  mediaId: string;
+  driveId: string;
+  fileName: string;
+  copiedBytes: number;
+  totalBytes: number;
+  percent: number;
+  phase: 'preparing' | 'copying' | 'verifying' | 'finalizing' | 'done' | 'error' | string;
+  filesDone: number;
+  filesTotal: number;
+  message: string;
+}
+
+export interface NativeMoveResult {
+  ok: boolean;
+  movedFiles: number;
+  destinationPath: string;
+  posterPath?: string | null;
+  trailerPath?: string | null;
+  metadataPath?: string | null;
+  seasonFolderPaths?: Array<{ seasonNumber: number; folderPath: string | null }>;
+  warnings?: string[];
+  message: string;
+}
+
+export interface NativeAssetResult {
+  ok: boolean;
+  folderPath: string;
+  posterPath?: string | null;
+  trailerPath?: string | null;
+  metadataPath?: string | null;
+  warnings: string[];
+  message: string;
+}
+
+export interface SystemDriveInfo {
+  name: string;
+  mountPoint: string;
+  totalBytes: number;
+  freeBytes: number;
+  isRemovable: boolean;
+  fileSystem: string;
+  kind: string;
+}
+
+export interface AppPaths {
+  appDir: string;
+  databasePath: string;
+  settingsPath: string;
+}
+
+export interface ParsedHtmlPayload {
+  folderName: string;
+  sourceHtmlName: string;
+  matchedProfileName?: string | null;
+  mediaType: MediaType;
+  title: string;
+  originalTitle: string;
+  year: number | null;
+  rating: number;
+  runtime: number | null;
+  director: string;
+  cast: Array<{ name: string; character?: string | null }>;
+  genres: string[];
+  countries: string[];
+  overview: string;
+  posterUrl: string;
+  images: string[];
+  backdropUrl: string;
+  trailerUrl: string;
+}
+
+export interface TmdbStatus {
+  configured: boolean;
+}
+
+export interface InboxFolder {
+  path: string;
+  name: string;
+}
+
+export interface InboxEpisode {
+  sourcePath: string;
+  sourceName: string;
+  sizeBytes: number;
+  episodeNumber: number;
+  targetName: string;
+}
+
+export interface InboxSeason {
+  seasonNumber: number;
+  folderName: string;
+  episodes: InboxEpisode[];
+}
+
+export interface InboxCandidate {
+  id: string;
+  kind: 'movie_file' | 'series_folder';
+  title: string;
+  year: number | null;
+  mediaType: MediaType;
+  animationFormat?: AnimationFormat;
+  sourcePath: string;
+  totalSizeBytes: number;
+  filesCount: number;
+  seasons: InboxSeason[];
+  proposedDriveId: string | null;
+  proposedDriveName: string | null;
+  proposedRelativePath: string;
+  proposedFullPath: string;
+  proposedReason: string;
+  posterUrl?: string | null;
+  posterCachePath?: string | null;
+  trailerUrl?: string | null;
+  overview?: string | null;
+  rating?: number | null;
+  tmdbId?: number | null;
+  enrichmentError?: string | null;
+}
+
+export interface InboxScanError {
+  path: string;
+  message: string;
+}
+
+export interface InboxScanReport {
+  folders: InboxFolder[];
+  candidates: InboxCandidate[];
+  errors: InboxScanError[];
+  scannedAt: number;
+}
+
+export interface InboxTransferRequest {
+  id: string;
+  sourcePath: string;
+  driveId?: string | null;
+  deleteSource: boolean;
+}
+
+export interface InboxTransferResult {
+  itemId: string;
+  ok: boolean;
+  title: string;
+  destinationPath: string;
+  movedFiles: number;
+  posterPath?: string | null;
+  trailerPath?: string | null;
+  metadataPath?: string | null;
+  warnings: string[];
+  seasonPaths: Array<{ seasonNumber: number; folderPath: string | null }>;
+  message: string;
+}
+
+export interface ProxySettingsView {
+  vlessUri: string;
+  enabled: boolean;
+  httpPort: number;
+  socksPort: number;
+  corePath: string;
+}
+
+export interface ProxyStatus {
+  running: boolean;
+  uriConfigured: boolean;
+  httpPort: number;
+  socksPort: number;
+  coreAvailable: boolean;
+  corePath: string | null;
+  startedAt: number | null;
+  lastError: string | null;
+  enabled: boolean;
+  message: string;
+}
+
+export interface YtDlpStatus {
+  available: boolean;
+  path: string | null;
+  version: string | null;
+  proxyRunning: boolean;
+  httpProxy: string | null;
+  message: string;
+}
+
+export interface TrailerResult {
+  ok: boolean;
+  folderPath: string;
+  trailerPath: string | null;
+  proxyUsed: boolean;
+  message: string;
+}
+
+export interface TrailerProgressPayload {
+  folderPath: string;
+  mediaId: string | null;
+  percent: number;
+  message: string;
+}
+
+export interface BridgeStatus {
+  running: boolean;
+  port: number;
+  endpoint: string;
+  token: string;
+  scriptsCount: number;
+  capturesCount: number;
+  message: string;
+}
+
+export interface ExtractorScript {
+  id: string;
+  name: string;
+  urlPattern: string;
+  version: string;
+  script: unknown;
+  updatedAt: number;
+}
+
+export interface ExtensionCapture {
+  id: string;
+  pageUrl: string;
+  title: string;
+  payload: Record<string, unknown>;
+  receivedAt: number;
+  consumed: boolean;
+}
+
+export interface F2mRun {
+  startedAt: number;
+  finishedAt?: number | null;
+  status: string;
+  newItems: number;
+  found: number;
+  processed: number;
+  skipped: number;
+  failed: number;
+  message: string;
+}
+
+export interface F2mStatus {
+  available: boolean;
+  running: boolean;
+  scraperDir: string | null;
+  python: string | null;
+  outputDir: string;
+  libraryPath: string;
+  items: number;
+  assets: number;
+  lastRun: F2mRun | null;
+  message: string;
+}
+
+export interface F2mItem {
+  id: string;
+  title: string;
+  originalTitle?: string | null;
+  kind?: string | null;
+  year?: number | null;
+  imdbRating?: number | null;
+  status: string;
+  overview: string;
+  genres: string[];
+  countries: string[];
+  posterPath?: string | null;
+  posterUrl?: string | null;
+  backdropPath?: string | null;
+  trailerPath?: string | null;
+  sourceUrl: string;
+  site?: string;
+  linksCount?: number;
+  updatedAt?: string | null;
+}
+
+export interface F2mItemDetail {
+  id: string;
+  title: string;
+  originalTitle?: string | null;
+  kind?: string | null;
+  mediaType?: string | null;
+  year?: number | null;
+  imdbRating?: number | null;
+  status: string;
+  overview: string;
+  synopsis: string;
+  genres: string[];
+  countries: string[];
+  directors: string[];
+  writers: string[];
+  cast: string[];
+  languages: string[];
+  audioLangs: string[];
+  subtitleLangs: string[];
+  hasDub: boolean;
+  hasSub: boolean;
+  hasHardsub: boolean;
+  isIranian: boolean;
+  isAnime: boolean;
+  isAnimation: boolean;
+  animationType?: string | null;
+  posterPath?: string | null;
+  backdropPath?: string | null;
+  trailerPath?: string | null;
+  posterUrl?: string | null;
+  sourceUrl: string;
+  site?: string;
+  linksCount: number;
+  updatedAt?: string | null;
+}
+
+export interface CatalogSiteStatus {
+  key: string;
+  label: string;
+  active: boolean;
+  proxyConfigured: boolean;
+  proxyMode: string;
+  loginRequired: boolean;
+  loginOptional: boolean;
+  loginConfigured: boolean;
+  cookieFile: string;
+  sessionValid: boolean;
+  captchaPending: boolean;
+  discovered: number;
+  parsed: number;
+  failed: number;
+  duplicate: number;
+  titles: number;
+  posters: number;
+  banners: number;
+  trailers: number;
+  links: number;
+  errors: number;
+}
+
+export interface CatalogStatus {
+  available: boolean;
+  running: boolean;
+  state: string;
+  site: string;
+  message: string;
+  catalogDir: string;
+  totalTitles: number;
+  f2mTitles: number;
+  zardTitles: number;
+  bothTitles: number;
+  links: number;
+  people: number;
+  f2mDiscovered: number;
+  f2mParsed: number;
+  f2mFailed: number;
+  f2mDuplicate: number;
+  zardDiscovered: number;
+  zardParsed: number;
+  zardFailed: number;
+  zardDuplicate: number;
+  progressProcessed: number;
+  progressFailed: number;
+  progressDeduped: number;
+  completeTitles: number;
+  errorsOpen: number;
+  f2mComplete: number;
+  tmdbComplete: number;
+  tmdbIncomplete: number;
+  f2mIncomplete: number;
+  zardComplete: number;
+  zardIncomplete: number;
+  f2mErrors: number;
+  zardErrors: number;
+  tmdbErrors: number;
+  updatedAt: string;
+  siteStatuses: CatalogSiteStatus[];
+}
+
+export interface CatalogImportLink {
+  quality: number;
+  url: string;
+  host: string;
+  ext: string;
+  season?: number | null;
+  episode?: number | null;
+  audio: string;
+  label: string;
+  status: string;
+}
+
+export interface CatalogImportMedia {
+  kind: string;
+  filePath: string;
+  sourceUrl: string;
+  status: string;
+}
+
+export interface CatalogImportResult {
+  ok: boolean;
+  error: string;
+  message: string;
+  site: string;
+  siteLabel: string;
+  url: string;
+  titleId: string;
+  merged: boolean;
+  titleFa: string;
+  titleEn: string;
+  kind: string;
+  year?: number | null;
+  links: CatalogImportLink[];
+  assets: CatalogImportMedia[];
+  trailers: CatalogImportMedia[];
+}
+
+export interface DownloadQueueItem {
+  id: string;
+  titleId: string;
+  title: string;
+  site: string;
+  quality: number;
+  version: string;
+  url: string;
+  host: string;
+  ext: string;
+  season?: number | null;
+  episode?: number | null;
+  status: string;
+  createdAt: number;
+}
+
+export interface SiteProxySettings {
+  zarfilmEnabled: boolean;
+  siteProxies: Record<string, string>;
+  localProxyPort?: number | null;
+}
+
+export interface CatalogSyncResult {
+  ok: boolean;
+  items: number;
+  f2m: number;
+  zard: number;
+  both: number;
+  newItems: number;
+  message: string;
+}
+
+export interface ScraperPluginInfo {
+  file: string;
+  key: string;
+  label: string;
+  format: string;
+  ok: boolean;
+  error: string;
+}
+
+export interface ScraperPluginsResult {
+  plugins: ScraperPluginInfo[];
+  dir: string;
+  message: string;
+}
+
+export interface CatalogStorageReport {
+  storageDir: string;
+  defaultDir: string;
+  isDefault: boolean;
+  legacyDir: string;
+  legacyExists: boolean;
+  dbPath: string;
+  dbExists: boolean;
+  titles: number;
+  movies: number;
+  series: number;
+  iranianTitles: number;
+  postersOk: number;
+  postersOnDisk: number;
+  postersPending: number;
+  postersFailed: number;
+  trailersOk: number;
+  trailersOnDisk: number;
+  trailersPending: number;
+  trailersFailed: number;
+  missingFiles: number;
+  needingRepair: number;
+  titlesComplete: number;
+  errorsOpen: number;
+  errorsTemporary: number;
+  errorsPermanent: number;
+  movedFiles: number;
+  movedBytes: number;
+  message: string;
+}
+
+export interface CatalogErrorItem {
+  id: string;
+  titleId: string;
+  titleName: string;
+  stage: string;
+  site: string;
+  url: string;
+  message: string;
+  attempts: number;
+  kind: 'temporary' | 'permanent' | string;
+  status: 'open' | 'resolved' | string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CatalogErrorsResult {
+  items: CatalogErrorItem[];
+  open: number;
+  temporary: number;
+  permanent: number;
+  resolved: number;
+  byStage: Record<string, number>;
+}
+
+export interface CatalogMatch {
+  matched: boolean;
+  matchedBy: string;
+  id: string;
+  title: string;
+  titleFa: string;
+  titleEn: string;
+  year?: number | null;
+  kind: string;
+  site: string;
+  sourceUrl: string;
+  overview: string;
+  genres: string[];
+  countries: string[];
+  directors: string[];
+  writers: string[];
+  cast: string[];
+  posterPath?: string | null;
+  posterUrl?: string | null;
+  trailerPath?: string | null;
+  hasDub: boolean;
+  hasSub: boolean;
+  isIranian: boolean;
+}
+
+export interface CatalogPerson {
+  id: string;
+  nameEn: string;
+  nameFa: string;
+  aliases: string[];
+  titlesCount: number;
+}
+
+export interface CatalogPeopleMerge {
+  ok: boolean;
+  movedLinks: number;
+  message: string;
+}
+
+export interface F2mImportResult {
+  ok: boolean;
+  items: number;
+  assets: number;
+  newItems: number;
+  message: string;
+}
+
+export interface F2mCaptcha {
+  imagePath: string;
+  /** تصویر کپچا به‌صورت data URL برای نمایش مستقیم در رابط کاربری. */
+  imageData: string;
+  attempt: number;
+  at: number;
+}
+
+export interface F2mProgress {
+  line: string;
+  state: string;
+  running: boolean;
+}
+
+export interface F2mRunStart {
+  started: boolean;
+  message: string;
+}
+
+export interface PathStatus {
+  path: string;
+  exists: boolean;
+  isDirectory: boolean;
+  isFile: boolean;
+  state: string;
+  message: string;
+}
+
+export interface InboxProgressPayload {
+  itemId: string;
+  title: string;
+  fileName: string;
+  copiedBytes: number;
+  totalBytes: number;
+  percent: number;
+  phase: string;
+  filesDone: number;
+  filesTotal: number;
+  message: string;
+}

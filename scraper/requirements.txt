@@ -1,0 +1,10 @@
+# Core dependencies
+requests>=2.31
+beautifulsoup4>=4.12
+lxml>=5.0
+python-dotenv>=1.0
+
+# Optional: real browser engine (--engine playwright)
+# pip install playwright
+# playwright install chromium
+playwright>=1.44

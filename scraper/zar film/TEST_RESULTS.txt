@@ -1,0 +1,36 @@
+Python 3.12.16 | Linux | 2026-12-21
+Original input ZIP included in offline tests only. Network, login and API tests used mock responses.
+No live login, full crawl, Windows installation or EXOBOX integration test performed.
+
+test_broken_jsonld (test_catalog.ParserTests.test_broken_jsonld) ... ok
+test_challenge_and_errors (test_catalog.ParserTests.test_challenge_and_errors) ... ok
+test_movie (test_catalog.ParserTests.test_movie) ... ok
+test_no_fake_urls (test_catalog.ParserTests.test_no_fake_urls) ... ok
+test_no_player_or_offsite_media (test_catalog.ParserTests.test_no_player_or_offsite_media) ... ok
+test_options_default (test_catalog.ParserTests.test_options_default) ... ok
+test_policy (test_catalog.ParserTests.test_policy) ... ok
+test_reject_other_pages (test_catalog.ParserTests.test_reject_other_pages) ... ok
+test_reject_xml_dtd_and_wrong_content (test_catalog.ParserTests.test_reject_xml_dtd_and_wrong_content) ... ok
+test_series (test_catalog.ParserTests.test_series) ... ok
+test_unique_listing (test_catalog.ParserTests.test_unique_listing) ... ok
+test_denial_stops_without_reading_next_title (test_catalog.StorageTests.test_denial_stops_without_reading_next_title) ... ok
+test_detail_cannot_be_downgraded (test_catalog.StorageTests.test_detail_cannot_be_downgraded) ... ok
+test_download_policy_and_repair (test_catalog.StorageTests.test_download_policy_and_repair) ... ok
+test_failed_map (test_catalog.StorageTests.test_failed_map) ... ok
+test_file_validation (test_catalog.StorageTests.test_file_validation) ... ok
+test_interactive_flow_with_fake_browser (test_catalog.StorageTests.test_interactive_flow_with_fake_browser) ... ok
+test_local_mp4_and_invalid_payload (test_catalog.StorageTests.test_local_mp4_and_invalid_payload) ... ok
+test_media_progress_not_double_counted (test_catalog.StorageTests.test_media_progress_not_double_counted) ... ok
+test_original_zip (test_catalog.StorageTests.test_original_zip) ... ok
+test_player (test_catalog.StorageTests.test_player) ... ok
+test_rate_limit_keeps_pending (test_catalog.StorageTests.test_rate_limit_keeps_pending) ... ok
+test_resume_and_incremental_update (test_catalog.StorageTests.test_resume_and_incremental_update) ... ok
+test_robots_error_prevents_crawl (test_catalog.StorageTests.test_robots_error_prevents_crawl) ... ok
+test_stale_session (test_catalog.StorageTests.test_stale_session) ... ok
+test_structured_data_fallback (test_catalog.StorageTests.test_structured_data_fallback) ... ok
+test_tmdb_separate_token (test_catalog.StorageTests.test_tmdb_separate_token) ... ok
+
+----------------------------------------------------------------------
+Ran 27 tests in 2.448s
+
+OK

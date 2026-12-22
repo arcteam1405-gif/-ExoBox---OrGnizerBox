@@ -1,0 +1,30 @@
+{
+  "name": "selector-picker",
+  "version": "1.0.0",
+  "description": "Manifest V3 browser extension that turns a click on any element into a robust CSS selector, XPath, and ready-to-paste BeautifulSoup/Parsel/Scrapy code.",
+  "type": "commonjs",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "web-scraping",
+    "css-selector",
+    "xpath",
+    "beautifulsoup",
+    "parsel",
+    "scrapy",
+    "chrome-extension",
+    "devtools"
+  ],
+  "author": {
+    "name": "python-web-scraping.com",
+    "email": "info@python-web-scraping.com",
+    "url": "https://python-web-scraping.com"
+  },
+  "homepage": "https://python-web-scraping.com",
+  "license": "MIT",
+  "devDependencies": {
+    "jsdom": ">=24.0.0"
+  }
+}

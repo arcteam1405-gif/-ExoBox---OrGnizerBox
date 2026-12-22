@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>selector-picker</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="head">
+    <span class="brand">selector-picker</span>
+  </header>
+
+  <main class="main">
+    <button id="start" class="start-btn">Start picking</button>
+    <p class="hint">
+      Click <strong>Start picking</strong>, then click any element on the page.
+      Shortcut: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> &middot; <kbd>Esc</kbd> to cancel.
+    </p>
+
+    <section id="last" class="last hidden">
+      <div class="last-head">
+        <span class="last-label">Last pick</span>
+        <span id="last-tag" class="last-tag"></span>
+      </div>
+
+      <div class="result">
+        <div class="result-head"><span>CSS selector</span><button class="copy" data-copy="css">Copy</button></div>
+        <code id="v-css" class="value"></code>
+      </div>
+      <div class="result">
+        <div class="result-head"><span>XPath (short)</span><button class="copy" data-copy="xpath">Copy</button></div>
+        <code id="v-xpath" class="value"></code>
+      </div>
+
+      <div class="result">
+        <div class="result-head">
+          <span>Python snippet</span>
+          <span class="snippet-tabs">
+            <button class="tab active" data-snippet="beautifulsoup">BeautifulSoup</button>
+            <button class="tab" data-snippet="parsel">Parsel</button>
+            <button class="tab" data-snippet="scrapy">Scrapy</button>
+          </span>
+        </div>
+        <pre id="v-snippet" class="code"></pre>
+        <button class="copy copy-wide" data-copy="snippet">Copy snippet</button>
+      </div>
+    </section>
+
+    <p id="empty" class="empty">No element picked yet.</p>
+  </main>
+
+  <footer class="foot">
+    <a href="https://python-web-scraping.com" target="_blank" rel="noopener">python-web-scraping.com</a>
+    <span class="foot-sep">&middot;</span>
+    <a href="https://python-web-scraping.com/the-complete-guide-to-python-web-scraping/" target="_blank" rel="noopener">Scraping guides</a>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

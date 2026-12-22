@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "selector-picker",
+  "version": "1.0.0",
+  "description": "Click any element to get a robust CSS selector, XPath, and ready-to-paste BeautifulSoup / Parsel / Scrapy code.",
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "selector-picker — start picking",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "background": {
+    "service_worker": "background/service_worker.js"
+  },
+  "commands": {
+    "toggle-picker": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Start the selector picker on the current page"
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "selector-picker@python-web-scraping.com",
+      "strict_min_version": "109.0"
+    }
+  }
+}

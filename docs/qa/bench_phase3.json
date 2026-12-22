@@ -1,0 +1,306 @@
+{
+  "generated_at": "2026-12-20T07:49:43Z",
+  "synthetic": {
+    "synthetic_titles": 16000,
+    "seed_seconds": 5.27,
+    "db_size_bytes": 15200256,
+    "with_phase3_indexes": {
+      "search_q_persian": {
+        "runs_ms": [
+          1098.952,
+          1206.382,
+          1393.411,
+          1647.11,
+          1185.753
+        ],
+        "min_ms": 1098.952,
+        "median_ms": 1206.382,
+        "max_ms": 1647.11,
+        "result_size": 5
+      },
+      "search_q_english": {
+        "runs_ms": [
+          310.97,
+          326.231,
+          317.699,
+          308.024,
+          329.436
+        ],
+        "min_ms": 308.024,
+        "median_ms": 317.699,
+        "max_ms": 329.436,
+        "result_size": 5
+      },
+      "search_filter_combined": {
+        "runs_ms": [
+          314.55,
+          311.451,
+          286.68,
+          286.086,
+          278.068
+        ],
+        "min_ms": 278.068,
+        "median_ms": 286.68,
+        "max_ms": 314.55,
+        "result_size": 5
+      },
+      "pagination": {
+        "runs_ms": [
+          323.319,
+          319.992,
+          314.439,
+          355.09,
+          339.153
+        ],
+        "min_ms": 314.439,
+        "median_ms": 323.319,
+        "max_ms": 355.09,
+        "result_size": 5
+      },
+      "legacy_search": {
+        "runs_ms": [
+          454.803,
+          541.517,
+          447.787,
+          452.902,
+          453.178
+        ],
+        "min_ms": 447.787,
+        "median_ms": 453.178,
+        "max_ms": 541.517,
+        "result_size": 0
+      },
+      "title_detail": {
+        "runs_ms": [
+          0.511,
+          0.112,
+          0.12,
+          0.1,
+          0.09
+        ],
+        "min_ms": 0.09,
+        "median_ms": 0.112,
+        "max_ms": 0.511,
+        "result_size": 73
+      },
+      "stats": {
+        "runs_ms": [
+          44.911,
+          42.401,
+          46.907,
+          45.736,
+          44.253
+        ],
+        "min_ms": 42.401,
+        "median_ms": 44.911,
+        "max_ms": 46.907,
+        "result_size": 22
+      },
+      "duplicate_audit": {
+        "runs_ms": [
+          1540.985
+        ],
+        "min_ms": 1540.985,
+        "median_ms": 1540.985,
+        "max_ms": 1540.985,
+        "result_size": 11
+      },
+      "find_title": {
+        "runs_ms": [
+          6.684,
+          7.754,
+          6.125,
+          7.238,
+          7.04
+        ],
+        "min_ms": 6.125,
+        "median_ms": 7.04,
+        "max_ms": 7.754,
+        "result_size": null
+      },
+      "repeated_ingestion_10x": {
+        "runs_ms": [
+          6.454,
+          4.835,
+          4.394
+        ],
+        "min_ms": 4.394,
+        "median_ms": 4.835,
+        "max_ms": 6.454,
+        "result_size": null
+      },
+      "plans": {
+        "q_title_fa": [
+          "SCAN t"
+        ],
+        "q_title_en": [
+          "SCAN t"
+        ],
+        "type_year_sort": [
+          "SEARCH t USING INDEX idx_titles_type_year (type=?)",
+          "USE TEMP B-TREE FOR ORDER BY"
+        ],
+        "imdb": [
+          "SEARCH titles USING INDEX idx_titles_imdb (imdb_id=?)"
+        ],
+        "source_filter": [
+          "SCAN t USING COVERING INDEX sqlite_autoindex_titles_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH s USING COVERING INDEX idx_sources_title (title_id=? AND site=?)"
+        ],
+        "page_count": [
+          "SEARCH t USING COVERING INDEX idx_titles_type_year (type=?)"
+        ]
+      }
+    },
+    "without_phase3_indexes_before": {
+      "search_q_persian": {
+        "runs_ms": [
+          1158.926,
+          1305.576,
+          1133.531,
+          1173.887,
+          1063.284
+        ],
+        "min_ms": 1063.284,
+        "median_ms": 1158.926,
+        "max_ms": 1305.576,
+        "result_size": 5
+      },
+      "search_q_english": {
+        "runs_ms": [
+          686.473,
+          689.603,
+          689.534,
+          730.317,
+          680.441
+        ],
+        "min_ms": 680.441,
+        "median_ms": 689.534,
+        "max_ms": 730.317,
+        "result_size": 5
+      },
+      "search_filter_combined": {
+        "runs_ms": [
+          24791.276,
+          28713.387,
+          25888.425,
+          26660.883,
+          28277.887
+        ],
+        "min_ms": 24791.276,
+        "median_ms": 26660.883,
+        "max_ms": 28713.387,
+        "result_size": 5
+      },
+      "pagination": {
+        "runs_ms": [
+          854.137,
+          835.777,
+          857.618,
+          898.609,
+          902.839
+        ],
+        "min_ms": 835.777,
+        "median_ms": 857.618,
+        "max_ms": 902.839,
+        "result_size": 5
+      },
+      "legacy_search": {
+        "runs_ms": [
+          786.277,
+          688.908,
+          624.845,
+          608.851,
+          692.492
+        ],
+        "min_ms": 608.851,
+        "median_ms": 688.908,
+        "max_ms": 786.277,
+        "result_size": 0
+      },
+      "title_detail": {
+        "runs_ms": [
+          1.945,
+          0.791,
+          0.862,
+          0.729,
+          0.751
+        ],
+        "min_ms": 0.729,
+        "median_ms": 0.791,
+        "max_ms": 1.945,
+        "result_size": 73
+      },
+      "stats": {
+        "runs_ms": [
+          22339.569,
+          28016.973,
+          18925.244,
+          18510.929,
+          19036.093
+        ],
+        "min_ms": 18510.929,
+        "median_ms": 19036.093,
+        "max_ms": 28016.973,
+        "result_size": 22
+      },
+      "duplicate_audit": {
+        "runs_ms": [
+          2999.305
+        ],
+        "min_ms": 2999.305,
+        "median_ms": 2999.305,
+        "max_ms": 2999.305,
+        "result_size": 11
+      },
+      "find_title": {
+        "runs_ms": [
+          7.298,
+          10.516,
+          7.964,
+          9.553,
+          13.224
+        ],
+        "min_ms": 7.298,
+        "median_ms": 9.553,
+        "max_ms": 13.224,
+        "result_size": null
+      },
+      "repeated_ingestion_10x": {
+        "runs_ms": [
+          14.946,
+          21.685,
+          19.553
+        ],
+        "min_ms": 14.946,
+        "median_ms": 19.553,
+        "max_ms": 21.685,
+        "result_size": null
+      },
+      "plans": {
+        "q_title_fa": [
+          "SCAN t"
+        ],
+        "q_title_en": [
+          "SCAN t"
+        ],
+        "type_year_sort": [
+          "SEARCH t USING INDEX idx_titles_type_year (type=?)",
+          "USE TEMP B-TREE FOR ORDER BY"
+        ],
+        "imdb": [
+          "SEARCH titles USING INDEX idx_titles_type_year (type=?)"
+        ],
+        "source_filter": [
+          "SCAN t USING COVERING INDEX sqlite_autoindex_titles_1",
+          "CORRELATED SCALAR SUBQUERY 1",
+          "SEARCH s USING INDEX sqlite_autoindex_sources_2 (site=?)"
+        ],
+        "page_count": [
+          "SEARCH t USING COVERING INDEX idx_titles_type_year (type=?)"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,66 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --mac-canvas: #0b0c0f;
+    --mac-sidebar: rgba(20, 22, 27, 0.84);
+    --mac-surface: #15171c;
+    --mac-surface-elevated: #1c1f26;
+    --mac-border: rgba(255, 255, 255, 0.08);
+    --mac-border-strong: rgba(255, 255, 255, 0.14);
+    --mac-accent: #0a84ff;
+    --mac-accent-hover: #2492ff;
+  }
+
+  html {
+    font-family: 'Vazirmatn', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--mac-canvas);
+    color: #f3f4f6;
+    overflow-x: hidden;
+  }
+}
+
+.font-latin {
+  font-family: 'Plus Jakarta Sans', 'Vazirmatn', sans-serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', 'Vazirmatn', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.mac-ease {
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Soft macOS dark scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

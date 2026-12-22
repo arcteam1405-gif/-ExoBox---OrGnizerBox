@@ -1,0 +1,7 @@
+{
+  "name": "exobox-universal-scraper-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Unified Chrome extension for EXOBOX scraper configuration, visual selector picking and deterministic selector recovery. Load this folder as an unpacked extension; package.json is only for Node-based tests."
+}

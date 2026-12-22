@@ -1,0 +1,46 @@
+[package]
+name = "cinematec-organizer"
+version = "1.2.0"
+description = "سینماتک مک — آرشیو و مرتب‌سازی آفلاین فیلم و سریال روی دسکتاپ"
+authors = ["Cinematec"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "cinematec_organizer_lib"
+# فقط دسکتاپ ویندوز هدف است؛ cdylib روی تارگت GNU ویندوز با خطای
+# «export ordinal too large» لینک نمی‌شود و برای اپ دسکتاپ هم لازم نیست.
+crate-type = ["staticlib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "time", "sync", "process"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+
+jwalk = "0.8"
+scraper = "0.21"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+sysinfo = "0.33"
+regex = "1"
+sha2 = "0.10"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

@@ -1,0 +1,57 @@
+{
+  "source": "catalog_prod_before_phase1_20261220-100003.sqlite3",
+  "checked_at": "2026-12-20T17:04:35.245812+03:30",
+  "before": {
+    "schema": "4",
+    "integrity": [
+      "ok"
+    ],
+    "foreign_key_violations": 0,
+    "counts": {
+      "meta": 4,
+      "titles": 16215,
+      "people": 25052,
+      "title_people": 30815,
+      "assets": 43773,
+      "trailers": 13859,
+      "sources": 22532,
+      "versions": 21579,
+      "links": 230555,
+      "subtitles": 13635,
+      "items_state": 37554,
+      "review_queue": 0,
+      "site_counters": 12,
+      "errors": 256
+    }
+  },
+  "after": {
+    "schema": "5",
+    "integrity": [
+      "ok"
+    ],
+    "foreign_key_violations": 0,
+    "counts": {
+      "meta": 4,
+      "titles": 16215,
+      "people": 25052,
+      "title_people": 30815,
+      "assets": 43773,
+      "trailers": 13859,
+      "sources": 22532,
+      "versions": 21579,
+      "links": 230555,
+      "subtitles": 13635,
+      "items_state": 37554,
+      "review_queue": 0,
+      "site_counters": 12,
+      "errors": 256,
+      "title_age_ratings": 0,
+      "content_warnings": 0
+    }
+  },
+  "v_catalog": 16215,
+  "fts": "ok",
+  "manifest_schema": 5,
+  "scraper": "1.1.3",
+  "reopen": "ok"
+}

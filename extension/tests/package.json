@@ -1,0 +1,12 @@
+{
+  "name": "exobox-studio-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dev-only tests for EXOBOX Universal Scraper Studio (not bundled in the extension).",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}

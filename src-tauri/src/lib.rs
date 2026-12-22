@@ -1,0 +1,336 @@
+//! نقطه اتصال Tauri v2: ثبت State، پلاگین‌ها و تمام Commandهای IPC.
+
+// فهرست بلند Commandها با ماکروی generate_handler تودرتو می‌شود؛ سقف بازگشت را بالا می‌بریم.
+#![recursion_limit = "1024"]
+
+mod commands;
+mod db;
+mod fsutil;
+mod models;
+mod state;
+
+#[cfg(test)]
+mod backend_tests;
+
+use std::sync::RwLock;
+
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{TrayIconBuilder, TrayIconEvent},
+    Manager, Runtime, WindowEvent,
+};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+use state::AppState;
+
+const TRAY_SHOW_ID: &str = "tray-show";
+const TRAY_QUIT_ID: &str = "tray-quit";
+
+fn show_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// نمایش/مخفف‌کردن پنجره اصلی؛ اگر پنجره دیده می‌شود و فوکوس دارد مخفی می‌شود.
+fn toggle_main_window<R: Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let visible = window.is_visible().unwrap_or(false);
+        let focused = window.is_focused().unwrap_or(false);
+        if visible && focused {
+            let _ = window.hide();
+        } else {
+            show_main_window(app);
+        }
+    }
+}
+
+/// آیکن سینی سیستم با منوی نمایش/خروج؛ بستن پنجره فقط آن را پنهان می‌کند.
+fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let show_item = MenuItem::with_id(
+        app,
+        TRAY_SHOW_ID,
+        "نمایش پنجره",
+        true,
+        None::<&str>,
+    )?;
+    let quit_item = MenuItem::with_id(app, TRAY_QUIT_ID, "خروج کامل", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+
+    let mut tray = TrayIconBuilder::with_id("main-tray")
+        .menu(&menu)
+        .tooltip("سینماتک مک — در حال اجرا در پس‌زمینه")
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            TRAY_SHOW_ID => show_main_window(app),
+            TRAY_QUIT_ID => {
+                // خروج کامل = توقف موتور ایندکس هم (تا بدون برنامه در پس‌زمینه ادامه ندهد).
+                if let Some(state) = app.try_state::<AppState>() {
+                    commands::catalog::stop_orphan_engine(&state.app_dir);
+                }
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if matches!(event, TrayIconEvent::DoubleClick { .. }) {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+
+    tray.build(app)?;
+    Ok(())
+}
+
+fn initialize(app: &mut tauri::App) -> Result<(), String> {
+    let app_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("مسیر داده برنامه پیدا نشد: {error}"))?;
+
+    std::fs::create_dir_all(&app_dir)
+        .map_err(|error| format!("ساخت پوشه داده برنامه ناموفق بود: {error}"))?;
+
+    // فقط پوشه‌ی داده‌ی خود برنامه برای نمایش تصاویر (پوستر و کپچا) باز می‌شود.
+    if let Err(error) = app.asset_protocol_scope().allow_directory(&app_dir, true) {
+        eprintln!("[asset] دسترسی پوشه داده برنامه ناموفق بود: {error}");
+    }
+
+    // اگر از اجرای قبلی برنامه پروسه‌ی موتور کاتالوگ باقی مانده، همین ابتدا متوقف شود
+    // تا ایندکس بدون درخواست کاربر در پس‌زمینه ادامه پیدا نکند.
+    commands::catalog::stop_orphan_engine(&app_dir);
+
+    let pool = tauri::async_runtime::block_on(db::init(&app_dir))?;
+
+    let settings = commands::settings::load_settings(&app_dir);
+    // پوشه‌ی ذخیره‌سازی فعلی کاتالوگ هم باید برای نمایش پوستر/بنر مجاز باشد؛
+    // قبلاً فقط پوشه‌ی AppData مجاز بود و بعد از ری‌استارت تصاویر لود نمی‌شدند.
+    let catalog_storage = commands::settings::catalog_storage_dir(&app_dir, &settings);
+    if let Err(error) = app.asset_protocol_scope().allow_directory(&catalog_storage, true) {
+        eprintln!("[asset] دسترسی پوشه ذخیره‌سازی کاتالوگ ناموفق بود: {error}");
+    }
+    let tmdb_key = settings
+        .tmdb_api_key
+        .filter(|key| !key.trim().is_empty())
+        .or_else(commands::settings::env_tmdb_key);
+
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(25))
+        .user_agent("CinematecMac/1.0 (+tauri)")
+        .build()
+        .map_err(|error| format!("ساخت کلاینت HTTP ناموفق بود: {error}"))?;
+
+    app.manage(AppState {
+        pool,
+        app_dir,
+        http,
+        tmdb_key: RwLock::new(tmdb_key),
+        proxy: std::sync::Mutex::new(commands::proxy::ProxyRuntime::default()),
+        extension: std::sync::Mutex::new(None),
+        enrich_cache: RwLock::new(std::collections::HashMap::new()),
+        f2m_pid: std::sync::Mutex::new(None),
+    });
+
+    // پل افزونه مرورگر همان ابتدا بالا می‌آید تا داده سایت‌ها از دست نرود.
+    if let Err(error) = commands::extension_bridge::start_from_app(&app.handle()) {
+        eprintln!("[extension] راه‌اندازی پل افزونه ناموفق بود: {error}");
+    }
+
+    // اجرای خودکار پروکسی در پس‌زمینه (مدت راه‌اندازی پنجره را تأخیر نمی‌اندازد).
+    let proxy_handle = app.handle().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = proxy_handle.state::<AppState>();
+        commands::proxy::auto_start(&state);
+    });
+
+    Ok(())
+}
+
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state() == ShortcutState::Pressed
+                        && shortcut.matches(Modifiers::CONTROL, Code::Backquote)
+                    {
+                        toggle_main_window(app);
+                    }
+                })
+                .build(),
+        )
+        .plugin(tauri_plugin_autostart::Builder::new().arg("--hidden").build())
+        .setup(|app| {
+            initialize(app).map_err(|error| {
+                Box::<dyn std::error::Error>::from(std::io::Error::other(error))
+            })?;
+            setup_tray(app)?;
+
+            // Ctrl + ` از هر جای ویندوز پنجره را نمایش/مخفی می‌کند.
+            let shortcut = Shortcut::new(Some(Modifiers::CONTROL), Code::Backquote);
+            if let Err(error) = app.global_shortcut().register(shortcut) {
+                eprintln!("ثبت میان‌بر سراسری Ctrl+` ناموفق بود: {error}");
+            }
+
+            // اجرای خودکار با ویندوز این پرچم را می‌فرستد تا برنامه فقط در سینی بالا بیاید.
+            if std::env::args().any(|argument| argument == "--hidden") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // بستن پنجره سرویس پس‌زمینه را نمی‌کشد؛ خروج کامل از منوی سینی است.
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            // وضعیت کلی
+            commands::snapshot::load_app_snapshot,
+            // مسیرها و تشخیص واقعی دیسک
+            commands::files::inspect_path,
+            commands::files::inspect_paths,
+            commands::files::reveal_path,
+            commands::files::open_external_url,
+            commands::files::reconcile_moved_status,
+            // پروکسی محلی VLESS
+            commands::proxy::get_proxy_settings,
+            commands::proxy::save_proxy_settings,
+            commands::proxy::proxy_status,
+            commands::proxy::proxy_start,
+            commands::proxy::proxy_stop,
+            commands::proxy::proxy_download_core,
+            // غنی‌سازی فوری TMDb (پوستر/تریلر)
+            commands::enrichment::enrich_media_lookup,
+            // دانلود تریلر با yt-dlp
+            commands::trailers::ytdlp_status,
+            commands::trailers::ytdlp_download,
+            commands::trailers::download_trailer_for_media,
+            commands::trailers::download_trailer_to_path,
+            // پل افزونه مرورگر
+            commands::extension_bridge::extension_bridge_status,
+            commands::extension_bridge::extension_bridge_restart,
+            commands::extension_bridge::save_extension_port,
+            commands::extension_bridge::list_extractor_scripts,
+            commands::extension_bridge::save_extractor_script,
+            commands::extension_bridge::delete_extractor_script,
+            commands::extension_bridge::list_extension_captures,
+            commands::extension_bridge::delete_extension_capture,
+            commands::extension_bridge::mark_extension_capture_consumed,
+            commands::extension_bridge::list_extension_queue,
+            commands::extension_bridge::queue_media_for_extension,
+            commands::extension_bridge::remove_extension_queue,
+            // اسکرپر فیلم‌۲مدیا و پایگاه‌داده آن
+            commands::film2media::f2m_status,
+            commands::film2media::f2m_run_update,
+            commands::film2media::f2m_cancel,
+            commands::film2media::f2m_import,
+            commands::film2media::f2m_list_items,
+            commands::film2media::f2m_item_detail,
+            commands::film2media::f2m_latest_captcha,
+            commands::film2media::f2m_submit_captcha,
+            // ایندکس کامل کاتالوگ (فیلم‌۲مدیا + زردفیلم)
+            commands::catalog::catalog_status,
+            commands::catalog::catalog_run,
+            commands::catalog::catalog_sync,
+            commands::catalog::scraper_plugins_list,
+            commands::catalog::scraper_plugin_import,
+            commands::catalog::scraper_plugin_delete,
+            commands::catalog::catalog_storage_report,
+            commands::catalog::catalog_errors,
+            commands::catalog::catalog_errors_retry,
+            commands::catalog::catalog_set_storage_dir,
+            commands::catalog::catalog_pick_storage_dir,
+            commands::catalog::catalog_clean_legacy_storage,
+            commands::catalog::catalog_repair_run,
+            commands::catalog::catalog_fix_metadata,
+            commands::catalog::catalog_match_url,
+            commands::catalog::catalog_import_url,
+            commands::catalog::catalog_title_links,
+            commands::catalog::catalog_queue_download,
+            commands::catalog::catalog_download_queue_list,
+            commands::catalog::get_site_proxy_settings,
+            commands::catalog::save_site_proxy_settings,
+            commands::catalog::catalog_people_list,
+            commands::catalog::catalog_people_merge,
+            // آرشیو
+            commands::media::load_library,
+            commands::media::save_library,
+            commands::media::upsert_media_item,
+            commands::media::delete_media_item,
+            commands::media::search_media,
+            commands::media::reorder_media,
+            // هاردها و مسیریابی
+            commands::drives::detect_system_drives,
+            commands::drives::list_drives,
+            commands::drives::get_storage_overview,
+            commands::drives::compute_storage_plan,
+            commands::drives::reserve_storage_job,
+            commands::drives::cancel_storage_job,
+            commands::drives::list_storage_jobs,
+            commands::drives::save_drive_config,
+            commands::drives::delete_drive,
+            commands::drives::compute_routing_plan,
+            // اسکن
+            commands::scanner::scan_movie_file,
+            commands::scanner::scan_series_folder,
+            commands::scanner::scan_media_path,
+            commands::scanner::pick_media_folder,
+            commands::scanner::pick_media_file,
+            commands::scanner::pick_directory,
+            // انتقال اتمیک
+            commands::mover::move_media_to_drive,
+            commands::mover::download_media_assets,
+            // پوشه‌های خام / Inbox با اسکن و تأیید کاربر
+            commands::inbox::list_inbox_folders,
+            commands::inbox::set_inbox_folders,
+            commands::inbox::scan_inbox_folders,
+            commands::inbox::transfer_inbox_items,
+            // پخش تمام‌صفحه فیلم و تریلر
+            commands::playback::resolve_playback_sources,
+            // بازیگران
+            commands::actors::list_actors,
+            commands::actors::upsert_actor,
+            commands::actors::delete_actor,
+            commands::actors::reorder_actors,
+            commands::actors::filter_works_by_actor,
+            commands::actors::sync_actors_from_library,
+            // HTML و TMDB
+            commands::html_parser::parse_saved_html,
+            commands::html_parser::pick_html_file,
+            commands::tmdb::tmdb_status,
+            commands::tmdb::tmdb_search,
+            commands::tmdb::tmdb_details,
+            commands::tmdb::tmdb_person_search,
+            commands::tmdb::tmdb_person_details,
+            commands::tmdb::tmdb_search_and_fetch,
+            // تنظیمات و الگوهای سایت
+            commands::settings::set_tmdb_api_key,
+            commands::settings::get_app_paths,
+            // اجرا در پس‌زمینه و استارت‌آپ ویندوز
+            commands::background::get_autostart_enabled,
+            commands::background::set_autostart_enabled,
+            commands::site_profiles::list_site_profiles,
+            commands::site_profiles::save_site_profiles,
+            commands::site_profiles::delete_site_profile,
+        ])
+        .build(tauri::generate_context!())
+        .expect("خطا در ساخت برنامه سینماتک مک");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            let state = app_handle.state::<AppState>();
+            let _ = commands::proxy::stop(&state);
+        }
+    });
+}

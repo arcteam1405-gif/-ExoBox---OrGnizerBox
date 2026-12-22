@@ -1,0 +1,6 @@
+{
+  "name": "سینماتک مک",
+  "description": "سیستم هوشمند مرتب‌سازی و آرشیو فیلم و سریال با پیش‌نمایش زنده، استخراج متادیتا از پوشه‌های HTML و اتصال به TMDB",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

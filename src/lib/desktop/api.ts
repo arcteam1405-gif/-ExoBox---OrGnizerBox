@@ -1,0 +1,668 @@
+import type {
+  TmdbDetailsResult,
+  TmdbPersonResult,
+  TmdbSearchResult,
+} from '../../types/media';
+import { invokeCommand, isDesktop, listenDesktopEvent, toDisplayError } from './tauri';
+import type {
+  CatalogMatch,
+  CatalogImportResult,
+  CatalogImportLink,
+  DownloadQueueItem,
+  SiteProxySettings,
+  CatalogPeopleMerge,
+  CatalogPerson,
+  CatalogStatus,
+  CatalogStorageReport,
+  CatalogErrorsResult,
+  CatalogSyncResult,
+  ScraperPluginsResult,
+  F2mCaptcha,
+  F2mImportResult,
+  F2mItem,
+  F2mItemDetail,
+  F2mProgress,
+  F2mRunStart,
+  F2mStatus,
+  BridgeStatus,
+  ExtensionCapture,
+  ExtensionQueueItem,
+  ExtractorScript,
+  InboxFolder,
+  InboxScanReport,
+  InboxTransferRequest,
+  InboxTransferResult,
+  MediaEnrichment,
+  ParsedHtmlPayload,
+  PathStatus,
+  ProxySettingsView,
+  ProxyStatus,
+  TmdbStatus,
+  TrailerResult,
+  YtDlpStatus,
+} from './types';
+
+async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  const data: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message =
+      (data as { message?: string } | null)?.message ||
+      'ارتباط با سرور TMDB ناموفق بود.';
+    throw new Error(message);
+  }
+  return data as T;
+}
+
+export async function getTmdbStatus(): Promise<TmdbStatus> {
+  try {
+    if (isDesktop()) {
+      return await invokeCommand<TmdbStatus>('tmdb_status');
+    }
+    return await getJson<TmdbStatus>('/api/tmdb/status');
+  } catch {
+    return { configured: false };
+  }
+}
+
+export async function searchTmdb(params: {
+  query: string;
+  type?: string;
+  year?: string;
+  language?: string;
+}): Promise<{ results: TmdbSearchResult[] }> {
+  const type = params.type || 'multi';
+  const language = params.language || 'fa-IR';
+
+  try {
+    if (isDesktop()) {
+      return await invokeCommand<{ results: TmdbSearchResult[] }>('tmdb_search', {
+        query: params.query,
+        mediaType: type,
+        year: params.year ?? '',
+        language,
+      });
+    }
+
+    const search = new URLSearchParams({ query: params.query, type, language });
+    if (params.year) search.set('year', params.year);
+    return await getJson<{ results: TmdbSearchResult[] }>(
+      `/api/tmdb/search?${search.toString()}`
+    );
+  } catch (error) {
+    throw new Error(toDisplayError(error, 'خطا در جستجوی TMDB.'));
+  }
+}
+
+export async function fetchTmdbDetails(
+  mediaType: string,
+  tmdbId: number
+): Promise<TmdbDetailsResult> {
+  try {
+    if (isDesktop()) {
+      return await invokeCommand<TmdbDetailsResult>('tmdb_details', {
+        mediaType,
+        tmdbId,
+      });
+    }
+    return await getJson<TmdbDetailsResult>(
+      `/api/tmdb/details/${mediaType}/${tmdbId}`
+    );
+  } catch (error) {
+    throw new Error(toDisplayError(error, 'خطا در دریافت جزئیات از TMDB.'));
+  }
+}
+
+export async function searchTmdbPerson(
+  query: string
+): Promise<{ results: TmdbPersonResult[] }> {
+  try {
+    if (isDesktop()) {
+      return await invokeCommand<{ results: TmdbPersonResult[] }>(
+        'tmdb_person_search',
+        { query, language: 'fa-IR' }
+      );
+    }
+    return await getJson<{ results: TmdbPersonResult[] }>(
+      `/api/tmdb/person/search?query=${encodeURIComponent(query)}&language=fa-IR`
+    );
+  } catch (error) {
+    throw new Error(toDisplayError(error, 'خطا در جستجوی بازیگر در TMDB.'));
+  }
+}
+
+export async function fetchTmdbPerson(personId: number): Promise<TmdbPersonResult> {
+  try {
+    if (isDesktop()) {
+      return await invokeCommand<TmdbPersonResult>('tmdb_person_details', {
+        personId,
+      });
+    }
+    return await getJson<TmdbPersonResult>(`/api/tmdb/person/${personId}`);
+  } catch (error) {
+    throw new Error(toDisplayError(error, 'خطا در دریافت اطلاعات بازیگر.'));
+  }
+}
+
+export async function listInboxFolders(): Promise<InboxFolder[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<InboxFolder[]>('list_inbox_folders');
+}
+
+export async function setInboxFolders(paths: string[]): Promise<InboxFolder[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<InboxFolder[]>('set_inbox_folders', { paths });
+}
+
+export async function scanInboxFolders(): Promise<InboxScanReport | null> {
+  if (!isDesktop()) return null;
+  return invokeCommand<InboxScanReport>('scan_inbox_folders');
+}
+
+export async function transferInboxItems(
+  items: InboxTransferRequest[]
+): Promise<InboxTransferResult[]> {
+  if (!isDesktop()) {
+    throw new Error('انتقال از پوشه خام فقط در نسخه دسکتاپ در دسترس است.');
+  }
+  return invokeCommand<InboxTransferResult[]>('transfer_inbox_items', { items });
+}
+
+export async function saveTmdbApiKey(apiKey: string): Promise<boolean> {
+  if (!isDesktop()) {
+    throw new Error('ذخیره کلید TMDB فقط در نسخه دسکتاپ امکان‌پذیر است.');
+  }
+  return invokeCommand<boolean>('set_tmdb_api_key', { apiKey });
+}
+
+/**
+ * انتخاب و پارس بومی فایل HTML با Rust (بدون محدودیت sandbox مرورگر).
+ * خروجی شامل همه تصاویر یافت‌شده است تا کاربر نقش پوستر/بنر را تعیین کند.
+ */
+export async function pickAndParseHtmlNative(
+  profileId?: string
+): Promise<ParsedHtmlPayload | null> {
+  if (!isDesktop()) return null;
+  const htmlPath = await invokeCommand<string | null>('pick_html_file');
+  if (!htmlPath) return null;
+  return invokeCommand<ParsedHtmlPayload>('parse_saved_html', {
+    htmlPath,
+    profileId: profileId && profileId !== 'auto' ? profileId : null,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// پروکسی محلی VLESS، TMDb فوری، yt-dlp و پل افزونه مرورگر
+// ---------------------------------------------------------------------------
+
+export async function getProxySettings(): Promise<ProxySettingsView | null> {
+  if (!isDesktop()) return null;
+  return invokeCommand<ProxySettingsView>('get_proxy_settings');
+}
+
+export async function saveProxySettings(params: {
+  vlessUri: string;
+  enabled: boolean;
+  httpPort: number;
+  socksPort: number;
+  corePath: string;
+}): Promise<ProxyStatus> {
+  return invokeCommand<ProxyStatus>('save_proxy_settings', params);
+}
+
+export async function getProxyStatus(): Promise<ProxyStatus | null> {
+  if (!isDesktop()) return null;
+  return invokeCommand<ProxyStatus>('proxy_status');
+}
+
+export async function startProxy(): Promise<ProxyStatus> {
+  return invokeCommand<ProxyStatus>('proxy_start');
+}
+
+export async function stopProxy(): Promise<ProxyStatus> {
+  return invokeCommand<ProxyStatus>('proxy_stop');
+}
+
+export async function downloadProxyCore(): Promise<ProxyStatus> {
+  return invokeCommand<ProxyStatus>('proxy_download_core');
+}
+
+export async function getYtDlpStatus(): Promise<YtDlpStatus | null> {
+  if (!isDesktop()) return null;
+  return invokeCommand<YtDlpStatus>('ytdlp_status');
+}
+
+export async function downloadYtDlp(): Promise<YtDlpStatus> {
+  return invokeCommand<YtDlpStatus>('ytdlp_download');
+}
+
+export async function downloadTrailerForMedia(mediaId: string): Promise<TrailerResult> {
+  return invokeCommand<TrailerResult>('download_trailer_for_media', { mediaId });
+}
+
+export async function downloadTrailerToPath(
+  folderPath: string,
+  trailerUrl: string
+): Promise<TrailerResult> {
+  return invokeCommand<TrailerResult>('download_trailer_to_path', {
+    folderPath,
+    trailerUrl,
+  });
+}
+
+export async function enrichMediaLookup(
+  query: string,
+  kind: 'movie' | 'series',
+  year?: number | null
+): Promise<MediaEnrichment> {
+  return invokeCommand<MediaEnrichment>('enrich_media_lookup', {
+    query,
+    kind,
+    year: year ?? null,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// اسکرپر فیلم‌۲مدیا و پایگاه‌داده آن
+// ---------------------------------------------------------------------------
+export async function getF2mStatus(): Promise<F2mStatus | null> {
+  if (!isDesktop()) return null;
+  try {
+    return await invokeCommand<F2mStatus>('f2m_status');
+  } catch {
+    return null;
+  }
+}
+
+export async function startF2mUpdate(params: {
+  maxPages?: number;
+  force?: boolean;
+}): Promise<F2mRunStart> {
+  return invokeCommand<F2mRunStart>('f2m_run_update', {
+    maxPages: params.maxPages ?? 5,
+    force: params.force ?? false,
+  });
+}
+
+export async function cancelF2mUpdate(): Promise<boolean> {
+  return invokeCommand<boolean>('f2m_cancel');
+}
+
+export async function importF2mLibrary(): Promise<F2mImportResult> {
+  return invokeCommand<F2mImportResult>('f2m_import');
+}
+
+export async function listF2mItems(
+  limit = 120,
+  query = '',
+  sort = 'newest',
+  site = 'all',
+  kind = 'all'
+): Promise<F2mItem[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<F2mItem[]>('f2m_list_items', {
+    limit,
+    query: query || null,
+    sort,
+    site,
+    kind,
+  });
+}
+
+/** جزئیات کامل یک اثر کاتالوگ برای پنجره اطلاعات بیشتر. */
+export async function getF2mItemDetail(id: string): Promise<F2mItemDetail> {
+  return invokeCommand<F2mItemDetail>('f2m_item_detail', { id });
+}
+
+/** باز کردن نشانی وب در مرورگر پیش‌فرض سیستم. */
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isDesktop()) return;
+  await invokeCommand<void>('open_external_url', { url });
+}
+
+/** وضعیت موتور ایندکس کامل کاتالوگ (فیلم‌۲مدیا + زردفیلم). */
+export async function getCatalogStatus(): Promise<CatalogStatus | null> {
+  if (!isDesktop()) return null;
+  try {
+    return await invokeCommand<CatalogStatus>('catalog_status');
+  } catch {
+    return null;
+  }
+}
+
+/** شروع/ادامه‌ی ایندکس کامل هر دو سایت در پس‌زمینه. */
+export async function startCatalogUpdate(): Promise<F2mRunStart> {
+  return invokeCommand<F2mRunStart>('catalog_run');
+}
+
+/** همگام‌سازی خروجی موتور کاتالوگ در پایگاه‌داده‌ی برنامه. */
+export async function syncCatalog(): Promise<CatalogSyncResult> {
+  return invokeCommand<CatalogSyncResult>('catalog_sync');
+}
+
+/** فهرست افزونه‌های اسکرپر نصب‌شده در پوشه scraper‌ها. */
+export async function listScraperPlugins(): Promise<ScraperPluginsResult> {
+  return invokeCommand<ScraperPluginsResult>('scraper_plugins_list');
+}
+
+/** انتخاب و افزودن دستی یک فایل افزونه (.py/.yaml/.yml/.json). */
+export async function importScraperPlugin(): Promise<ScraperPluginsResult | null> {
+  return invokeCommand<ScraperPluginsResult | null>('scraper_plugin_import');
+}
+
+/** حذف یک افزونه اسکرپر. */
+export async function deleteScraperPlugin(file: string): Promise<ScraperPluginsResult> {
+  return invokeCommand<ScraperPluginsResult>('scraper_plugin_delete', { file });
+}
+
+/** گزارش مسیر ذخیره‌سازی و سلامت فایل‌های رسانه. */
+export async function getCatalogStorageReport(): Promise<CatalogStorageReport | null> {
+  if (!isDesktop()) return null;
+  try {
+    return await invokeCommand<CatalogStorageReport>('catalog_storage_report');
+  } catch {
+    return null;
+  }
+}
+
+/** تغییر دستی پوشه‌ی ریشه‌ی داده‌های کاتالوگ. */
+export async function setCatalogStorageDir(dir: string): Promise<CatalogStorageReport> {
+  return invokeCommand<CatalogStorageReport>('catalog_set_storage_dir', { dir });
+}
+
+/** انتخاب پوشه‌ی جدید برای ذخیره‌سازی کاتالوگ از طریق دیالوگ. */
+export async function pickCatalogStorageDir(): Promise<CatalogStorageReport | null> {
+  return invokeCommand<CatalogStorageReport | null>('catalog_pick_storage_dir');
+}
+
+/** پاک کردن کپی قدیمی کاتالوگ در پوشه پیش‌فرض برنامه (درایو C). */
+export async function cleanLegacyCatalogStorage(): Promise<CatalogStorageReport> {
+  return invokeCommand<CatalogStorageReport>('catalog_clean_legacy_storage');
+}
+
+/** ترمیم آرشیو: فیلدهای جدید، تریلر/پوستر جاافتاده (اولویت ایرانی) و ادغام افراد. */
+export async function startCatalogRepair(): Promise<F2mRunStart> {
+  return invokeCommand<F2mRunStart>('catalog_repair_run');
+}
+
+/** اصلاح خودکار ژانرها و برچسب‌های انیمه/انیمیشن اشتباه (بدون اینترنت). */
+export async function fixCatalogMetadata(): Promise<{
+  ok: boolean;
+  updated: number;
+  total: number;
+  message: string;
+}> {
+  return invokeCommand('catalog_fix_metadata');
+}
+
+/** لیست خطاهای ثبت‌شده‌ی موتور کاتالوگ (پارس/TMDB/پوستر/بنر/تریلر). */
+export async function getCatalogErrors(filters?: {
+  status?: string;
+  stage?: string;
+  kind?: string;
+  limit?: number;
+}): Promise<CatalogErrorsResult> {
+  if (!isDesktop()) {
+    return { items: [], open: 0, temporary: 0, permanent: 0, resolved: 0, byStage: {} };
+  }
+  return invokeCommand<CatalogErrorsResult>('catalog_errors', {
+    status: filters?.status ?? null,
+    stage: filters?.stage ?? null,
+    kind: filters?.kind ?? null,
+    limit: filters?.limit ?? 300,
+  });
+}
+
+/** تلاش دوباره برای همه خطاها: خطاها موقت و صف‌ها دوباره فعال می‌شوند. */
+export async function retryCatalogErrors(): Promise<CatalogErrorsResult> {
+  return invokeCommand<CatalogErrorsResult>('catalog_errors_retry');
+}
+
+/** پیدا کردن آنی اثر از روی لینک صفحه/دانلود یا نام فایل. */
+export async function matchCatalogUrl(url: string): Promise<CatalogMatch | null> {
+  if (!isDesktop() || !url.trim()) return null;
+  return invokeCommand<CatalogMatch | null>('catalog_match_url', { url });
+}
+
+/** اندیس کردن لینک دستی زرفیلم/هکس‌دانلود/سایر سایت‌ها با همان موتور مادر. */
+export async function importCatalogUrl(url: string): Promise<CatalogImportResult> {
+  return invokeCommand<CatalogImportResult>('catalog_import_url', { url });
+}
+
+/** لینک‌های دانلود ذخیره‌شده برای یک اثر. */
+export async function getCatalogTitleLinks(titleId: string): Promise<CatalogImportLink[]> {
+  if (!isDesktop() || !titleId) return [];
+  return invokeCommand<CatalogImportLink[]>('catalog_title_links', { titleId });
+}
+
+/** افزودن لینک انتخاب‌شده به صف دانلود (فقط با اقدام صریح کاربر). */
+export async function queueCatalogDownload(params: {
+  titleId: string;
+  title: string;
+  site: string;
+  quality: number;
+  version: string;
+  url: string;
+  host: string;
+  ext: string;
+  season?: number | null;
+  episode?: number | null;
+}): Promise<DownloadQueueItem[]> {
+  return invokeCommand<DownloadQueueItem[]>('catalog_queue_download', {
+    titleId: params.titleId,
+    title: params.title,
+    site: params.site,
+    quality: params.quality,
+    version: params.version ?? '',
+    url: params.url,
+    host: params.host ?? '',
+    ext: params.ext ?? '',
+    season: params.season ?? null,
+    episode: params.episode ?? null,
+  });
+}
+
+export async function getDownloadQueue(): Promise<DownloadQueueItem[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<DownloadQueueItem[]>('catalog_download_queue_list');
+}
+
+export async function getSiteProxySettings(): Promise<SiteProxySettings | null> {
+  if (!isDesktop()) return null;
+  return invokeCommand<SiteProxySettings>('get_site_proxy_settings');
+}
+
+export async function saveSiteProxySettings(params: {
+  zarfilmEnabled: boolean;
+  siteProxies?: Record<string, string>;
+}): Promise<SiteProxySettings> {
+  return invokeCommand<SiteProxySettings>('save_site_proxy_settings', {
+    zarfilmEnabled: params.zarfilmEnabled,
+    siteProxies: params.siteProxies ?? {},
+  });
+}
+
+/** فهرست بازیگران/عوامل برای ادغام دستی. */
+export async function listCatalogPeople(
+  query: string,
+  limit = 80
+): Promise<CatalogPerson[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<CatalogPerson[]>('catalog_people_list', { query, limit });
+}
+
+/** ادغام یک شخص تکراری در رکورد اصلی. */
+export async function mergeCatalogPeople(
+  keepId: string,
+  mergeId: string
+): Promise<CatalogPeopleMerge> {
+  return invokeCommand<CatalogPeopleMerge>('catalog_people_merge', { keepId, mergeId });
+}
+
+export async function getF2mCaptcha(): Promise<F2mCaptcha | null> {
+  if (!isDesktop()) return null;
+  return invokeCommand<F2mCaptcha | null>('f2m_latest_captcha');
+}
+
+export async function submitF2mCaptcha(code: string): Promise<boolean> {
+  return invokeCommand<boolean>('f2m_submit_captcha', { code });
+}
+
+export function listenF2mProgress(
+  handler: (payload: F2mProgress) => void
+): Promise<() => void> {
+  return listenDesktopEvent<F2mProgress>('f2m-progress', handler);
+}
+
+export async function inspectPaths(paths: string[]): Promise<PathStatus[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<PathStatus[]>('inspect_paths', { paths });
+}
+
+export async function revealPath(path: string): Promise<void> {
+  if (!isDesktop()) return;
+  await invokeCommand<void>('reveal_path', { path });
+}
+
+export async function getExtensionBridgeStatus(): Promise<BridgeStatus | null> {
+  if (!isDesktop()) return null;
+  return invokeCommand<BridgeStatus>('extension_bridge_status');
+}
+
+export async function restartExtensionBridge(): Promise<BridgeStatus> {
+  return invokeCommand<BridgeStatus>('extension_bridge_restart');
+}
+
+export async function saveExtensionPort(port: number): Promise<BridgeStatus> {
+  return invokeCommand<BridgeStatus>('save_extension_port', { port });
+}
+
+export async function listExtractorScripts(): Promise<ExtractorScript[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<ExtractorScript[]>('list_extractor_scripts');
+}
+
+export async function saveExtractorScript(
+  script: Record<string, unknown>
+): Promise<ExtractorScript> {
+  return invokeCommand<ExtractorScript>('save_extractor_script', { script });
+}
+
+export async function deleteExtractorScript(scriptId: string): Promise<void> {
+  await invokeCommand<void>('delete_extractor_script', { scriptId });
+}
+
+export async function listExtensionCaptures(
+  limit = 50
+): Promise<ExtensionCapture[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<ExtensionCapture[]>('list_extension_captures', { limit });
+}
+
+export async function listExtensionQueue(): Promise<ExtensionQueueItem[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<ExtensionQueueItem[]>('list_extension_queue');
+}
+
+/** اثر را به صف تکمیل افزونه مرورگر می‌فرستد. */
+export async function queueMediaForExtension(
+  mediaId: string,
+  seasonNumber?: number | null
+): Promise<ExtensionQueueItem> {
+  return invokeCommand<ExtensionQueueItem>('queue_media_for_extension', {
+    mediaId,
+    seasonNumber: seasonNumber ?? null,
+  });
+}
+
+export async function removeExtensionQueue(mediaId: string): Promise<void> {
+  await invokeCommand<void>('remove_extension_queue', { mediaId });
+}
+
+export async function deleteExtensionCapture(captureId: string): Promise<void> {
+  await invokeCommand<void>('delete_extension_capture', { captureId });
+}
+
+export async function markExtensionCaptureConsumed(captureId: string): Promise<void> {
+  await invokeCommand<void>('mark_extension_capture_consumed', { captureId });
+}
+
+
+export interface StorageDriveOverview {
+  driveId: string;
+  name: string;
+  rootLabel: string;
+  volumeKey: string;
+  online: boolean;
+  capacityBytes: number;
+  freeBytes: number;
+  reservedBytes: number;
+  allocatableBytes: number;
+  fillPercent: number;
+  titleCount: number;
+  allowedCategories: string[];
+  reason: string;
+}
+
+export interface StorageOverview {
+  drives: StorageDriveOverview[];
+  totalCapacityOnlineBytes: number;
+  totalFreeOnlineBytes: number;
+}
+
+/** نمای ظرفیت واقعی هاردها؛ فقط Volumeهای آنلاین یکتا در جمع کل حساب می‌شوند. */
+export async function getStorageOverview(): Promise<StorageOverview> {
+  if (!isDesktop()) {
+    return { drives: [], totalCapacityOnlineBytes: 0, totalFreeOnlineBytes: 0 };
+  }
+  try {
+    return await invokeCommand<StorageOverview>('get_storage_overview');
+  } catch (error) {
+    throw new Error(toDisplayError(error, 'دریافت وضعیت هاردها ناموفق بود.'));
+  }
+}
+
+export interface StorageDestinationEvaluation {
+  driveId: string;
+  name: string;
+  rootLabel: string;
+  volumeKey: string;
+  online: boolean;
+  eligible: boolean;
+  reason: string;
+  capacityBytes: number;
+  freeBytes: number;
+  availableBytes: number;
+  reservedBytes: number;
+  requiredBytes: number;
+  safetyMarginBytes: number;
+  allocatableBytes: number;
+  fillPercentBefore: number;
+  fillPercentAfter: number;
+  countryPreferred: boolean;
+  isDefault: boolean;
+  selected: boolean;
+}
+
+export interface StoragePlanResult {
+  mediaId: string;
+  mode: string;
+  selectedDriveId: string | null;
+  selectedReason: string;
+  destinations: StorageDestinationEvaluation[];
+}
+
+/** پیش‌نمایش انتخاب مقصد (فقط خواندنی؛ رزرو یا انتقالی ایجاد نمی‌کند). */
+export async function computeStoragePlan(
+  mediaId: string,
+  options?: { sizeBytes?: number; manualDriveId?: string }
+): Promise<StoragePlanResult> {
+  if (!isDesktop()) {
+    throw new Error('پیش‌نمایش مقصد فقط در نسخه دسکتاپ در دسترس است.');
+  }
+  return await invokeCommand<StoragePlanResult>('compute_storage_plan', {
+    mediaId,
+    sizeBytes: options?.sizeBytes ?? null,
+    manualDriveId: options?.manualDriveId ?? null,
+  });
+}

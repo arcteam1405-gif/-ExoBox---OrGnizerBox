@@ -1,0 +1,13 @@
+requests>=2.31
+beautifulsoup4>=4.12
+lxml>=5.0
+PyYAML>=6.0
+python-dotenv>=1.0
+Pillow>=10.0
+jdatetime>=5.0
+pytest>=8.0
+
+# Optional: download embed (Aparat/YouTube) trailers with --allow-ytdlp
+# yt-dlp>=2024.1
+
+# Required on the system (not pip): ffmpeg + ffprobe

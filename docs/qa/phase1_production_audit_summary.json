@@ -1,0 +1,71 @@
+{
+  "generated_at": "2026-12-20",
+  "database": "D:/DOWNBOX/data/catalog.sqlite3",
+  "database_schema_version": 4,
+  "scraper_version": "1.1.3",
+  "database_unchanged_by_phase1": true,
+  "backup": {
+    "path": "docs/qa/backups/catalog_prod_before_phase1_20261220-100003.sqlite3",
+    "bytes": 416813056,
+    "sha256": "b5f715230a5989c2fa417795bf50b8fec11d0e488affba98637743e6cf32cc1a",
+    "integrity_check": "ok",
+    "foreign_key_violations": 0,
+    "titles": 16215,
+    "sources": 22532,
+    "links": 230555,
+    "versions": 21579,
+    "assets": 43773,
+    "trailers": 13859,
+    "items_state": 37554
+  },
+  "statistics": {
+    "titles": 16215,
+    "movies": 12882,
+    "series": 3333,
+    "f2m_distinct_titles": 11157,
+    "zard_distinct_titles": 9928,
+    "f2m_zard_shared": 4994,
+    "f2m_zard_union": 16091,
+    "hexdl_only_titles": 52,
+    "titles_without_source": 72,
+    "titles_with_source": 16143,
+    "orphan_sources": 0,
+    "duplicate_source_groups": 229,
+    "duplicate_source_groups_by_site": {"f2m": 75, "zard": 154},
+    "duplicate_same_site_url": 0,
+    "sources_by_site": {"f2m": 11244, "zard": 10115, "hexdl_doc": 88, "tmdb": 1085},
+    "difference_explained": "16215 - 16091 = 124 = 52 hexdl-only titles + 72 titles without any source"
+  },
+  "dry_run_documentary_repair": {
+    "mode": "dry-run",
+    "proposed_fixes": 7048,
+    "fixes_1_to_0": 7046,
+    "fixes_0_to_1": 2,
+    "review_no_genre": 770,
+    "applied": false
+  },
+  "dry_run_ratings": {
+    "titles_checked": 16215,
+    "out_of_range": 6,
+    "out_of_range_values": "all 0.0",
+    "excessive_precision": 22,
+    "site_score_mismatch_informational": 5206,
+    "missing_imdb_with_source": 1919,
+    "repair_ratings_proposed_clears": 6,
+    "applied": false
+  },
+  "hexdl_production": {
+    "sources": 88,
+    "titles_marked_documentary": 88,
+    "titles_missing_title_en_or_year": 35,
+    "titles_empty_genres": 28,
+    "modified": false
+  },
+  "hexdl_plugin_fix": {
+    "project_copy": "scripts/plugins/hexdl_documentary.py",
+    "installed_copy": "C:/Users/HDDID/AppData/Roaming/com.cinematec.organizer/scrapers/hexdl_documentary (1).py",
+    "sha256": "b2e9b4be1e267059a42946fb351061e2a7751396f2b42193e1226318eac3de51",
+    "original_backup": "docs/qa/backups/hexdl_documentary_plugin_original_20261220.py",
+    "original_sha256": "2e30d10f9d2e4cd90109809e5b4a0048548447d0295e8df344b9ab65dd5bd6e5"
+  }
+}

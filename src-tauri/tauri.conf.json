@@ -1,0 +1,80 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Cinematec Mac",
+  "version": "1.2.0",
+  "identifier": "com.cinematec.organizer",
+  "build": {
+    "beforeDevCommand": "npm run vite:dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build:web",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "سینماتک مک — مرتب‌سازی فیلم و سریال",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "maximizable": true,
+        "fullscreen": false,
+        "center": true,
+        "decorations": true,
+        "transparent": false,
+        "theme": "Dark",
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "resources": {
+      "../extension/manifest.json": "extension/manifest.json",
+      "../extension/background.js": "extension/background.js",
+      "../extension/content.js": "extension/content.js",
+      "../extension/popup.html": "extension/popup.html",
+      "../extension/popup.js": "extension/popup.js",
+      "../extension/content/*.js": "extension/content/",
+      "../extension/lib/*.js": "extension/lib/",
+      "../catalog_scraper/*.py": "catalog_scraper/",
+      "../catalog_scraper/parsers/*.py": "catalog_scraper/parsers/",
+      "../catalog_scraper/sites.yaml": "catalog_scraper/sites.yaml",
+      "../catalog_scraper/requirements.txt": "catalog_scraper/requirements.txt",
+      "../scripts/plugins/hexdl_documentary.py": "catalog_scraper/plugins/hexdl_documentary.py"
+    },
+    "publisher": "Cinematec",
+    "copyright": "© 2026 Cinematec",
+    "category": "Utility",
+    "shortDescription": "آرشیو و مرتب‌سازی آفلاین فیلم و سریال",
+    "longDescription": "سینماتک مک آرشیو فیلم و سریال شما را روی هاردهای مختلف اسکن، مرتب و به‌صورت اتمیک منتقل می‌کند. تمام داده‌ها در یک پایگاه‌داده SQLite محلی نگهداری می‌شود.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English"]
+      }
+    }
+  }
+}

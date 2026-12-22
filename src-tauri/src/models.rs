@@ -1,0 +1,289 @@
+//! ساختارهای مشترک Serde سازگار با TypeScript (src/types/*.ts).
+//!
+//! تمام ساختارها با `rename_all = "camelCase"` سریال می‌شوند تا دقیقاً همان
+//! قرارداد فعلی رابط کاربری React حفظ شود و تغییری در فرانت‌اند لازم نباشد.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaType {
+    #[default]
+    Movie,
+    Series,
+    Animation,
+}
+
+impl MediaType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            MediaType::Movie => "movie",
+            MediaType::Series => "series",
+            MediaType::Animation => "animation",
+        }
+    }
+
+    pub fn from_db(raw: &str) -> Self {
+        match raw {
+            "series" => MediaType::Series,
+            "animation" => MediaType::Animation,
+            _ => MediaType::Movie,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimationFormat {
+    Movie,
+    Series,
+}
+
+impl AnimationFormat {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AnimationFormat::Movie => "movie",
+            AnimationFormat::Series => "series",
+        }
+    }
+
+    pub fn from_db(raw: &str) -> Option<Self> {
+        match raw {
+            "movie" => Some(AnimationFormat::Movie),
+            "series" => Some(AnimationFormat::Series),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DriveCategoryKey {
+    Movie,
+    Series,
+    AnimationMovie,
+    AnimationSeries,
+}
+
+impl DriveCategoryKey {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DriveCategoryKey::Movie => "movie",
+            DriveCategoryKey::Series => "series",
+            DriveCategoryKey::AnimationMovie => "animation_movie",
+            DriveCategoryKey::AnimationSeries => "animation_series",
+        }
+    }
+
+    pub fn from_db(raw: &str) -> Option<Self> {
+        match raw {
+            "movie" => Some(DriveCategoryKey::Movie),
+            "series" => Some(DriveCategoryKey::Series),
+            "animation_movie" => Some(DriveCategoryKey::AnimationMovie),
+            "animation_series" => Some(DriveCategoryKey::AnimationSeries),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CastMember {
+    pub name: String,
+    pub character: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SeasonInfo {
+    pub season_number: u32,
+    pub episode_count: u32,
+    pub folder_name: Option<String>,
+    pub episode_files: Option<Vec<String>>,
+    /// مسیر مطلق پوشه فصل روی دیسک پس از مرتب‌سازی.
+    pub folder_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MediaFileMeta {
+    pub primary_file_name: Option<String>,
+    pub total_size_bytes: Option<u64>,
+    pub format: Option<String>,
+    pub source_path_hint: Option<String>,
+    pub season_folders_count: Option<u32>,
+    pub imported_at: Option<i64>,
+    /// مسیر مطلق فایل ویدیویی اصلی پس از انتقال (برای پیدا کردن سریع و قطعی).
+    pub primary_file_path: Option<String>,
+    pub poster_path: Option<String>,
+    pub trailer_path: Option<String>,
+    pub metadata_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MediaItem {
+    pub id: String,
+    pub media_type: MediaType,
+    pub animation_format: Option<AnimationFormat>,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub year: Option<i64>,
+    pub rating: f64,
+    /// رده سنی (مثل `PG`, `TV-Y7` یا «همه سنین») برای مسیریابی کودکانه.
+    pub age_rating: Option<String>,
+    /// آیا محتوا مناسب کودکان است (جدا از محتوای بزرگسال در مسیر و هارد).
+    pub is_kids: bool,
+    /// سریالی که تعداد قسمت‌های ثبت‌شده کمتر از تعداد اعلام‌شده است.
+    pub needs_review: bool,
+    pub runtime: Option<i64>,
+    pub seasons_count: Option<i64>,
+    pub episodes_count: Option<i64>,
+    pub seasons: Vec<SeasonInfo>,
+    pub director: String,
+    pub cast: Vec<CastMember>,
+    pub genres: Vec<String>,
+    pub countries: Vec<String>,
+    pub overview: String,
+    pub poster_url: String,
+    pub backdrop_url: Option<String>,
+    pub trailer_url: String,
+    pub folder_name: Option<String>,
+    pub source_html_name: Option<String>,
+    pub media_files: Option<MediaFileMeta>,
+    /// مسیر واقعی فایل یا پوشه روی دیسک (برای انتقال اتمیک).
+    pub source_path: Option<String>,
+    pub drive_id: Option<String>,
+    pub target_folder_path: Option<String>,
+    pub organization_status: Option<String>,
+    pub tmdb_id: Option<i64>,
+    pub custom_order: i64,
+    pub notes: Option<String>,
+    pub created_at: i64,
+}
+
+impl MediaItem {
+    pub fn organization_status_or_default(&self) -> String {
+        match self.organization_status.as_deref() {
+            Some("ready") => "ready".to_string(),
+            Some("moved") => "moved".to_string(),
+            Some("unassigned") => "unassigned".to_string(),
+            _ => "unassigned".to_string(),
+        }
+    }
+
+    pub fn total_size_bytes(&self) -> u64 {
+        self.media_files
+            .as_ref()
+            .and_then(|m| m.total_size_bytes)
+            .unwrap_or(0)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ActorProfile {
+    pub id: String,
+    pub name: String,
+    pub original_name: Option<String>,
+    pub photo_url: String,
+    pub bio: String,
+    pub nationality: Option<String>,
+    pub tmdb_person_id: Option<i64>,
+    pub custom_order: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StorageDrive {
+    pub id: String,
+    pub name: String,
+    /// مسیر ریشه واقعی روی دیسک، مثل `D:\CinemaArchive`
+    pub root_label: String,
+    /// قرارداد فرانت‌اند `capacityGB` است؛ camelCase خودکار `capacityGb` می‌سازد
+    /// که در TypeScript تعریف نشده و صفحه هاردها را با مقدار undefined می‌شکست.
+    #[serde(rename = "capacityGB", alias = "capacityGb")]
+    pub capacity_gb: f64,
+    #[serde(rename = "usedGB", alias = "usedGb")]
+    pub used_gb: f64,
+    pub allowed_categories: Vec<DriveCategoryKey>,
+    pub preferred_countries: Vec<String>,
+    pub path_template: String,
+    pub is_default: Option<bool>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutingPlan {
+    pub drive: Option<StorageDrive>,
+    pub category_key: DriveCategoryKey,
+    pub relative_folder_path: String,
+    pub full_display_path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SiteProfileSelectors {
+    pub title: String,
+    pub original_title: String,
+    pub media_type: String,
+    pub poster_selector: String,
+    pub cast: String,
+    pub director: String,
+    pub genres: String,
+    pub countries: String,
+    pub year: String,
+    pub rating: String,
+    pub overview: String,
+    pub trailer_selector: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SiteTypeKeywords {
+    pub movie: String,
+    pub series: String,
+    pub animation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SiteProfile {
+    pub id: String,
+    pub name: String,
+    pub url_signature: String,
+    pub selectors: SiteProfileSelectors,
+    pub poster_file_pattern: String,
+    pub type_keywords: SiteTypeKeywords,
+    pub updated_at: i64,
+}
+
+/// پاسخ یکپارچه `load_app_snapshot` — کل وضعیت پایدار برنامه در یک رفت‌وبرگشت IPC.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSnapshot {
+    pub library: Vec<MediaItem>,
+    pub drives: Vec<StorageDrive>,
+    pub actors: Vec<ActorProfile>,
+    pub site_profiles: Vec<SiteProfile>,
+}
+
+/// فیلتر جستجوی آرشیو (پارامتر `search_media`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MediaFilter {
+    pub query: Option<String>,
+    pub media_type: Option<MediaType>,
+    pub genre: Option<String>,
+    pub country: Option<String>,
+    pub actor_name: Option<String>,
+    pub drive_id: Option<String>,
+    pub organization_status: Option<String>,
+    pub sort_field: Option<String>,
+    pub sort_direction: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}

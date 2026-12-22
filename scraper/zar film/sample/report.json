@@ -1,0 +1,30 @@
+{
+  "version": "1.0.0",
+  "titles": {
+    "card / movie": 15,
+    "card / series": 30,
+    "detail / series": 2
+  },
+  "queue": {},
+  "sitemaps": {},
+  "assets": {
+    "zarfilm / banner / not_listed": 2,
+    "zarfilm / poster / pending": 2,
+    "zarfilm / trailer / pending": 2,
+    "zip / banner / ok": 2,
+    "zip / poster / ok": 2,
+    "zip_preview / banner / preview": 8,
+    "zip_preview / poster / preview": 37
+  },
+  "tmdb": {},
+  "duplicate_imdb_groups": 0,
+  "coverage": {
+    "details": 2,
+    "with_imdb": 2,
+    "with_trailer_link": 2,
+    "local_posters": 2,
+    "local_banners": 2,
+    "local_trailers": 0
+  },
+  "notes": {}
+}

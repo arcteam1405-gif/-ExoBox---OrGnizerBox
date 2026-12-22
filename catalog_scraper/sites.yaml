@@ -1,0 +1,67 @@
+# Site definitions for the catalog scraper (M0).
+# Every URL pattern here was verified live on 2026-12-14 (see SELECTORS.md).
+
+defaults:
+  delay_min: 1.2
+  delay_max: 2.8
+  max_retries: 4
+  timeout: 40
+  trailer_max_mb: 300
+  trailer_max_duration_s: 300
+
+sites:
+  f2m:
+    label: "فیلم‌تو‌مدیا"
+    base_url: "https://www.rayanvand.top"
+    # All of these redirect to base_url; internal links are rewritten to base_url.
+    aliases: ["behnegar.top", "f2mn.top", "myf2ms.top", "dadenegar.top", "rayanvand.top"]
+    requires_login: true
+    # Content host differs from the login host; the site redirects by itself.
+    login_url: "{base}/profile/"
+    profile_url: "{base}/profile/"
+    requires_iran_ip: true
+    listing_pages:
+      - "/movies/"
+      - "/series/"
+      - "/genres/action/"
+      - "/genres/animation/"
+      - "/genres/documentary/"
+      - "/category/korean-tv-series/"
+      - "/category/turkish-tv-series/"
+      - "/category/anime-series/"
+      - "/category/chinese_series/"
+      - "/category/coming-soon/"
+      - "/category/f2m-top-movies/"
+      - "/250tmdb"
+      - "/250tsdb"
+    pagination: "{path}page/{page}/"     # /movies/page/2/
+    persons_listing: "/persons/"
+    # Listing card + detail selectors (verified live).
+    item_path_regex: "^/(\\d+/[^/]+|series/[^/]+|animation/[^/]+)/?$"
+    skip_path_regex: "^/(profile|login|register|search|tag|genres?|category|categories|page|about|contact|dmca|download|persons|250tmdb|250tsdb)/"
+
+  zard:
+    label: "زردفیلم"
+    base_url: "https://zardfilm.in"
+    aliases: ["zardfilm.in"]
+    requires_login: false
+    requires_iran_ip: true
+    listing_pages:
+      - "/movie/"
+      - "/series/"
+      - "/foreign-subbed-movies/"
+      - "/dubbed-movie-series/"
+      - "/irani-movies/"
+      - "/new-archive/"
+      - "/animation/"
+      - "/anime/"
+      - "/dubbed-series/"
+      - "/iranian-series/"
+      - "/korean-series/"
+    pagination: "{path}page/{page}/"
+    # Detail pages live under /movie/<slug>/ whatever the type is (verified in home links).
+    item_path_regex: "^/movie/[^/]+/?$"
+    skip_path_regex: "^/(account|contact-us|list|app|mag|genre|release|tag)(/|$)"
+    # Gateway quality codes -> real quality (from the site's dubbing gateway).
+    gateway_quality: {"4": 720, "3": 480, "5": 1080}
+    trailer_search: true

@@ -1,0 +1,57 @@
+{
+  "source": "catalog.sqlite3",
+  "checked_at": "2026-12-20T17:17:06.763537+03:30",
+  "before": {
+    "schema": "3",
+    "integrity": [
+      "ok"
+    ],
+    "foreign_key_violations": 0,
+    "counts": {
+      "meta": 3,
+      "titles": 5,
+      "people": 0,
+      "title_people": 0,
+      "assets": 10,
+      "trailers": 5,
+      "versions": 3,
+      "links": 16,
+      "subtitles": 0,
+      "items_state": 11243,
+      "review_queue": 0,
+      "site_counters": 12,
+      "sources": 4
+    }
+  },
+  "after": {
+    "schema": "5",
+    "integrity": [
+      "ok"
+    ],
+    "foreign_key_violations": 0,
+    "counts": {
+      "meta": 3,
+      "titles": 5,
+      "people": 0,
+      "title_people": 0,
+      "assets": 10,
+      "trailers": 5,
+      "versions": 3,
+      "links": 16,
+      "subtitles": 0,
+      "items_state": 11243,
+      "review_queue": 0,
+      "site_counters": 12,
+      "sources": 4,
+      "title_age_ratings": 0,
+      "content_warnings": 0,
+      "errors": 0
+    }
+  },
+  "v_catalog": 5,
+  "fts": "ok",
+  "manifest_schema": 5,
+  "scraper": "1.1.3",
+  "reopen": "ok",
+  "integration": "generated"
+}

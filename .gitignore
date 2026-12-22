@@ -1,0 +1,88 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Tauri / Rust
+src-tauri/target/
+src-tauri/gen/
+src-tauri/.cargo/
+src-tauri/*.db
+src-tauri/*.db-shm
+src-tauri/*.db-wal
+
+
+# EXOBOX - GitHub exclusions
+node_modules/
+target/
+dist/
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.pyc
+
+# Local build outputs
+/installer/
+*.msi
+*.part
+*.tmp
+*.log
+
+# Local databases and data
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+/catalog/catalog.jsonl
+/catalog/media/
+/scraper/**/output/
+
+# Scraper runtime state
+/state/cookies*.json
+/state/last_run.json
+/state/logs/
+/state/captcha/
+/state/season-page.html
+
+# Credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.p12
+*.key
+cookies.json
+session.json
+credentials.json
+
+# Local AI tools
+/.cloud-attachments/
+/.freebuff/
+/.aistudio/
+
+# Operating system
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+
+# Additional local runtime files
+/Microsoft/
+/state/_remote/
+/catalog/report.json
+/catalog/review_queue.json
+/catalog/manifest.json
+/docs/history/SESSION_HISTORY.md

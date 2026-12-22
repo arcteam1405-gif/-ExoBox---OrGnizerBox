@@ -1,0 +1,152 @@
+{
+  "db": "D:/DOWNBOX/data/catalog.sqlite3",
+  "snapshot_consistent": true,
+  "counts": {
+    "titles": 16215,
+    "sources": 22532,
+    "links": 230555,
+    "versions": 21579,
+    "assets": 43773,
+    "trailers": 13859,
+    "items_state": 37554,
+    "title_age_ratings": "TABLE_ABSENT",
+    "content_warnings": "TABLE_ABSENT",
+    "people": 25052,
+    "title_people": 30815,
+    "errors": 256,
+    "subtitles": 13635,
+    "review_queue": 0,
+    "meta": 4
+  },
+  "titles_by_type": [
+    [
+      "movie",
+      12882
+    ],
+    [
+      "series",
+      3333
+    ]
+  ],
+  "sources_by_site": [
+    [
+      "f2m",
+      11244,
+      11157
+    ],
+    [
+      "zard",
+      10115,
+      9928
+    ],
+    [
+      "tmdb",
+      1085,
+      1085
+    ],
+    [
+      "hexdl_doc",
+      88,
+      88
+    ]
+  ],
+  "titles_by_documentary": [
+    [
+      0,
+      7996
+    ],
+    [
+      1,
+      8219
+    ]
+  ],
+  "age_status": "COLUMN_ABSENT(age_rating_status)",
+  "indexes": [
+    [
+      "assets",
+      "idx_assets_title"
+    ],
+    [
+      "errors",
+      "idx_errors_stage"
+    ],
+    [
+      "errors",
+      "idx_errors_status"
+    ],
+    [
+      "items_state",
+      "idx_items_state_status"
+    ],
+    [
+      "links",
+      "idx_links_filename"
+    ],
+    [
+      "links",
+      "idx_links_title_quality"
+    ],
+    [
+      "sources",
+      "idx_sources_slug"
+    ],
+    [
+      "sources",
+      "idx_sources_url"
+    ],
+    [
+      "title_people",
+      "idx_title_people_person"
+    ],
+    [
+      "titles",
+      "idx_titles_animation"
+    ],
+    [
+      "titles",
+      "idx_titles_anime"
+    ],
+    [
+      "titles",
+      "idx_titles_dub"
+    ],
+    [
+      "titles",
+      "idx_titles_iranian"
+    ],
+    [
+      "titles",
+      "idx_titles_norm_year"
+    ],
+    [
+      "titles",
+      "idx_titles_rating"
+    ],
+    [
+      "titles",
+      "idx_titles_type"
+    ],
+    [
+      "titles",
+      "idx_titles_type_year"
+    ],
+    [
+      "titles",
+      "idx_titles_year"
+    ],
+    [
+      "trailers",
+      "idx_trailers_title_status"
+    ]
+  ],
+  "meta": {
+    "schema_version": "4"
+  },
+  "titles_columns_age_warning": [
+    "age_badge_site",
+    "languages"
+  ],
+  "user_version": 0,
+  "journal_mode": "wal",
+  "seconds": 72.495
+}
