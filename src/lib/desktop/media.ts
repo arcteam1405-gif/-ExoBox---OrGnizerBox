@@ -54,6 +54,61 @@ export async function pickDirectory(title?: string): Promise<string | null> {
   return invokeCommand<string | null>('pick_directory', { title: title ?? null });
 }
 
+export interface NativeNewEpisodesResult {
+  ok: boolean;
+  addedFiles: string[];
+  skippedExisting: number;
+  conflicts: string[];
+  destinationPath: string;
+  seasonFolderPaths: Array<{ seasonNumber: number; folderPath: string | null }>;
+  warnings: string[];
+  message: string;
+}
+
+/** افزودن فقط قسمت‌های تازه به سریال منتقل‌شده (با انتقال واقعی در Rust). */
+export async function addNewEpisodesNative(params: {
+  mediaId: string;
+  driveId: string;
+  sourceFolder: string;
+  deleteSource?: boolean;
+  onProgress?: (percent: number, message: string) => void;
+}): Promise<NativeNewEpisodesResult> {
+  const { mediaId, driveId, sourceFolder, deleteSource = true, onProgress } = params;
+  if (!isDesktop()) {
+    return {
+      ok: false,
+      addedFiles: [],
+      skippedExisting: 0,
+      conflicts: [],
+      destinationPath: '',
+      seasonFolderPaths: [],
+      warnings: [],
+      message: 'افزودن قسمت جدید فقط در نسخه دسکتاپ در دسترس است.',
+    };
+  }
+  const unlisten = onProgress
+    ? await listenDesktopEvent<TransferProgressPayload>('transfer-progress', (payload) => {
+        if (payload.mediaId !== mediaId) return;
+        onProgress(
+          Math.round(payload.percent),
+          payload.message || payload.fileName || 'در حال انتقال قسمت تازه...'
+        );
+      })
+    : () => undefined;
+  try {
+    const result = await invokeCommand<NativeNewEpisodesResult>('add_new_episodes', {
+      mediaId,
+      driveId,
+      sourceFolder,
+      deleteSource,
+      verifyHash: false,
+    });
+    return result;
+  } finally {
+    unlisten();
+  }
+}
+
 export async function detectSystemDrives(): Promise<SystemDriveInfo[]> {
   if (!isDesktop()) return [];
   return invokeCommand<SystemDriveInfo[]>('detect_system_drives');

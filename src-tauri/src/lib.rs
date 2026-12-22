@@ -290,6 +290,7 @@ pub fn run() {
             commands::scanner::pick_directory,
             // انتقال اتمیک
             commands::mover::move_media_to_drive,
+            commands::mover::add_new_episodes,
             commands::mover::download_media_assets,
             // پوشه‌های خام / Inbox با اسکن و تأیید کاربر
             commands::inbox::list_inbox_folders,

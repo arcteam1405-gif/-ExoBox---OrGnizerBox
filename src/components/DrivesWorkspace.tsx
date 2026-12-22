@@ -41,6 +41,7 @@ import {
   scanMediaFilesList,
 } from '../utils/mediaScanner';
 import {
+  addNewEpisodesNative,
   detectSystemDrives,
   itemSourceCandidates,
   moveMediaToDriveNative,
@@ -119,6 +120,7 @@ export function DrivesWorkspace({
   const [routeSort, setRouteSort] = useState<'default' | 'country' | 'title'>('default');
   const [queueLimit, setQueueLimit] = useState(120);
   const [transferringId, setTransferringId] = useState<string | null>(null);
+  const [addingEpisodesId, setAddingEpisodesId] = useState<string | null>(null);
   const [transferProgress, setTransferProgress] = useState<{
     pct: number;
     file: string;
@@ -1443,6 +1445,7 @@ export function DrivesWorkspace({
                       ) : null}
 
                       {status === 'moved' ? (
+                        <>
                         <button
                           type="button"
                           onClick={() => {
@@ -1461,6 +1464,80 @@ export function DrivesWorkspace({
                         >
                           منتقل شد ✓ — باز کردن پوشه
                         </button>
+                        {isDesktop() &&
+                        (item.mediaType === 'series' || item.animationFormat === 'series') ? (
+                          <button
+                            type="button"
+                            disabled={addingEpisodesId === item.id}
+                            onClick={async () => {
+                              const driveId = item.driveId || plan.drive?.id;
+                              if (!driveId) {
+                                setTransferFeedback('هارد سریال مشخص نیست.');
+                                return;
+                              }
+                              const folder = await pickDirectory('انتخاب پوشه قسمت‌های جدید');
+                              if (!folder) return;
+                              setAddingEpisodesId(item.id);
+                              setTransferProgress({ pct: 0, file: 'بررسی قسمت‌های تازه...' });
+                              setTransferFeedback(null);
+                              try {
+                                const res = await addNewEpisodesNative({
+                                  mediaId: item.id,
+                                  driveId,
+                                  sourceFolder: folder,
+                                  deleteSource: true,
+                                  onProgress: (pct, file) =>
+                                    setTransferProgress({ pct, file }),
+                                });
+                                setTransferFeedback(res.message);
+                                if (res.ok && res.addedFiles.length > 0) {
+                                  const addedNames = res.addedFiles;
+                                  onUpdateItem({
+                                    ...item,
+                                    seasons: (item.seasons || []).map((season) => {
+                                      const folderName = season.folderName;
+                                      const moved = res.seasonFolderPaths.find(
+                                        (entry) => entry.seasonNumber === season.seasonNumber
+                                      );
+                                      const names = addedNames
+                                        .filter((rel) => rel.includes('/'))
+                                        .map((rel) => rel.split('/'))
+                                        .filter((parts) =>
+                                          folderName
+                                            ? parts[0] === folderName
+                                            : parts[0] ===
+                                              `Season ${String(season.seasonNumber).padStart(2, '0')}`
+                                        )
+                                        .map((parts) => parts[1]);
+                                      if (names.length === 0) return season;
+                                      const files = Array.from(
+                                        new Set([...(season.episodeFiles || []), ...names])
+                                      );
+                                      return {
+                                        ...season,
+                                        folderPath: moved?.folderPath || season.folderPath,
+                                        episodeFiles: files,
+                                        episodeCount: files.length,
+                                      };
+                                    }),
+                                  });
+                                }
+                              } catch (error) {
+                                setTransferFeedback(
+                                  error instanceof Error ? error.message : String(error)
+                                );
+                              } finally {
+                                setAddingEpisodesId(null);
+                                setTransferProgress(null);
+                              }
+                            }}
+                            className="rounded-md border border-[#0a84ff]/35 bg-[#0a84ff]/10 px-2.5 py-1 text-[11px] text-[#60b0ff] hover:bg-[#0a84ff]/20 disabled:opacity-40"
+                            title="فقط قسمت‌های تازه را به همان پوشه فصل در هارد اضافه می‌کند"
+                          >
+                            {addingEpisodesId === item.id ? 'در حال افزودن...' : 'افزودن قسمت جدید'}
+                          </button>
+                        ) : null}
+                        </>
                       ) : (
                         <span className="rounded-md border border-white/[0.08] px-2.5 py-1 text-[11px] text-white/40">
                           در انتظار انتقال

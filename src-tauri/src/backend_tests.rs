@@ -172,7 +172,19 @@ async fn persist_replaces_rows_and_cascades() {
     assert_eq!(items[0].title, "Updated");
     assert_eq!(actors::list_actors_inner(&pool).await.unwrap().len(), 1);
 
+    // ذخیره لیست خالی نباید آرشیو را کوچک کند؛ حذف باید صریح باشد.
     media::persist_library(&pool, &[]).await.unwrap();
+    assert_eq!(
+        media::fetch_library(&pool).await.unwrap().len(),
+        1,
+        "ورودی خالی نباید رکورد را حذف کند"
+    );
+
+    // حذف صریح با شناسه معلوم، روابط فرزند را با CASCADE پاک می‌کند.
+    let removed = media::remove_media_items(&pool, &["m1".to_string()])
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
     assert!(media::fetch_library(&pool).await.unwrap().is_empty());
 
     let seasons: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM seasons")
@@ -1514,4 +1526,266 @@ async fn destination_evaluation_reports_reasons_and_manual_filter() {
     assert!(!evals[0].eligible);
     assert!(evals[0].reason.contains("دسته"));
     let _ = pool;
+}
+
+
+#[tokio::test]
+async fn saving_partial_library_does_not_shrink_archive() {
+    let dir = TempDir::new("partial-save");
+    let pool = pool_for(&dir).await;
+
+    let mut a = sample_item("keep-a", "فیلم اول");
+    a.seasons = vec![SeasonInfo {
+        season_number: 1,
+        episode_count: 12,
+        folder_name: Some("Season 01".to_string()),
+        episode_files: Some((1..=12).map(|i| format!("{:02}.mp4", i)).collect()),
+        folder_path: None,
+    }];
+    let b = sample_item("keep-b", "فیلم دوم");
+    let mut c = sample_item("keep-c", "فیلم سوم");
+    c.cast = vec![CastMember {
+        name: "بازیگر نمونه".to_string(),
+        character: Some("نقش".to_string()),
+    }];
+    media::persist_library(&pool, &[a.clone(), b.clone(), c.clone()])
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO extension_queue (media_id, season_number, status, added_at) VALUES (?,?,?,?)")
+        .bind("keep-a")
+        .bind(1i64)
+        .bind("pending")
+        .bind(1i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // فقط یک اثر اصلاح و ذخیره می‌شود؛ ورودی ناقص است.
+    let mut edited = a.clone();
+    edited.title = "فیلم اول (اصلاح‌شده)".to_string();
+    edited.overview = "توضیح تازه".to_string();
+    let saved = media::persist_library(&pool, &[edited.clone()]).await.unwrap();
+    assert_eq!(saved, 1);
+
+    let after = media::fetch_library(&pool).await.unwrap();
+    assert_eq!(after.len(), 3, "ذخیره بخشی نباید آرشیو را کوچک کند");
+    let got_b = after.iter().find(|item| item.id == "keep-b").expect("فیلم دوم باید بماند");
+    assert_eq!(got_b.title, "فیلم دوم");
+    let got_c = after.iter().find(|item| item.id == "keep-c").expect("فیلم سوم باید بماند");
+    assert_eq!(got_c.cast.len(), 1, "بازیگر فیلم ذخیره‌نشده باید بماند");
+    let got_a = after.iter().find(|item| item.id == "keep-a").unwrap();
+    assert_eq!(got_a.title, "فیلم اول (اصلاح‌شده)");
+    assert_eq!(got_a.seasons.len(), 1);
+    assert_eq!(got_a.seasons[0].episode_count, 12);
+
+    // ذخیره لیست خالی نیز مجوز حذف نیست.
+    media::persist_library(&pool, &[]).await.unwrap();
+    assert_eq!(media::fetch_library(&pool).await.unwrap().len(), 3);
+
+    let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM extension_queue WHERE media_id = 'keep-a'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, 1, "صف افزونه باید بماند");
+}
+
+#[tokio::test]
+async fn saving_158_of_10000_preserves_other_rows_and_relations() {
+    let dir = TempDir::new("partial-10k");
+    let pool = pool_for(&dir).await;
+
+    sqlx::query(
+        "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 10000)
+         INSERT INTO media_items
+            (id, media_type, title, year, rating, director, genres_json, countries_json,
+             overview, poster_url, trailer_url, organization_status, episodes_count,
+             seasons_count, custom_order, created_at)
+         SELECT printf('bulk-%05d', x), 'movie', printf('عنوان %05d', x), 2024, 7.5, '',
+                '[]', '[]', 'خلاصه', '', '', 'ready', 0, 0, x, 1700000000000
+         FROM cnt",
+    )
+    .execute(&pool)
+    .await
+    .expect("درج ۱۰٬۰۰۰ عنوان آزمایشی");
+
+    sqlx::query("INSERT INTO seasons (media_id, season_number, episode_count, folder_name, episode_files_json) VALUES ('bulk-09000', 1, 12, 'Season 01', '[\"01.mp4\"]')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO actors (id, name, created_at) VALUES ('actor-bulk', 'بازیگر پایه', 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO media_cast (media_id, actor_id, character_name, cast_order) VALUES ('bulk-09000', 'actor-bulk', 'نقش', 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO extension_queue (media_id, season_number, status, added_at) VALUES ('bulk-09000', 1, 'pending', 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO actors (id, name, created_at) VALUES ('actor-edit', 'بازیگر ویرایشی', 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO media_cast (media_id, actor_id, character_name, cast_order) VALUES ('bulk-00001', 'actor-edit', 'نقش', 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let all = media::fetch_library(&pool).await.unwrap();
+    assert_eq!(all.len(), 10000);
+
+    // ۱۵۸ عنوان اول اصلاح می‌شوند؛ ۹٬۸۴۲ عنوان دیگر در ورودی نیستند.
+    let mut edited: Vec<MediaItem> = all.iter().take(158).cloned().collect();
+    for item in edited.iter_mut() {
+        item.title = format!("ویرایش‌شده {}", item.id);
+        item.overview = "توضیح اصلاح‌شده".to_string();
+    }
+    let dirty_guard = all
+        .iter()
+        .filter(|item| item.id == "bulk-00001")
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(dirty_guard.len(), 1);
+    let saved = media::persist_library(&pool, &edited).await.unwrap();
+    assert_eq!(saved, 158);
+
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media_items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 10000, "تعداد کل عنوان‌ها باید ۱۰٬۰۰۰ بماند");
+    let edited_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media_items WHERE title LIKE 'ویرایش‌شده %'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let untouched_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media_items WHERE title LIKE 'عنوان %'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(edited_count, 158);
+    assert_eq!(untouched_count, 9842, "۹٬۸۴۲ عنوان دیگر نباید تغییر کنند");
+
+    // رکورد ویرایش‌نشده با روابطش دست‌نخورده است.
+    let untouched_relations = media::load_item(&pool, "bulk-09000").await.unwrap();
+    assert_eq!(untouched_relations.title, "عنوان 09000");
+    assert_eq!(untouched_relations.seasons.len(), 1);
+    assert_eq!(untouched_relations.seasons[0].episode_count, 12);
+    assert_eq!(untouched_relations.cast.len(), 1);
+    assert_eq!(untouched_relations.cast[0].name, "بازیگر پایه");
+    let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM extension_queue WHERE media_id = 'bulk-09000'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, 1);
+
+    // رکورد ویرایش‌شده نیز روابطش را حفظ کرده است.
+    let edited_relations = media::load_item(&pool, "bulk-00001").await.unwrap();
+    assert_eq!(edited_relations.title, "ویرایش‌شده bulk-00001");
+    assert_eq!(edited_relations.cast.len(), 1);
+    assert_eq!(edited_relations.cast[0].name, "بازیگر ویرایشی");
+}
+
+
+fn make_real_video(path: &Path, seconds: u32) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("ساخت پوشه ویدئو");
+    }
+    let _ = std::fs::remove_file(path);
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("color=c=black:s=160x120:d={}", seconds),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(path)
+        .status()
+        .expect("اجرای ffmpeg برای ساخت ویدئوی واقعی");
+    assert!(status.success(), "ffmpeg نتوانست ویدئوی آزمایشی بسازد");
+    assert!(std::fs::metadata(path).unwrap().len() > 0);
+}
+
+#[tokio::test]
+async fn real_video_with_wrong_name_from_scan_to_playback_blocks_episode_as_trailer() {
+    let dir = TempDir::new("real-video-playback");
+    let pool = pool_for(&dir).await;
+    let series_root = dir.path().join("Zakhm Kari");
+    let season = series_root.join("Season 01");
+    // فایل‌های واقعی mp4 با نام قسمت
+    make_real_video(&season.join("01.mp4"), 1);
+    make_real_video(&season.join("02.mp4"), 1);
+
+    let scan = scanner::scan_folder_impl(&series_root).expect("اسکن پوشه سریال");
+    assert_eq!(scan.kind, "series_folder");
+    assert_eq!(scan.episodes_count, Some(2));
+    assert!(scan.trailer_files.is_empty(), "قسمت‌ها نباید تریلر باشند");
+    assert!(scan
+        .files
+        .iter()
+        .all(|file| file.role != "trailer"));
+
+    // ساخت اثر از نتیجه اسکن با ارجاع اشتباه قدیمی: trailer_path = Season 01/01.mp4
+    let mut item = sample_item("zk-series", &scan.title);
+    item.media_type = MediaType::Series;
+    item.source_path = Some(scan.source_path.clone());
+    item.seasons = scan.seasons.clone();
+    item.seasons_count = scan.seasons_count.map(|v| v as i64);
+    item.episodes_count = scan.episodes_count.map(|v| v as i64);
+    item.media_files = Some(MediaFileMeta {
+        primary_file_name: Some("01.mp4".to_string()),
+        source_path_hint: Some(scan.source_path.clone()),
+        trailer_path: Some(season.join("01.mp4").to_string_lossy().to_string()),
+        ..Default::default()
+    });
+    item.cast.clear();
+    media::persist_library(&pool, &[item.clone()]).await.unwrap();
+
+    let loaded = media::load_item(&pool, "zk-series").await.unwrap();
+    let sources = crate::commands::playback::collect_sources(&loaded);
+    assert!(
+        sources.trailer_path.is_none(),
+        "قسمت 01.mp4 هرگز نباید به‌جای تریلر پخش شود"
+    );
+    assert!(sources.trailer_blocked);
+    assert!(sources
+        .trailer_block_reason
+        .as_deref()
+        .unwrap_or("")
+        .contains("مسدود"));
+    assert!(sources.movie_path.is_some(), "پخش مستقل قسمت باید ممکن باشد");
+
+    // اکنون تریلر واقعی ۲ ثانیه‌ای به پوشه اضافه می‌شود.
+    make_real_video(&series_root.join("trailer.mp4"), 2);
+    let rescan = scanner::scan_folder_impl(&series_root).expect("اسکن دوم");
+    assert_eq!(rescan.episodes_count, Some(2));
+    assert!(rescan.trailer_files.iter().any(|name| name == "trailer.mp4"));
+
+    let mut updated = loaded.clone();
+    updated.media_files = Some(MediaFileMeta {
+        primary_file_name: Some("01.mp4".to_string()),
+        source_path_hint: Some(rescan.source_path.clone()),
+        trailer_path: Some(series_root.join("trailer.mp4").to_string_lossy().to_string()),
+        ..Default::default()
+    });
+    media::persist_library(&pool, &[updated]).await.unwrap();
+    let reloaded = media::load_item(&pool, "zk-series").await.unwrap();
+    let good = crate::commands::playback::collect_sources(&reloaded);
+    assert!(!good.trailer_blocked);
+    assert_eq!(
+        good.trailer_path.as_deref(),
+        Some(series_root.join("trailer.mp4").to_string_lossy().as_ref())
+    );
+    assert!(good.movie_path.is_some());
 }

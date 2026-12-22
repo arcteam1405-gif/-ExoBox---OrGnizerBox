@@ -196,7 +196,7 @@ fn protected_content_paths(item: &MediaItem, folder: Option<&Path>, movie: Optio
     protected
 }
 
-fn collect_sources(item: &MediaItem) -> PlaybackSources {
+pub(crate) fn collect_sources(item: &MediaItem) -> PlaybackSources {
     let target = item.target_folder_path.as_deref().map(PathBuf::from);
     let source = item.source_path.as_deref().map(PathBuf::from);
     let media_files = item.media_files.as_ref();

@@ -837,7 +837,33 @@ pub async fn replace_cast(
     Ok(())
 }
 
-/// ذخیره کل آرشیو در یک تراکنش؛ پروفایل بازیگران (عکس/بیو) حفظ می‌شود.
+/// حذف صریح چند اثر با شناسه‌های معلوم. تنها راه حذف دسته‌ای از آرشیو است؛
+/// ناپدید شدن شناسه از ورودی `persist_library` هرگز مجوز حذف نیست.
+pub async fn remove_media_items(pool: &SqlitePool, ids: &[String]) -> Result<usize, String> {
+    let unique: HashSet<&str> = ids.iter().map(|id| id.as_str()).filter(|id| !id.is_empty()).collect();
+    if unique.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = pool.begin().await.map_err(db_error)?;
+    let mut removed = 0usize;
+    for id in unique {
+        let result = sqlx::query("DELETE FROM media_items WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        removed += result.rows_affected() as usize;
+    }
+    tx.commit().await.map_err(db_error)?;
+    Ok(removed)
+}
+
+/// به‌روزرسانی بخشی/کل آرشیو در یک تراکنش؛ پروفایل بازیگران (عکس/بیو) حفظ می‌شود.
+///
+/// قرارداد: این تابع فقط درج/به‌روزرسانی (upsert) انجام می‌دهد و هیچ رکوردی را حذف
+/// نمی‌کند. ورودی ناقص، پوشه قطع‌شده، صفحه فیلترشده یا لیست خالی آرشیو را کوچک
+/// نمی‌کند. حذف فقط با `remove_media_items` یا `delete_media_item` و شناسه معلوم
+/// انجام می‌شود.
 pub async fn persist_library(pool: &SqlitePool, items: &[MediaItem]) -> Result<usize, String> {
     let drive_ids: HashSet<String> = sqlx::query_scalar::<_, String>("SELECT id FROM storage_drives")
         .fetch_all(pool)
@@ -852,28 +878,13 @@ pub async fn persist_library(pool: &SqlitePool, items: &[MediaItem]) -> Result<u
     let existing = fetch_library(pool).await?;
     let unique = dedupe_items(items, &existing);
 
-    // به‌روزرسانی مبتنی بر شناسه: رکوردهای موجود به‌جای DELETE همه‌چیز به‌روز می‌شوند
-    // تا روابط فرزند (فصل‌ها، بازیگران، صف افزونه) حفظ شود. حذف فقط برای شناسه‌هایی
-    // است که در فهرست ورودی وجود ندارند (حذف صریح).
+    // به‌روزرسانی مبتنی بر شناسه: فقط رکوردهای ورودی درج/به‌روز می‌شوند تا روابط
+    // فرزند (فصل‌ها، بازیگران، صف افزونه) حفظ شود. رکورد غایب از ورودی دست‌نخورده
+    // می‌ماند؛ حذف باید صریح و با شناسه معلوم باشد.
     let mut tx = pool.begin().await.map_err(db_error)?;
     for item in unique.iter() {
         insert_item(&mut tx, item, &drive_ids, stored.get(&item.id)).await?;
     }
-    let keep: HashSet<&str> = unique.iter().map(|item| item.id.as_str()).collect();
-    let existing_ids: Vec<String> = sqlx::query_scalar("SELECT id FROM media_items")
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(db_error)?;
-    for id in existing_ids {
-        if !keep.contains(id.as_str()) {
-            sqlx::query("DELETE FROM media_items WHERE id = ?")
-                .bind(&id)
-                .execute(&mut *tx)
-                .await
-                .map_err(db_error)?;
-        }
-    }
-
     tx.commit().await.map_err(db_error)?;
     Ok(unique.len())
 }

@@ -1501,6 +1501,342 @@ pub async fn download_media_assets(
     })
 }
 
+// ---------------------------------------------------------------------------
+// افزودن قسمت جدید به سریال منتقل‌شده
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewEpisodesResult {
+    pub ok: bool,
+    pub added_files: Vec<String>,
+    pub skipped_existing: usize,
+    pub conflicts: Vec<String>,
+    pub destination_path: String,
+    pub season_folder_paths: Vec<SeasonFolderPath>,
+    pub warnings: Vec<String>,
+    pub message: String,
+}
+
+/// فقط قسمت‌های تازه (و فایل‌های جانبی داخل همان فصل) را از پوشه ورودی به
+/// سریال منتقل‌شده اضافه می‌کند.
+///
+/// * پوشه فصل موجود مقصد تعارض نیست؛ فایل‌های همنامِ هم‌اندازه نادیده گرفته
+///   می‌شوند و همنامِ متفاوت به‌عنوان تعارض گزارش می‌شود (بدون بازنویسی).
+/// * قسمت‌های قبلی نه خوانده و نه بازنویسی می‌شوند؛ هش و زمان تغییرشان ثابت است.
+/// * اجرای دوم بدون قسمت تازه، هیچ فایلی نمی‌نویسد و ``added_files`` خالی است.
+/// * در صورت خطا هیچ فایل قبلی حذف یا بازنویسی نمی‌شود.
+pub async fn add_new_episodes_inner(
+    pool: &sqlx::SqlitePool,
+    media_id: &str,
+    drive_id: &str,
+    source_folder: &Path,
+    delete_source: bool,
+    verify_hash: bool,
+    app: Option<tauri::AppHandle>,
+) -> Result<NewEpisodesResult, String> {
+    let item = crate::commands::media::load_item(pool, media_id).await?;
+    let is_series = item.media_type == MediaType::Series
+        || item.animation_format == Some(crate::models::AnimationFormat::Series);
+    if !is_series {
+        return Err("افزودن قسمت جدید فقط برای سریال یا انیمیشن سریالی مجاز است.".to_string());
+    }
+    let destination_root = item
+        .target_folder_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| "این سریال هنوز به هاردی منتقل نشده است؛ ابتدا سریال را منتقل کنید.".to_string())?;
+    if !destination_root.is_dir() {
+        return Err(format!(
+            "پوشه مقصد سریال در دسترس نیست: {}",
+            destination_root.display()
+        ));
+    }
+
+    let drives = list_drives_inner(pool).await?;
+    let drive = drives
+        .iter()
+        .find(|candidate| candidate.id == drive_id)
+        .ok_or_else(|| format!("هارد مقصد با شناسه «{drive_id}» پیدا نشد."))?
+        .clone();
+    let allowed_root = PathBuf::from(strip_trailing_separators(&drive.root_label));
+    if !path_is_within(&destination_root, &allowed_root) {
+        return Err(format!(
+            "پوشه سریال «{}» خارج از ریشه مجاز هارد است.",
+            destination_root.display()
+        ));
+    }
+    if !source_folder.is_dir() {
+        return Err(format!(
+            "پوشه قسمت‌های جدید پیدا نشد: {}",
+            source_folder.display()
+        ));
+    }
+
+    let scan = crate::commands::scanner::scan_folder_impl(source_folder)?;
+    if scan.kind != "series_folder" {
+        return Err("پوشه انتخاب‌شده مانند یک سریال با چند قسمت شناسایی نشد.".to_string());
+    }
+
+    let mut entries: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut added_preview: Vec<String> = Vec::new();
+    let mut skipped_existing = 0usize;
+    let mut conflicts: Vec<String> = Vec::new();
+
+    for file in scan.files.iter() {
+        if file.role != crate::commands::video_role::VideoRole::Episode.as_str() {
+            continue;
+        }
+        let parts: Vec<&str> = file
+            .relative_path
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let (season_folder, file_name) = if parts.len() >= 2 {
+            (parts[0].to_string(), parts[parts.len() - 1].to_string())
+        } else {
+            let folder = item
+                .seasons
+                .iter()
+                .find(|season| season.season_number == 1)
+                .and_then(|season| season.folder_name.clone())
+                .unwrap_or_else(|| "Season 01".to_string());
+            (folder, parts[0].to_string())
+        };
+        let destination = destination_root
+            .join(&season_folder)
+            .join(&file_name);
+        if destination.exists() {
+            let existing_len = std::fs::metadata(&destination).map(|meta| meta.len()).unwrap_or(0);
+            if existing_len == file.size_bytes {
+                skipped_existing += 1;
+            } else {
+                conflicts.push(format!(
+                    "{}/{}: فایل همنام در مقصد با اندازه متفاوت از قبل وجود دارد",
+                    season_folder, file_name
+                ));
+            }
+            continue;
+        }
+        let source_path = source_folder
+            .join(file.relative_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if !source_path.is_file() {
+            continue;
+        }
+        let relative = PathBuf::from(&season_folder).join(&file_name);
+        added_preview.push(format!("{}/{}", season_folder, file_name));
+        entries.push((source_path, relative));
+    }
+
+    let destination_display = destination_root.to_string_lossy().to_string();
+    if entries.is_empty() {
+        return Ok(NewEpisodesResult {
+            ok: conflicts.is_empty(),
+            added_files: Vec::new(),
+            skipped_existing,
+            conflicts: conflicts.clone(),
+            destination_path: destination_display,
+            season_folder_paths: Vec::new(),
+            warnings: Vec::new(),
+            message: if conflicts.is_empty() {
+                format!(
+                    "قسمت تازه‌ای وجود نداشت؛ {} فایل از قبل در مقصد بود.",
+                    skipped_existing
+                )
+            } else {
+                format!(
+                    "{}
+تعارض محتوای همنام: {}",
+                    format!("قسمت تازه‌ای اضافه نشد؛ {} فایل از قبل موجود بود.", skipped_existing),
+                    conflicts.join(" | ")
+                )
+            },
+        });
+    }
+
+    let total_bytes: u64 = entries
+        .iter()
+        .map(|(path, _)| std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0))
+        .sum();
+    validate_destination(source_folder, &destination_root, &allowed_root)?;
+
+    let journal_id = format!("add-episodes-{}", uuid::Uuid::new_v4());
+    let _ = journal_write(pool, &journal_id, media_id, drive_id, "planned", "add_episodes").await;
+
+    let mut progress = Progress::new(
+        app,
+        media_id.to_string(),
+        drive_id.to_string(),
+        total_bytes,
+        entries.len(),
+    );
+    let outcomes = match transfer_entries(
+        source_folder,
+        &entries,
+        &destination_root,
+        &allowed_root,
+        delete_source,
+        verify_hash,
+        &mut progress,
+    )
+    .await
+    {
+        Ok(outcomes) => outcomes,
+        Err(error) => {
+            let _ = journal_write(pool, &journal_id, media_id, drive_id, "failed", &error).await;
+            return Err(error);
+        }
+    };
+
+    let added_files: Vec<String> = outcomes.iter().map(|o| o.relative.clone()).collect();
+    let _ = journal_write(
+        pool,
+        &journal_id,
+        media_id,
+        drive_id,
+        if delete_source { "verified_and_moved" } else { "copied" },
+        &added_files.join("|"),
+    )
+    .await;
+
+    // ثبت قسمت‌های تازه در پایگاه‌داده بدون حذف قسمت‌های قبلی.
+    let mut updated = item.clone();
+    for relative in added_files.iter() {
+        let normalized = relative.replace('\\', "/");
+        let (season_folder, file_name) = match normalized.split_once('/') {
+            Some((folder, name)) => (folder.to_string(), name.to_string()),
+            None => {
+                let folder = updated
+                    .seasons
+                    .iter()
+                    .find(|season| season.season_number == 1)
+                    .and_then(|season| season.folder_name.clone())
+                    .unwrap_or_else(|| "Season 01".to_string());
+                (folder, normalized.clone())
+            }
+        };
+        let parsed = crate::commands::scanner::parse_season_number(&season_folder, 1);
+        let season = if let Some(existing) = updated
+            .seasons
+            .iter_mut()
+            .find(|season| season.folder_name.as_deref() == Some(season_folder.as_str()))
+        {
+            existing
+        } else if let Some(existing) = updated
+            .seasons
+            .iter_mut()
+            .find(|season| season.season_number == parsed)
+        {
+            existing
+        } else {
+            updated.seasons.push(SeasonInfo {
+                season_number: parsed,
+                episode_count: 0,
+                folder_name: Some(season_folder.clone()),
+                episode_files: Some(Vec::new()),
+                folder_path: Some(
+                    destination_root
+                        .join(&season_folder)
+                        .to_string_lossy()
+                        .to_string(),
+                ),
+            });
+            updated.seasons.last_mut().expect("season just pushed")
+        };
+        if season.folder_name.is_none() {
+            season.folder_name = Some(season_folder.clone());
+        }
+        if season.folder_path.is_none() {
+            season.folder_path = Some(
+                destination_root
+                    .join(&season_folder)
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        }
+        let files = season.episode_files.get_or_insert_with(Vec::new);
+        if !files.iter().any(|name| name == &file_name) {
+            files.push(file_name);
+        }
+        season.episode_count = files.len() as u32;
+    }
+    updated
+        .seasons
+        .sort_by_key(|season| season.season_number);
+    updated.seasons_count = Some(updated.seasons.len() as i64);
+    crate::commands::media::upsert_item(pool, &updated).await?;
+
+    let season_folder_paths: Vec<SeasonFolderPath> = updated
+        .seasons
+        .iter()
+        .map(|season| SeasonFolderPath {
+            season_number: season.season_number,
+            folder_path: season.folder_path.clone().or_else(|| {
+                season.folder_name.as_ref().map(|name| {
+                    destination_root
+                        .join(name)
+                        .to_string_lossy()
+                        .to_string()
+                })
+            }),
+        })
+        .collect();
+
+    let _ = refresh_drive_usage(pool, drive_id, &allowed_root).await;
+    let _ = journal_write(pool, &journal_id, media_id, drive_id, "done", &destination_display).await;
+
+    Ok(NewEpisodesResult {
+        ok: conflicts.is_empty(),
+        message: if conflicts.is_empty() {
+            format!(
+                "{} قسمت تازه اضافه شد؛ {} فایل قبلی دست‌نخورده ماند.",
+                added_preview.len(),
+                skipped_existing
+            )
+        } else {
+            format!(
+                "{} قسمت تازه اضافه شد؛ {} فایل قبلی دست‌نخورده ماند. تعارض: {}",
+                added_preview.len(),
+                skipped_existing,
+                conflicts.join(" | ")
+            )
+        },
+        added_files: added_preview,
+        skipped_existing,
+        conflicts,
+        destination_path: destination_display,
+        season_folder_paths,
+        warnings: Vec::new(),
+    })
+}
+
+#[tauri::command]
+pub async fn add_new_episodes(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    media_id: String,
+    drive_id: String,
+    source_folder: String,
+    delete_source: Option<bool>,
+    verify_hash: Option<bool>,
+) -> Result<NewEpisodesResult, String> {
+    add_new_episodes_inner(
+        &state.pool,
+        &media_id,
+        &drive_id,
+        Path::new(&source_folder),
+        delete_source.unwrap_or(true),
+        verify_hash.unwrap_or(false),
+        Some(app),
+    )
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1626,5 +1962,117 @@ mod tests {
         )
         .is_err());
         assert!(validate_destination(&source, &PathBuf::from("D:\\Archive\\New"), &root).is_ok());
+    }
+
+    #[tokio::test]
+    async fn add_new_episodes_transfers_only_new_episode_and_never_touches_old() {
+        let root = temp_dir("add-episodes");
+        let drive_root = root.join("archive");
+        let series_dir = drive_root.join("Series").join("Show");
+        let dest_season = series_dir.join("Season 01");
+        std::fs::create_dir_all(&dest_season).unwrap();
+        let db_dir = root.join("db");
+        let pool = crate::db::init(&db_dir).await.unwrap();
+
+        // ۱۲ قسمت قدیمی در مقصد
+        let mut old_files: Vec<(String, String, u128)> = Vec::new();
+        for i in 1..=12u32 {
+            let name = format!("{:02}.mp4", i);
+            let path = dest_season.join(&name);
+            let content = format!("old-episode-{i}-payload").into_bytes();
+            std::fs::write(&path, &content).unwrap();
+            let modified = std::fs::metadata(&path)
+                .unwrap()
+                .modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            old_files.push((name, format!("{:x}", Sha256::digest(&content)), modified));
+        }
+
+        sqlx::query(
+            "INSERT INTO storage_drives (id, name, root_path, capacity_bytes, used_bytes, created_at)
+             VALUES ('d1', 'Archive', ?, ?, 0, 1)",
+        )
+        .bind(drive_root.to_string_lossy().to_string())
+        .bind(2_000_000_000_000i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let item = MediaItem {
+            id: "series-1".to_string(),
+            media_type: MediaType::Series,
+            title: "Show".to_string(),
+            target_folder_path: Some(series_dir.to_string_lossy().to_string()),
+            drive_id: Some("d1".to_string()),
+            organization_status: Some("moved".to_string()),
+            seasons: vec![SeasonInfo {
+                season_number: 1,
+                episode_count: 12,
+                folder_name: Some("Season 01".to_string()),
+                folder_path: Some(dest_season.to_string_lossy().to_string()),
+                episode_files: Some((1..=12).map(|i| format!("{:02}.mp4", i)).collect()),
+            }],
+            seasons_count: Some(1),
+            episodes_count: Some(12),
+            ..Default::default()
+        };
+        crate::commands::media::persist_library(&pool, &[item]).await.unwrap();
+
+        // پوشه ورودی کاربر: قسمت‌های ۱ تا ۱۳
+        let input = root.join("incoming").join("Show");
+        let input_season = input.join("Season 01");
+        std::fs::create_dir_all(&input_season).unwrap();
+        for i in 1..=13u32 {
+            let content = format!("old-episode-{i}-payload").into_bytes();
+            std::fs::write(input_season.join(format!("{:02}.mp4", i)), &content).unwrap();
+        }
+
+        let result = add_new_episodes_inner(&pool, "series-1", "d1", &input, true, true, None)
+            .await
+            .unwrap();
+        assert!(result.ok, "conflicts: {:?}", result.conflicts);
+        assert_eq!(result.added_files, vec!["Season 01/13.mp4".to_string()]);
+        assert_eq!(result.skipped_existing, 12);
+
+        // ۱۳ فایل یکتا در مقصد و ۱۲ فایل قدیمی بدون تغییر هش/زمان
+        let names: Vec<String> = std::fs::read_dir(&dest_season)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names.len(), 13, "must be 13 unique episode files");
+        for (name, expected_hash, expected_mtime) in old_files.iter() {
+            let path = dest_season.join(name);
+            let bytes = std::fs::read(&path).unwrap();
+            assert_eq!(&format!("{:x}", Sha256::digest(&bytes)), expected_hash);
+            let modified = std::fs::metadata(&path)
+                .unwrap()
+                .modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            assert_eq!(&modified, expected_mtime, "old file must not be rewritten");
+        }
+        assert_eq!(
+            std::fs::read(dest_season.join("13.mp4")).unwrap(),
+            b"old-episode-13-payload"
+        );
+        let loaded = crate::commands::media::load_item(&pool, "series-1").await.unwrap();
+        assert_eq!(loaded.seasons.len(), 1);
+        assert_eq!(loaded.seasons[0].episode_count, 13);
+        assert_eq!(loaded.seasons[0].episode_files.as_ref().unwrap().len(), 13);
+
+        // اجرای دوم: هیچ انتقالی انجام نمی‌شود.
+        let second = add_new_episodes_inner(&pool, "series-1", "d1", &input, true, true, None)
+            .await
+            .unwrap();
+        assert!(second.added_files.is_empty());
+        assert_eq!(second.skipped_existing, 12);
+        assert_eq!(std::fs::read_dir(&dest_season).unwrap().count(), 13);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
