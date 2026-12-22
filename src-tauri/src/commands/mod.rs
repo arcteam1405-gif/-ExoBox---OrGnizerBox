@@ -22,4 +22,5 @@ pub mod snapshot;
 pub mod tmdb;
 pub mod trailer_opt;
 pub mod trailers;
+pub mod transfer_queue;
 pub mod video_role;

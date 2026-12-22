@@ -1461,6 +1461,122 @@ pub async fn move_media_to_drive_inner(
     })
 }
 
+/// ثبت نهایی کار صف انتقال: به‌روزرسانی پوشه جانبی (پوستر/تریلر/metadata)،
+/// وضعیت `moved` در پایگاه‌داده و مسیر فصل‌ها. این تابع idempotent است تا در
+/// تلاش مجدد پس از شکست ثبت، بدون کپی دوباره فایل‌ها دوباره اجرا شود.
+pub async fn finalize_queue_job(
+    state: &AppState,
+    app: &tauri::AppHandle,
+    ctx: &transfer_engine::FinalizeContext,
+) -> Result<transfer_engine::FinalizeResult, String> {
+    if ctx.mode != "move" {
+        return Ok(transfer_engine::FinalizeResult {
+            message: "کپی برای مشتری تأیید شد؛ آرشیو مبدأ بدون تغییر ماند".to_string(),
+            warnings: Vec::new(),
+        });
+    }
+
+    let item = crate::commands::media::load_item(&state.pool, &ctx.media_id).await?;
+    let destination_root = PathBuf::from(&ctx.destination_root);
+    let destination_path = destination_root.to_string_lossy().to_string();
+    let moved_relative = ctx.relative_files.clone();
+
+    let package = write_sidecars(
+        &destination_root,
+        &item,
+        app,
+        state,
+        &moved_relative,
+        false,
+    )
+    .await;
+
+    let missing: Vec<String> = moved_relative
+        .iter()
+        .map(|relative| destination_root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR)))
+        .filter(|path| !path.is_file())
+        .map(|path| path.to_string_lossy().to_string())
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "انتقال کامل نشد؛ {} فایل در مقصد پیدا نشد (مثلاً {}). وضعیت «منتقل شد» ثبت نمی‌شود.",
+            missing.len(),
+            missing[0]
+        ));
+    }
+
+    let is_series_like = item.media_type == MediaType::Series
+        || item.animation_format == Some(crate::models::AnimationFormat::Series);
+    let primary_file_path = if is_series_like {
+        None
+    } else {
+        item.media_files
+            .as_ref()
+            .and_then(|meta| meta.primary_file_name.as_deref())
+            .and_then(|primary| moved_relative.iter().find(|relative| relative.ends_with(primary)))
+            .or_else(|| moved_relative.first())
+            .map(|relative| {
+                destination_root
+                    .join(relative.replace('/', std::path::MAIN_SEPARATOR_STR))
+                    .to_string_lossy()
+                    .to_string()
+            })
+    };
+
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    sqlx::query(
+        "UPDATE media_items
+         SET drive_id = ?, target_folder_path = ?, organization_status = 'moved',
+             source_path = NULL, primary_file_path = ?, poster_path = ?, trailer_path = ?,
+             metadata_path = ?
+         WHERE id = ?",
+    )
+    .bind(&ctx.drive_id)
+    .bind(&destination_path)
+    .bind(primary_file_path.as_deref())
+    .bind(package.poster.as_ref().map(|p| p.to_string_lossy().to_string()))
+    .bind(package.trailer.as_ref().map(|p| p.to_string_lossy().to_string()))
+    .bind(package.metadata.as_ref().map(|p| p.to_string_lossy().to_string()))
+    .bind(&ctx.media_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_error)?;
+
+    for season in item.seasons.iter() {
+        if let Some(folder_path) = season_folder_path(&destination_root, season, &moved_relative) {
+            sqlx::query("UPDATE seasons SET folder_path = ? WHERE media_id = ? AND season_number = ?")
+                .bind(&folder_path)
+                .bind(&ctx.media_id)
+                .bind(season.season_number as i64)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+        }
+    }
+    tx.commit().await.map_err(|error| {
+        format!("کپی/انتقال فایل‌ها تأیید شد اما ثبت پایگاه‌داده ناموفق بود (پاک‌سازی/ثبت باقی مانده): {error}")
+    })?;
+
+    let _ = refresh_drive_usage(&state.pool, &ctx.drive_id, &destination_root).await;
+    let _ = journal_write(
+        &state.pool,
+        &ctx.job_id,
+        &ctx.media_id,
+        &ctx.drive_id,
+        "done",
+        &destination_path,
+    )
+    .await;
+
+    Ok(transfer_engine::FinalizeResult {
+        message: format!(
+            "{} فایل با موفقیت به مسیر «{destination_path}» منتقل شد.",
+            moved_relative.len()
+        ),
+        warnings: package.warnings,
+    })
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetResult {

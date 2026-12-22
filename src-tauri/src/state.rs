@@ -24,6 +24,8 @@ pub struct AppState {
     pub enrich_cache: RwLock<HashMap<String, MediaEnrichment>>,
     /// شناسه فرایند اسکرپر فیلم‌۲مدیا هنگام اجرا در پس‌زمینه.
     pub f2m_pid: Mutex<Option<u32>>,
+    /// موتور صف واقعی انتقال (SQLite + tokio).
+    pub transfer: std::sync::Arc<transfer_engine::TransferEngine>,
 }
 
 pub fn db_error(error: sqlx::Error) -> String {
