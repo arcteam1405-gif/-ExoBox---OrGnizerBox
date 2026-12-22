@@ -108,6 +108,50 @@ pub struct EnqueueRequest {
     pub priority: i64,
 }
 
+/// یک فایل صریح در Manifest انتقال (برای انواع کار تخصصی).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestEntry {
+    pub source_path: String,
+    /// مسیر نسبی مقصد نسبت به `destination_root` (با `/`).
+    pub relative_path: String,
+}
+
+/// درخواست کار از نوع Manifest: نقشه «مبدأ ← مقصد» صریح است و موتور همان
+/// موتور واحد است (فقط منبع فایل‌ها از اسکن پوشه به فهرست صریح تغییر می‌کند).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnqueueManifestRequest {
+    pub media_id: String,
+    #[serde(default)]
+    pub title: String,
+    pub drive_id: String,
+    /// مسیر مبدأ برای گزارش و پاک‌سازی پوشه خالی پس از انتقال.
+    pub source_path: String,
+    pub destination_root: String,
+    pub allowed_root: String,
+    #[serde(default)]
+    pub volume_key: String,
+    pub disk_key: String,
+    #[serde(default)]
+    pub source_disk_key: String,
+    /// `move` یا `copy_only`
+    pub mode: String,
+    #[serde(default)]
+    pub priority: i64,
+    /// نوع تخصصی کار: `media` (پیش‌فرض)، `add_episodes`، `inbox`
+    #[serde(default = "default_job_kind")]
+    pub kind: String,
+    /// داده تکمیلی ثبت نهایی (JSON؛ برای Inbox مثلاً اثر برای فایل‌های جانبی)
+    #[serde(default)]
+    pub payload: String,
+    pub entries: Vec<ManifestEntry>,
+}
+
+fn default_job_kind() -> String {
+    "media".to_string()
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobView {
@@ -116,6 +160,7 @@ pub struct JobView {
     pub title: String,
     pub drive_id: String,
     pub mode: String,
+    pub kind: String,
     pub priority: i64,
     pub state: String,
     pub message: String,
@@ -176,6 +221,8 @@ pub struct FinalizeContext {
     pub title: String,
     pub drive_id: String,
     pub mode: String,
+    pub kind: String,
+    pub payload: String,
     pub source_path: String,
     pub destination_root: String,
     pub relative_files: Vec<String>,
@@ -209,6 +256,8 @@ struct JobRow {
     disk_key: String,
     source_disk_key: String,
     mode: String,
+    kind: String,
+    payload: String,
     priority: i64,
     state: String,
     message: String,
@@ -260,6 +309,15 @@ fn job_from_row(row: &SqliteRow) -> JobRow {
         disk_key: gs("disk_key"),
         source_disk_key: gs("source_disk_key"),
         mode: gs("mode"),
+        kind: {
+            let kind: String = row.try_get("kind").unwrap_or_default();
+            if kind.trim().is_empty() {
+                "media".to_string()
+            } else {
+                kind
+            }
+        },
+        payload: gs("payload"),
         priority: gi("priority"),
         state: gs("state"),
         message: gs("message"),
@@ -324,6 +382,7 @@ fn job_view(job: &JobRow, files_skipped: u64) -> JobView {
         title: job.title.clone(),
         drive_id: job.drive_id.clone(),
         mode: job.mode.clone(),
+        kind: job.kind.clone(),
         priority: job.priority,
         state: job.state.clone(),
         message: job.message.clone(),
@@ -733,6 +792,168 @@ impl TransferEngine {
         self.emit_job(&job_id).await;
         self.wake();
         Ok(job_id)
+    }
+
+    /// صف‌گذاری کار با Manifest صریح (افزودن قسمت جدید، Inbox).
+    /// همان جدول‌ها، همان رزرو، همان کپی تأییدشده و همان ثبت نهایی موتور.
+    pub async fn enqueue_manifest(&self, request: EnqueueManifestRequest) -> Result<String, String> {
+        schema::ensure(&self.inner.pool).await?;
+        let mode = match request.mode.as_str() {
+            "move" | "copy_only" => request.mode.clone(),
+            other => return Err(format!("حالت انتقال نامعتبر است: {other}")),
+        };
+        let kind = if request.kind.trim().is_empty() {
+            "media".to_string()
+        } else {
+            request.kind.clone()
+        };
+        if request.entries.is_empty() {
+            return Err("هیچ فایلی برای انتقال مشخص نشده است.".to_string());
+        }
+        let source_root = PathBuf::from(&request.source_path);
+        let destination_root = PathBuf::from(&request.destination_root);
+        let allowed_root = PathBuf::from(&request.allowed_root);
+        validate_destination(&source_root, &destination_root, &allowed_root)?;
+
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut files: Vec<(ManifestEntry, PathBuf, u64)> = Vec::with_capacity(request.entries.len());
+        for entry in request.entries.iter() {
+            let relative = entry.relative_path.replace('\\', "/");
+            let clean = relative.trim().trim_start_matches('/').to_string();
+            if clean.is_empty() {
+                return Err("مسیر نسبی مقصد در Manifest خالی است.".to_string());
+            }
+            if Path::new(&clean).is_absolute()
+                || clean
+                    .split('/')
+                    .any(|part| part.is_empty() || part == "." || part == ".." || part.contains(':'))
+            {
+                return Err(format!("مسیر نسبی مقصد نامعتبر است: {}", entry.relative_path));
+            }
+            if !seen.insert(clean.to_lowercase()) {
+                return Err(format!("فایل تکراری در Manifest وجود دارد: {clean}"));
+            }
+            let source = PathBuf::from(&entry.source_path);
+            if !source.is_file() {
+                return Err(format!(
+                    "فایل مبدأ در دسترس نیست: {}",
+                    source.display()
+                ));
+            }
+            let size = tokio::fs::metadata(&source)
+                .await
+                .map_err(|error| format!("خواندن حجم فایل مبدأ ناموفق بود: {error}"))?
+                .len();
+            let destination = destination_root.join(clean.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if !destination.starts_with(&destination_root) {
+                return Err(format!("مسیر مقصد خارج از پوشه مقصد است: {clean}"));
+            }
+            files.push((
+                ManifestEntry {
+                    source_path: source.to_string_lossy().to_string(),
+                    relative_path: clean,
+                },
+                destination,
+                size,
+            ));
+        }
+
+        let total_bytes: u64 = files.iter().map(|(_, _, size)| *size).sum();
+        let job_id = format!("job-{}", uuid::Uuid::new_v4());
+        let now = now_millis();
+        let mut tx = self.inner.pool.begin().await.map_err(db_err)?;
+        sqlx::query(
+            "INSERT INTO transfer_jobs
+             (id, media_id, title, drive_id, source_path, destination_root, allowed_root,
+              volume_key, disk_key, source_disk_key, mode, kind, payload, priority, state,
+              message, error, current_file, total_bytes, copied_bytes, files_total, files_done,
+              files_failed, finalized, attempts, created_at, updated_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'queued', '', '', '', ?, 0, ?, 0, 0, 0, 0, ?, ?)",
+        )
+        .bind(&job_id)
+        .bind(&request.media_id)
+        .bind(&request.title)
+        .bind(&request.drive_id)
+        .bind(&request.source_path)
+        .bind(&request.destination_root)
+        .bind(&request.allowed_root)
+        .bind(&request.volume_key)
+        .bind(&request.disk_key)
+        .bind(&request.source_disk_key)
+        .bind(&mode)
+        .bind(&kind)
+        .bind(&request.payload)
+        .bind(request.priority)
+        .bind(total_bytes as i64)
+        .bind(files.len() as i64)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+
+        for (entry, destination, size) in files.iter() {
+            sqlx::query(
+                "INSERT INTO transfer_files
+                 (job_id, relative_path, source_path, destination_path, size_bytes, sha256, state,
+                  copied_bytes, temp_path, attempts, error, updated_at)
+                 VALUES (?,?,?,?,?, '', 'pending', 0, '', 0, '', ?)",
+            )
+            .bind(&job_id)
+            .bind(&entry.relative_path)
+            .bind(&entry.source_path)
+            .bind(destination.to_string_lossy().to_string())
+            .bind(*size as i64)
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        }
+
+        if !request.volume_key.is_empty() {
+            sqlx::query(
+                "INSERT INTO storage_reservations
+                 (job_id, volume_key, drive_id, media_id, reserved_bytes, state, created_at, updated_at)
+                 VALUES (?,?,?,?,?, 'reserved', ?, ?)
+                 ON CONFLICT(job_id) DO UPDATE SET reserved_bytes=excluded.reserved_bytes, state='reserved', updated_at=excluded.updated_at",
+            )
+            .bind(&job_id)
+            .bind(&request.volume_key)
+            .bind(&request.drive_id)
+            .bind(&request.media_id)
+            .bind(total_bytes as i64)
+            .bind(now)
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        }
+
+        tx.commit().await.map_err(db_err)?;
+        self.emit_job(&job_id).await;
+        self.wake();
+        Ok(job_id)
+    }
+
+    /// انتظار تا پایان کار (برای فرمان‌های همگام مانند افزودن قسمت و Inbox).
+    pub async fn wait_terminal(&self, job_id: &str, timeout: Duration) -> Result<JobView, String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let view = self.get_job(job_id).await?;
+            if matches!(
+                view.state.as_str(),
+                "completed" | "failed" | "cancelled" | "skipped"
+            ) {
+                return Ok(view);
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "مهلت انتظار برای پایان کار {} تمام شد (وضعیت فعلی: {}). کار در صف باقی ماند.",
+                    job_id, view.state
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     pub async fn list_jobs(&self) -> Result<Vec<JobView>, String> {
@@ -1525,6 +1746,8 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, ctl: &Arc<JobCtl>) -> Res
                     title: job.title.clone(),
                     drive_id: job.drive_id.clone(),
                     mode: job.mode.clone(),
+                    kind: job.kind.clone(),
+                    payload: job.payload.clone(),
                     source_path: job.source_path.clone(),
                     destination_root: job.destination_root.clone(),
                     relative_files,

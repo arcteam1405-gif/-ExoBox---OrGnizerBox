@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS transfer_jobs (
     disk_key TEXT NOT NULL DEFAULT '',
     source_disk_key TEXT NOT NULL DEFAULT '',
     mode TEXT NOT NULL DEFAULT 'move',
+    kind TEXT NOT NULL DEFAULT 'media',
+    payload TEXT NOT NULL DEFAULT '',
     priority INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL DEFAULT 'queued',
     message TEXT NOT NULL DEFAULT '',
@@ -74,11 +76,38 @@ CREATE TABLE IF NOT EXISTS storage_reservations (
 CREATE INDEX IF NOT EXISTS idx_reservations_volume ON storage_reservations(volume_key, state);
 ";
 
-/// ساخت جدول‌ها (تکرارپذیر؛ روی پایگاه‌داده‌های قبلی چیزی را تغییر نمی‌دهد).
+async fn ensure_column(
+    pool: &SqlitePool,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<(), String> {
+    use sqlx::Row;
+    let rows = sqlx::query(&format!("PRAGMA table_info({table})"))
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("خواندن ساختار جدول {table} ناموفق بود: {e}"))?;
+    let exists = rows.iter().any(|row| {
+        row.try_get::<String, _>("name")
+            .map(|name| name == column)
+            .unwrap_or(false)
+    });
+    if !exists {
+        sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+            .execute(pool)
+            .await
+            .map_err(|e| format!("افزودن ستون {column} به {table} ناموفق بود: {e}"))?;
+    }
+    Ok(())
+}
+
+/// ساخت جدول‌ها (تکرارپذیر؛ روی پایگاه‌داده‌های قبلی فقط ستون‌های تازه اضافه می‌شود).
 pub async fn ensure(pool: &SqlitePool) -> Result<(), String> {
     sqlx::raw_sql(DDL)
         .execute(pool)
         .await
         .map_err(|e| format!("ساخت جدول‌های صف انتقال ناموفق بود: {e}"))?;
+    ensure_column(pool, "transfer_jobs", "kind", "TEXT NOT NULL DEFAULT 'media'").await?;
+    ensure_column(pool, "transfer_jobs", "payload", "TEXT NOT NULL DEFAULT ''").await?;
     Ok(())
 }

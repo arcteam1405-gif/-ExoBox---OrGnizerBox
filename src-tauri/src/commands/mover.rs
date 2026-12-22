@@ -1461,6 +1461,190 @@ pub async fn move_media_to_drive_inner(
     })
 }
 
+/// ثبت افزایشی قسمت‌های تازه در پایگاه‌داده: فقط فایل‌های Manifest به فصل‌ها
+/// اضافه می‌شوند و قسمت‌های قبلی سریال دست‌نخورده می‌مانند.
+pub(crate) async fn register_added_episodes(
+    pool: &sqlx::SqlitePool,
+    media_id: &str,
+    drive_id: &str,
+    destination_root: &Path,
+    relative_files: &[String],
+) -> Result<(MediaItem, Vec<SeasonFolderPath>), String> {
+    let mut updated = crate::commands::media::load_item(pool, media_id).await?;
+    for relative in relative_files.iter() {
+        let normalized = relative.replace('\\', "/");
+        let (season_folder, file_name) = match normalized.split_once('/') {
+            Some((folder, name)) => (folder.to_string(), name.to_string()),
+            None => {
+                let folder = updated
+                    .seasons
+                    .iter()
+                    .find(|season| season.season_number == 1)
+                    .and_then(|season| season.folder_name.clone())
+                    .unwrap_or_else(|| "Season 01".to_string());
+                (folder, normalized.clone())
+            }
+        };
+        let parsed = crate::commands::scanner::parse_season_number(&season_folder, 1);
+        let season = if let Some(existing) = updated
+            .seasons
+            .iter_mut()
+            .find(|season| season.folder_name.as_deref() == Some(season_folder.as_str()))
+        {
+            existing
+        } else if let Some(existing) = updated
+            .seasons
+            .iter_mut()
+            .find(|season| season.season_number == parsed)
+        {
+            existing
+        } else {
+            updated.seasons.push(SeasonInfo {
+                season_number: parsed,
+                episode_count: 0,
+                folder_name: Some(season_folder.clone()),
+                episode_files: Some(Vec::new()),
+                folder_path: Some(
+                    destination_root
+                        .join(&season_folder)
+                        .to_string_lossy()
+                        .to_string(),
+                ),
+            });
+            updated.seasons.last_mut().expect("season just pushed")
+        };
+        if season.folder_name.is_none() {
+            season.folder_name = Some(season_folder.clone());
+        }
+        if season.folder_path.is_none() {
+            season.folder_path = Some(
+                destination_root
+                    .join(&season_folder)
+                    .to_string_lossy()
+                    .to_string(),
+            );
+        }
+        let files = season.episode_files.get_or_insert_with(Vec::new);
+        if !files.iter().any(|name| name == &file_name) {
+            files.push(file_name);
+        }
+        season.episode_count = files.len() as u32;
+    }
+    updated.seasons.sort_by_key(|season| season.season_number);
+    updated.seasons_count = Some(updated.seasons.len() as i64);
+    crate::commands::media::upsert_item(pool, &updated).await?;
+
+    let season_folder_paths: Vec<SeasonFolderPath> = updated
+        .seasons
+        .iter()
+        .map(|season| SeasonFolderPath {
+            season_number: season.season_number,
+            folder_path: season.folder_path.clone().or_else(|| {
+                season.folder_name.as_ref().map(|name| {
+                    destination_root
+                        .join(name)
+                        .to_string_lossy()
+                        .to_string()
+                })
+            }),
+        })
+        .collect();
+    let _ = refresh_drive_usage(pool, drive_id, destination_root).await;
+    Ok((updated, season_folder_paths))
+}
+
+/// ثبت نهایی کار «افزودن قسمت جدید» (نوع `add_episodes`).
+async fn finalize_add_episodes(
+    state: &AppState,
+    ctx: &transfer_engine::FinalizeContext,
+) -> Result<transfer_engine::FinalizeResult, String> {
+    let (item, _paths) = register_added_episodes(
+        &state.pool,
+        &ctx.media_id,
+        &ctx.drive_id,
+        Path::new(&ctx.destination_root),
+        &ctx.relative_files,
+    )
+    .await?;
+    let _ = journal_write(
+        &state.pool,
+        &ctx.job_id,
+        &ctx.media_id,
+        &ctx.drive_id,
+        "done",
+        &ctx.destination_root,
+    )
+    .await;
+    let _ = crate::commands::drives::finish_job(
+        &state.pool,
+        &ctx.job_id,
+        "completed",
+        &ctx.destination_root,
+    )
+    .await;
+    Ok(transfer_engine::FinalizeResult {
+        message: format!(
+            "{} قسمت تازه ثبت شد؛ قسمت‌های قبلی سریال «{}» دست‌نخورده ماند.",
+            ctx.relative_files.len(),
+            item.title
+        ),
+        warnings: Vec::new(),
+    })
+}
+
+/// ثبت نهایی کار «Inbox» (نوع `inbox`): نوشتن فایل‌های جانبی در پوشه مقصد و
+/// ذخیره نتیجه آن در payload کار برای پاسخ فرمان.
+async fn finalize_inbox(
+    state: &AppState,
+    app: &tauri::AppHandle,
+    ctx: &transfer_engine::FinalizeContext,
+) -> Result<transfer_engine::FinalizeResult, String> {
+    let item: MediaItem = serde_json::from_str(&ctx.payload)
+        .map_err(|error| format!("اطلاعات اثر Inbox در کار صف خوانده نشد: {error}"))?;
+    let destination_root = PathBuf::from(&ctx.destination_root);
+    let package = write_sidecars(
+        &destination_root,
+        &item,
+        app,
+        state,
+        &ctx.relative_files,
+        false,
+    )
+    .await;
+    let detail = serde_json::json!({
+        "posterPath": package.poster.as_ref().map(|p| p.to_string_lossy().to_string()),
+        "trailerPath": package.trailer.as_ref().map(|p| p.to_string_lossy().to_string()),
+        "metadataPath": package.metadata.as_ref().map(|p| p.to_string_lossy().to_string()),
+        "warnings": package.warnings,
+    });
+    let _ = sqlx::query("UPDATE transfer_jobs SET payload = ? WHERE id = ?")
+        .bind(detail.to_string())
+        .bind(&ctx.job_id)
+        .execute(&state.pool)
+        .await;
+    let _ = journal_write(
+        &state.pool,
+        &ctx.job_id,
+        &ctx.media_id,
+        &ctx.drive_id,
+        if ctx.mode == "move" {
+            "verified_and_moved"
+        } else {
+            "copied"
+        },
+        &ctx.destination_root,
+    )
+    .await;
+    Ok(transfer_engine::FinalizeResult {
+        message: format!(
+            "{} فایل با موفقیت به «{}» منتقل شد.",
+            ctx.relative_files.len(),
+            ctx.destination_root
+        ),
+        warnings: package.warnings,
+    })
+}
+
 /// ثبت نهایی کار صف انتقال: به‌روزرسانی پوشه جانبی (پوستر/تریلر/metadata)،
 /// وضعیت `moved` در پایگاه‌داده و مسیر فصل‌ها. این تابع idempotent است تا در
 /// تلاش مجدد پس از شکست ثبت، بدون کپی دوباره فایل‌ها دوباره اجرا شود.
@@ -1469,6 +1653,11 @@ pub async fn finalize_queue_job(
     app: &tauri::AppHandle,
     ctx: &transfer_engine::FinalizeContext,
 ) -> Result<transfer_engine::FinalizeResult, String> {
+    match ctx.kind.as_str() {
+        "add_episodes" => return finalize_add_episodes(state, ctx).await,
+        "inbox" => return finalize_inbox(state, app, ctx).await,
+        _ => {}
+    }
     if ctx.mode != "move" {
         return Ok(transfer_engine::FinalizeResult {
             message: "کپی برای مشتری تأیید شد؛ آرشیو مبدأ بدون تغییر ماند".to_string(),
@@ -1850,134 +2039,67 @@ pub async fn add_new_episodes_inner(
         });
     }
 
-    let total_bytes: u64 = entries
+    // همه فایل‌های تازه از موتور واحد انتقال عبور می‌کنند: Manifest صریح
+    // (مبدأ ← فصل/فایل مقصد)، رزرو اتمیک ظرفیت، کپی تأییدشده با SHA-256،
+    // ثبت نهایی افزایشی در پایگاه‌داده و حذف مبدأ فقط پس از تأیید کامل.
+    let manifest_entries: Vec<transfer_engine::ManifestEntry> = entries
         .iter()
-        .map(|(path, _)| std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0))
-        .sum();
-    validate_destination(source_folder, &destination_root, &allowed_root)?;
-    // رزرو اتمیک ظرفیت پیش از نوشتن هر بایت؛ در صورت رد شدن هیچ فایلی نوشته نمی‌شود.
-    let required_reservation = if delete_source && same_volume(source_folder, &destination_root) {
-        0
-    } else {
-        total_bytes
-    };
-    let job_id = crate::commands::drives::reserve_for_volume(
+        .map(|(source_path, relative)| transfer_engine::ManifestEntry {
+            source_path: source_path.to_string_lossy().to_string(),
+            relative_path: relative.to_string_lossy().replace('\\', "/"),
+        })
+        .collect();
+    let _ = (verify_hash, app);
+    let engine = transfer_engine::TransferEngine::new(
+        pool.clone(),
+        transfer_engine::EngineConfig::default(),
+    );
+    let finalize_pool = pool.clone();
+    engine.set_finalizer(std::sync::Arc::new(
+        move |ctx: transfer_engine::FinalizeContext| {
+            let pool = finalize_pool.clone();
+            Box::pin(async move {
+                register_added_episodes(
+                    &pool,
+                    &ctx.media_id,
+                    &ctx.drive_id,
+                    Path::new(&ctx.destination_root),
+                    &ctx.relative_files,
+                )
+                .await?;
+                Ok(transfer_engine::FinalizeResult {
+                    message: format!("{} قسمت تازه ثبت شد", ctx.relative_files.len()),
+                    warnings: Vec::new(),
+                })
+            })
+        },
+    ));
+    engine.recover().await?;
+    let job_id = crate::commands::transfer_queue::enqueue_manifest_job(
         pool,
-        media_id,
+        &engine,
         drive_id,
-        &allowed_root,
-        required_reservation,
+        media_id,
+        &item.title,
+        source_folder,
+        &destination_root,
+        if delete_source { "move" } else { "copy_only" },
+        "add_episodes",
+        "",
+        manifest_entries,
     )
     .await?;
-
-    let journal_id = format!("add-episodes-{}", uuid::Uuid::new_v4());
-    let _ = journal_write(pool, &journal_id, media_id, drive_id, "planned", "add_episodes").await;
-    let _ = crate::commands::drives::mark_job_state(pool, &job_id, "running", "add_episodes").await;
-
-    let mut progress = Progress::new(
-        app,
-        media_id.to_string(),
-        drive_id.to_string(),
-        total_bytes,
-        entries.len(),
-    );
-    let outcomes = match transfer_entries(
-        source_folder,
-        &entries,
-        &destination_root,
-        &allowed_root,
-        delete_source,
-        verify_hash,
-        &mut progress,
-    )
-    .await
-    {
-        Ok(outcomes) => outcomes,
-        Err(error) => {
-            let _ = journal_write(pool, &journal_id, media_id, drive_id, "failed", &error).await;
-            let _ = crate::commands::drives::finish_job(pool, &job_id, "failed", &error).await;
-            return Err(error);
-        }
-    };
-
-    let added_files: Vec<String> = outcomes.iter().map(|o| o.relative.clone()).collect();
-    let _ = journal_write(
-        pool,
-        &journal_id,
-        media_id,
-        drive_id,
-        if delete_source { "verified_and_moved" } else { "copied" },
-        &added_files.join("|"),
-    )
-    .await;
-
-    // ثبت قسمت‌های تازه در پایگاه‌داده بدون حذف قسمت‌های قبلی.
-    let mut updated = item.clone();
-    for relative in added_files.iter() {
-        let normalized = relative.replace('\\', "/");
-        let (season_folder, file_name) = match normalized.split_once('/') {
-            Some((folder, name)) => (folder.to_string(), name.to_string()),
-            None => {
-                let folder = updated
-                    .seasons
-                    .iter()
-                    .find(|season| season.season_number == 1)
-                    .and_then(|season| season.folder_name.clone())
-                    .unwrap_or_else(|| "Season 01".to_string());
-                (folder, normalized.clone())
-            }
-        };
-        let parsed = crate::commands::scanner::parse_season_number(&season_folder, 1);
-        let season = if let Some(existing) = updated
-            .seasons
-            .iter_mut()
-            .find(|season| season.folder_name.as_deref() == Some(season_folder.as_str()))
-        {
-            existing
-        } else if let Some(existing) = updated
-            .seasons
-            .iter_mut()
-            .find(|season| season.season_number == parsed)
-        {
-            existing
+    engine.run_job_now(&job_id).await;
+    let job = engine.get_job(&job_id).await?;
+    if job.state != "completed" {
+        let reason = if !job.error.trim().is_empty() {
+            job.error
         } else {
-            updated.seasons.push(SeasonInfo {
-                season_number: parsed,
-                episode_count: 0,
-                folder_name: Some(season_folder.clone()),
-                episode_files: Some(Vec::new()),
-                folder_path: Some(
-                    destination_root
-                        .join(&season_folder)
-                        .to_string_lossy()
-                        .to_string(),
-                ),
-            });
-            updated.seasons.last_mut().expect("season just pushed")
+            job.message
         };
-        if season.folder_name.is_none() {
-            season.folder_name = Some(season_folder.clone());
-        }
-        if season.folder_path.is_none() {
-            season.folder_path = Some(
-                destination_root
-                    .join(&season_folder)
-                    .to_string_lossy()
-                    .to_string(),
-            );
-        }
-        let files = season.episode_files.get_or_insert_with(Vec::new);
-        if !files.iter().any(|name| name == &file_name) {
-            files.push(file_name);
-        }
-        season.episode_count = files.len() as u32;
+        return Err(format!("افزودن قسمت جدید کامل نشد: {reason}"));
     }
-    updated
-        .seasons
-        .sort_by_key(|season| season.season_number);
-    updated.seasons_count = Some(updated.seasons.len() as i64);
-    crate::commands::media::upsert_item(pool, &updated).await?;
-
+    let updated = crate::commands::media::load_item(pool, media_id).await?;
     let season_folder_paths: Vec<SeasonFolderPath> = updated
         .seasons
         .iter()
@@ -1993,10 +2115,7 @@ pub async fn add_new_episodes_inner(
             }),
         })
         .collect();
-
-    let _ = refresh_drive_usage(pool, drive_id, &allowed_root).await;
-    let _ = journal_write(pool, &journal_id, media_id, drive_id, "done", &destination_display).await;
-    let _ = crate::commands::drives::finish_job(pool, &job_id, "completed", &destination_display).await;
+    let destination_display = destination_root.to_string_lossy().to_string();
 
     Ok(NewEpisodesResult {
         ok: conflicts.is_empty(),

@@ -382,7 +382,10 @@ src/lib/desktop/
   دکمه «انتقال به هارد» در `DrivesWorkspace` و `IncompleteOrganizer`، ثبت خودکار اثر در
   `App.tsx` (حالت copy_only) و پنل «صف واقعی انتقال». `move_media_to_drive` و
   `moveMediaToDriveNative` فقط مسیر سازگاری قدیمی هستند. در وب همان مسیر File System Access
-  قبلی باقی می‌ماند. «افزودن قسمت جدید» و «Inbox» هنوز به موتور صف وصل نشده‌اند.
+  قبلی باقی می‌ماند. از مرحله ۱۲، «افزودن قسمت جدید» و «Inbox» هم با کار از نوع Manifest
+  (`kind = add_episodes / inbox`) از همین موتور عبور می‌کنند؛ نوع کار و payload در
+  `transfer_jobs` نگه‌داری می‌شود و ثبت نهایی افزایشی (قسمت‌ها/فایل‌های جانبی) در `finalize_queue_job`
+  بر اساس `kind` انجام می‌شود. `move_media_to_drive` فقط مسیر سازگاری قدیمی و بدون فراخوان UI است.
 
 > `dragDropEnabled` در `tauri.conf.json` عمداً `false` است تا رهاکردن پوشه/HTML با
 > Drag & Drop استاندارد HTML5 داخل WebView کار کند (در حالت `true`، Tauri رویدادهای

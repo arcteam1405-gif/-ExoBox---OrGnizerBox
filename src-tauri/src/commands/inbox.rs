@@ -774,145 +774,6 @@ async fn enrich_report(state: &AppState, mut report: InboxScanReport) -> InboxSc
     report
 }
 
-async fn sha256_of(path: &Path) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
-    let mut file = tokio::fs::File::open(path)
-        .await
-        .map_err(|error| format!("باز کردن فایل برای checksum ناموفق بود: {error}"))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; READ_CHUNK];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .await
-            .map_err(|error| format!("خواندن فایل ناموفق بود: {error}"))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
-}
-
-async fn copy_verified(
-    source: &Path,
-    destination: &Path,
-    progress: &mut Progress,
-    verify_hash: bool,
-) -> Result<(), String> {
-    let name = file_name_of(source);
-    let source_len = tokio::fs::metadata(source)
-        .await
-        .map_err(|error| format!("خواندن حجم فایل مبدأ ناموفق بود: {error}"))?
-        .len();
-
-    if let Some(parent) = destination.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|error| format!("ساخت پوشه مقصد ناموفق بود: {error}"))?;
-    }
-
-    let temporary = PathBuf::from(format!("{}{}", destination.to_string_lossy(), PART_SUFFIX));
-    let _ = tokio::fs::remove_file(&temporary).await;
-
-    let reader_file = tokio::fs::File::open(source)
-        .await
-        .map_err(|error| format!("باز کردن فایل مبدأ ناموفق بود: {error}"))?;
-    let writer_file = tokio::fs::File::create(&temporary)
-        .await
-        .map_err(|error| format!("ساخت فایل موقت در مقصد ناموفق بود: {error}"))?;
-
-    let mut reader = BufReader::with_capacity(COPY_BUFFER, reader_file);
-    let mut writer = BufWriter::with_capacity(COPY_BUFFER, writer_file);
-    let mut buffer = vec![0u8; READ_CHUNK];
-
-    loop {
-        let read = match reader.read(&mut buffer).await {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = tokio::fs::remove_file(&temporary).await;
-                return Err(format!("خواندن فایل مبدأ ناموفق بود: {error}"));
-            }
-        };
-        if read == 0 {
-            break;
-        }
-        if let Err(error) = writer.write_all(&buffer[..read]).await {
-            let _ = tokio::fs::remove_file(&temporary).await;
-            return Err(format!("نوشتن در فایل مقصد ناموفق بود: {error}"));
-        }
-        progress.copied_bytes += read as u64;
-        progress.emit_throttled("copying", &name, "در حال کپی به هارد مقصد...");
-    }
-
-    if let Err(error) = writer.flush().await {
-        let _ = tokio::fs::remove_file(&temporary).await;
-        return Err(format!("تخلیه بافر فایل مقصد ناموفق بود: {error}"));
-    }
-    let file = writer.into_inner();
-    let _ = file.sync_all().await;
-    drop(file);
-
-    progress.emit("verifying", &name, "بررسی اندازه فایل منتقل‌شده...");
-
-    let destination_len = tokio::fs::metadata(&temporary)
-        .await
-        .map_err(|error| format!("خواندن حجم فایل مقصد ناموفق بود: {error}"))?
-        .len();
-    if destination_len != source_len {
-        let _ = tokio::fs::remove_file(&temporary).await;
-        return Err(format!(
-            "اندازه فایل مقصد با مبدأ یکسان نیست ({} در برابر {}). فایل ناقص حذف شد.",
-            human_bytes(destination_len),
-            human_bytes(source_len)
-        ));
-    }
-
-    if verify_hash {
-        let source_hash = sha256_of(source).await?;
-        let destination_hash = sha256_of(&temporary).await?;
-        if source_hash != destination_hash {
-            let _ = tokio::fs::remove_file(&temporary).await;
-            return Err("checksum مقصد با مبدأ یکسان نیست؛ فایل ناقص حذف شد.".to_string());
-        }
-    }
-
-    if destination.exists() {
-        let _ = tokio::fs::remove_file(&temporary).await;
-        return Err(format!(
-            "فایل مقصد از قبل وجود دارد: {}",
-            destination.display()
-        ));
-    }
-
-    tokio::fs::rename(&temporary, destination)
-        .await
-        .map_err(|error| format!("ثبت فایل مقصد ناموفق بود: {error}"))?;
-    Ok(())
-}
-
-/// پوشه‌های خالی مبدأ را از پایین به بالا حذف می‌کند (پس از موفقیت کامل انتقال).
-fn remove_empty_source_dirs(root: &Path) {
-    if !root.is_dir() {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            remove_empty_source_dirs(&path);
-        }
-    }
-    if std::fs::read_dir(root)
-        .map(|mut items| items.next().is_none())
-        .unwrap_or(false)
-    {
-        let _ = std::fs::remove_dir(root);
-    }
-}
-
 fn plan_for_request(
     candidate: &InboxCandidate,
     drives: &[StorageDrive],
@@ -998,7 +859,7 @@ fn build_transfer_ops(
 }
 
 async fn transfer_one(
-    app: tauri::AppHandle,
+    _app: tauri::AppHandle,
     state: &AppState,
     request: &InboxTransferRequest,
 ) -> InboxTransferResult {
@@ -1054,83 +915,14 @@ async fn transfer_one(
         Err(error) => return empty_result(error),
     };
 
-    let total_bytes: u64 = ops.iter().map(|op| op.size).sum();
-    let mut progress = Progress::new(
-        app.clone(),
-        candidate.id.clone(),
-        candidate.title.clone(),
-        total_bytes,
-        ops.len(),
-    );
-    progress.emit("preparing", "", "آماده‌سازی انتقال از پوشه خام...");
-
-    let mut moved_files = 0usize;
-    let mut warnings: Vec<String> = Vec::new();
-
-    for op in ops.iter() {
-        let name = file_name_of(&op.source);
-        if let Some(parent) = op.destination.parent() {
-            if let Err(error) = tokio::fs::create_dir_all(parent).await {
-                progress.emit("error", &name, "ساخت پوشه مقصد ناموفق بود");
-                return empty_result(format!(
-                    "انتقال متوقف شد؛ ساخت پوشه مقصد ناموفق بود: {error}"
-                ));
-            }
-        }
-
-        let mut renamed = false;
-        if same_volume(&op.source, &op.destination) {
-            if tokio::fs::rename(&op.source, &op.destination).await.is_ok() {
-                renamed = true;
-            }
-        }
-
-        if !renamed {
-            if let Err(error) =
-                copy_verified(&op.source, &op.destination, &mut progress, true).await
-            {
-                progress.emit("error", &name, &error);
-                return empty_result(format!(
-                    "انتقال «{}» متوقف شد؛ فایل‌های مبدأ دست‌نخورده باقی ماندند: {error}",
-                    candidate.title
-                ));
-            }
-        } else {
-            progress.copied_bytes += op.size;
-        }
-
-        moved_files += 1;
-        progress.files_done += 1;
-        progress.emit(
-            "copying",
-            &name,
-            &format!(
-                "{}/{} فایل منتقل شد",
-                progress.files_done, progress.files_total
-            ),
-        );
-    }
-
-    if request.delete_source {
-        for op in ops.iter() {
-            if op.source.exists() {
-                if let Err(error) = tokio::fs::remove_file(&op.source).await {
-                    warnings.push(format!(
-                        "انتقال انجام شد اما حذف فایل مبدأ ناموفق بود ({}): {error}",
-                        op.source.display()
-                    ));
-                }
-            }
-        }
-        if source_path.is_dir() {
-            remove_empty_source_dirs(&source_path);
-        }
-    }
-
-    progress.emit("done", "", "انتقال با موفقیت انجام شد");
-
-    // متادیتا، پوستر، NFO و تریلر داخل پوشه مقصد ذخیره می‌شوند؛ هیچ داده‌ای
-    // فقط در حافظه یا فقط آنلاین نمی‌ماند.
+    // همه فایل‌های Inbox از موتور واحد انتقال عبور می‌کنند: Manifest صریح
+    // (مبدأ ← مقصد استاندارد)، رزرو اتمیک ظرفیت، کپی تأییدشده با SHA-256،
+    // ثبت نهایی (فایل‌های جانبی) و حذف مبدأ فقط در حالت Move و پس از تأیید.
+    let video_relative: Vec<String> = ops
+        .iter()
+        .filter_map(|op| op.destination.strip_prefix(&destination_root).ok())
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect();
     let mut item_for_sidecars = candidate_to_item(&candidate);
     item_for_sidecars.source_path = Some(source_path.to_string_lossy().to_string());
     if candidate.kind == "movie_file" {
@@ -1142,24 +934,98 @@ async fn transfer_one(
             });
         }
     }
-    let video_relative: Vec<String> = ops
+    let payload = match serde_json::to_string(&item_for_sidecars) {
+        Ok(value) => value,
+        Err(error) => return empty_result(format!("آماده‌سازی اطلاعات اثر ناموفق بود: {error}")),
+    };
+    let confirmations: Vec<transfer_engine::ManifestEntry> = ops
         .iter()
-        .filter_map(|op| op.destination.strip_prefix(&destination_root).ok())
-        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .enumerate()
+        .map(|(index, op)| transfer_engine::ManifestEntry {
+            source_path: op.source.to_string_lossy().to_string(),
+            relative_path: video_relative
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| file_name_of(&op.source)),
+        })
         .collect();
-    let package = crate::commands::mover::write_sidecars(
+    let mode = if request.delete_source {
+        "move"
+    } else {
+        "copy_only"
+    };
+    let job_id = match crate::commands::transfer_queue::enqueue_manifest_job(
+        &state.pool,
+        &state.transfer,
+        &drive.id,
+        &candidate.id,
+        &candidate.title,
+        &source_path,
         &destination_root,
-        &item_for_sidecars,
-        &app,
-        state,
-        &video_relative,
-        false,
+        mode,
+        "inbox",
+        &payload,
+        confirmations,
     )
-    .await;
-    warnings.extend(package.warnings.iter().cloned());
+    .await
+    {
+        Ok(job_id) => job_id,
+        Err(error) => return empty_result(error),
+    };
+    if let Err(error) = state.transfer.start_queue().await {
+        return empty_result(format!("شروع صف انتقال ناموفق بود: {error}"));
+    }
+    let job = match state
+        .transfer
+        .wait_terminal(&job_id, Duration::from_secs(30 * 60))
+        .await
+    {
+        Ok(job) => job,
+        Err(error) => return empty_result(format!("وضعیت انتقال نامشخص است: {error}")),
+    };
+    if job.state != "completed" {
+        let reason = if !job.error.trim().is_empty() {
+            job.error.clone()
+        } else {
+            job.message.clone()
+        };
+        return empty_result(format!(
+            "انتقال «{}» کامل نشد؛ فایل‌های مبدأ دست‌نخورده باقی ماندند: {reason}",
+            candidate.title
+        ));
+    }
+    let moved_files = job.files_done.max(0) as usize;
+    let sidecars: serde_json::Value = sqlx::query_scalar::<_, String>(
+        "SELECT payload FROM transfer_jobs WHERE id = ?",
+    )
+    .bind(&job_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten()
+    .and_then(|raw| serde_json::from_str(&raw).ok())
+    .unwrap_or(serde_json::Value::Null);
+    let string_field = |key: &str| {
+        sidecars
+            .get(key)
+            .and_then(|value| value.as_str())
+            .map(|value| value.to_string())
+    };
+    let poster_path = string_field("posterPath");
+    let trailer_path = string_field("trailerPath");
+    let metadata_path = string_field("metadataPath");
+    let warnings: Vec<String> = sidecars
+        .get("warnings")
+        .and_then(|value| value.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(|text| text.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
 
     let destination_path = destination_root.to_string_lossy().to_string();
-
     let season_paths: Vec<InboxSeasonPath> = candidate
         .seasons
         .iter()
@@ -1180,18 +1046,9 @@ async fn transfer_one(
         title: candidate.title,
         destination_path: destination_path.clone(),
         moved_files,
-        poster_path: package
-            .poster
-            .as_ref()
-            .map(|path| path.to_string_lossy().to_string()),
-        trailer_path: package
-            .trailer
-            .as_ref()
-            .map(|path| path.to_string_lossy().to_string()),
-        metadata_path: package
-            .metadata
-            .as_ref()
-            .map(|path| path.to_string_lossy().to_string()),
+        poster_path,
+        trailer_path,
+        metadata_path,
         warnings,
         season_paths,
         message: format!(

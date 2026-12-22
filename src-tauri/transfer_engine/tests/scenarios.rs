@@ -13,8 +13,8 @@ use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::SqlitePool;
 use transfer_engine::{
-    validate_destination, EnqueueRequest, EngineConfig, FaultMode, FinalizeContext, FinalizeResult,
-    TransferEngine,
+    validate_destination, EnqueueManifestRequest, EnqueueRequest, EngineConfig, FaultMode,
+    FinalizeContext, FinalizeResult, ManifestEntry, TransferEngine,
 };
 
 // ---------------------------------------------------------------------------
@@ -1250,7 +1250,7 @@ async fn test15_reservation_released_on_failure_and_recover_cleanup() {
         "SELECT state FROM storage_reservations WHERE job_id=?",
     )
     .bind(&job_id)
-    .fetch_one(engine.pool())
+    .fetch_one(&engine.pool().clone())
     .await
     .unwrap();
     assert_eq!(reserved, "reserved");
@@ -1262,7 +1262,7 @@ async fn test15_reservation_released_on_failure_and_recover_cleanup() {
         "SELECT state FROM storage_reservations WHERE job_id=?",
     )
     .bind(&job_id)
-    .fetch_one(engine.pool())
+    .fetch_one(&engine.pool().clone())
     .await
     .unwrap();
     assert_eq!(released, "released", "رزرو کار ناموفق باید آزاد شود");
@@ -1279,7 +1279,7 @@ async fn test15_reservation_released_on_failure_and_recover_cleanup() {
         "SELECT state FROM storage_reservations WHERE job_id=?",
     )
     .bind(&job_id)
-    .fetch_one(engine.pool())
+    .fetch_one(&engine.pool().clone())
     .await
     .unwrap();
     assert_eq!(cleaned, "released", "رزرو کار پایانی باید در بازیابی آزاد شود");
@@ -1296,7 +1296,7 @@ async fn test15_reservation_released_on_failure_and_recover_cleanup() {
         "SELECT state FROM storage_reservations WHERE job_id=?",
     )
     .bind(&job2)
-    .fetch_one(engine.pool())
+    .fetch_one(&engine.pool().clone())
     .await
     .unwrap();
     assert_eq!(cancel_state, "released", "رزرو کار لغوشده باید آزاد شود");
@@ -1355,7 +1355,7 @@ async fn test16_resume_after_source_changed_keeps_old_temp_and_copies_fresh() {
         "SELECT temp_path FROM transfer_files WHERE job_id=? ORDER BY id ASC LIMIT 1",
     )
     .bind(&job_id)
-    .fetch_one(engine.pool())
+    .fetch_one(&engine.pool().clone())
     .await
     .unwrap();
     assert!(!old_temp.is_empty() && Path::new(&old_temp).is_file());
@@ -1445,5 +1445,447 @@ async fn fanout_benchmark_same_disk_vs_distinct_disks() {
         parallel_elapsed.as_millis(),
         seq_bps,
         par_bps
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ۱۷ تا ۲۱. کارهای Manifest: افزودن قسمت جدید، Inbox، تعارض/تکراری، Retry و Recovery
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct CapturedFinalize {
+    calls: Arc<Mutex<Vec<(String, String, Vec<String>)>>>,
+}
+
+impl CapturedFinalize {
+    fn new() -> Self {
+        Self {
+            calls: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+    fn into_fn(&self) -> transfer_engine::FinalizeFn {
+        let calls = self.calls.clone();
+        Arc::new(move |ctx: FinalizeContext| {
+            let calls = calls.clone();
+            Box::pin(async move {
+                calls.lock().unwrap().push((
+                    ctx.kind.clone(),
+                    ctx.payload.clone(),
+                    ctx.relative_files.clone(),
+                ));
+                Ok(FinalizeResult {
+                    message: format!("ثبت نهایی {}", ctx.kind),
+                    warnings: Vec::new(),
+                })
+            })
+        })
+    }
+}
+
+fn manifest_request(
+    source: &Path,
+    destination: &Path,
+    allowed: &Path,
+    media_id: &str,
+    mode: &str,
+    kind: &str,
+    disk_key: &str,
+    entries: Vec<(&Path, &str)>,
+) -> EnqueueManifestRequest {
+    EnqueueManifestRequest {
+        media_id: media_id.to_string(),
+        title: format!("آزمایش {media_id}"),
+        drive_id: format!("drive-{disk_key}"),
+        source_path: source.to_string_lossy().to_string(),
+        destination_root: destination.to_string_lossy().to_string(),
+        allowed_root: allowed.to_string_lossy().to_string(),
+        volume_key: format!("vol-{disk_key}"),
+        disk_key: disk_key.to_string(),
+        source_disk_key: format!("src-{disk_key}"),
+        mode: mode.to_string(),
+        priority: 0,
+        kind: kind.to_string(),
+        payload: String::new(),
+        entries: entries
+            .into_iter()
+            .map(|(path, relative)| ManifestEntry {
+                source_path: path.to_string_lossy().to_string(),
+                relative_path: relative.to_string(),
+            })
+            .collect(),
+    }
+}
+
+/// افزودن یک قسمت جدید و یک فصل کامل به سریال منتقل‌شده: فقط فایل‌های Manifest
+/// نوشته می‌شوند، قسمت‌های قدیمی و فایل‌های نامرتبط دست‌نخورده می‌مانند و مبدأ
+/// فقط پس از ثبت نهایی موفق حذف می‌شود.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test17_add_episodes_manifest_new_episode_and_full_season() {
+    let (_dir, engine) = new_engine("t17", fast_config()).await;
+    let finalized = CapturedFinalize::new();
+    engine.set_finalizer(finalized.clone().into_fn());
+    let root = TempDir::new("t17-files");
+    let dest_root = root.path().join("Series/Show (2024)");
+    let old_episode = dest_root.join("Season 01/01.mp4");
+    let old_hash = make_file(&old_episode, 64 * 1024, 17);
+    let old_mtime = std::fs::metadata(&old_episode).unwrap().modified().unwrap();
+    let unrelated = dest_root.join("Season 01/poster.jpg");
+    let unrelated_hash = make_file(&unrelated, 512, 18);
+
+    let source = root.path().join("incoming");
+    let new_episode = source.join("Season 01/13.mp4");
+    let new_hash = make_file(&new_episode, 96 * 1024, 19);
+    let season_eps: Vec<(PathBuf, String)> = (1..=3)
+        .map(|n| {
+            let path = source.join(format!("Season 02/0{n}.mp4"));
+            let hash = make_file(&path, 48 * 1024 + n * 1024, 20 + n as u8);
+            (path, hash)
+        })
+        .collect();
+
+    let mut entries: Vec<(&Path, String)> = vec![(&new_episode, "Season 01/13.mp4".to_string())];
+    for (path, _) in season_eps.iter() {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        entries.push((path, format!("Season 02/{name}")));
+    }
+    let req = manifest_request(
+        &source,
+        &dest_root,
+        &root.path().join("Series"),
+        "series-1",
+        "move",
+        "add_episodes",
+        "disk-a",
+        entries.iter().map(|(p, r)| (*p, r.as_str())).collect(),
+    );
+    let job_id = engine.enqueue_manifest(req).await.unwrap();
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "completed", "error={}", view.error);
+    assert_eq!(view.kind, "add_episodes");
+    assert_eq!(view.files_done, 4);
+    assert_eq!(sha256_file(&dest_root.join("Season 01/13.mp4")), new_hash);
+    for (path, hash) in season_eps.iter() {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        assert_eq!(sha256_file(&dest_root.join("Season 02").join(&name)), *hash);
+        assert!(!path.exists(), "مبدأ فقط پس از تأیید و ثبت نهایی حذف می‌شود");
+    }
+    // قسمت قدیمی و فایل نامرتبط نباید تغییر کنند.
+    assert_eq!(sha256_file(&old_episode), old_hash);
+    assert_eq!(
+        std::fs::metadata(&old_episode).unwrap().modified().unwrap(),
+        old_mtime
+    );
+    assert_eq!(sha256_file(&unrelated), unrelated_hash);
+    assert!(!new_episode.exists());
+
+    let calls = finalized.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "add_episodes");
+    assert_eq!(calls[0].2.len(), 4);
+    let reservation: String = sqlx::query_scalar("SELECT state FROM storage_reservations WHERE job_id=?")
+        .bind(&job_id)
+        .fetch_one(&engine.pool().clone())
+        .await
+        .unwrap();
+    assert_eq!(reservation, "released");
+    engine.shutdown();
+    print_metric(
+        "17_add_episodes_manifest",
+        64 * 1024 + 96 * 1024 + 3 * (48 * 1024),
+        &new_hash,
+        Duration::from_millis(0),
+        4,
+        0,
+        "new episodes removed after finalize; old intact",
+        "season folders updated without overwrite",
+    );
+}
+
+/// Inbox چند فایلی در حالت Copy Only: همه فایل‌ها از مسیرهای تو در توی Manifest
+/// کپی می‌شوند، مبدأها دست‌نخورده می‌مانند و payload به ثبت‌کننده نهایی می‌رسد.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test18_inbox_manifest_copy_only_multi_file_keeps_source() {
+    let (_dir, engine) = new_engine("t18", fast_config()).await;
+    let finalized = CapturedFinalize::new();
+    engine.set_finalizer(finalized.clone().into_fn());
+    let root = TempDir::new("t18-files");
+    let source = root.path().join("inbox/Show");
+    let dest_root = root.path().join("Archive/Show");
+    let files: Vec<(PathBuf, String, String)> = (1..=3)
+        .map(|n| {
+            let path = source.join(format!("raw-ep-{n}.mkv"));
+            let hash = make_file(&path, 40 * 1024 + n * 1024, 30 + n as u8);
+            let rel = format!("Season 01/0{n}.mkv");
+            (path, rel, hash)
+        })
+        .collect();
+    let mut req = manifest_request(
+        &source,
+        &dest_root,
+        &root.path().join("Archive"),
+        "inbox-1",
+        "copy_only",
+        "inbox",
+        "disk-b",
+        files
+            .iter()
+            .map(|(p, r, _)| (p.as_path(), r.as_str()))
+            .collect(),
+    );
+    req.payload = "{\"title\":\"Show\",\"kind\":\"series\"}".to_string();
+    let job_id = engine.enqueue_manifest(req).await.unwrap();
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "completed", "error={}", view.error);
+    assert_eq!(view.kind, "inbox");
+    assert_eq!(view.files_done, 3);
+    for (path, rel, hash) in files.iter() {
+        assert_eq!(sha256_file(&dest_root.join(rel)), *hash);
+        assert!(path.is_file(), "Copy Only هرگز مبدأ را حذف نمی‌کند");
+        assert_eq!(sha256_file(path), *hash);
+    }
+    let calls = finalized.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "inbox");
+    assert!(calls[0].1.contains("\"title\":\"Show\""));
+    assert_eq!(calls[0].2.len(), 3);
+    engine.shutdown();
+    print_metric(
+        "18_inbox_copy_only",
+        3 * 40 * 1024,
+        &files[0].2,
+        Duration::from_millis(0),
+        3,
+        0,
+        "all 3 source files intact",
+        "3 nested targets verified",
+    );
+}
+
+/// فایل تکراری معتبر (هم‌نام و هم‌محتوا) دوباره نوشته نمی‌شود و فایل هم‌نام با
+/// محتوای متفاوت تعارض می‌کند، بازنویسی نمی‌شود و مبدأ را حذف نمی‌کند.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test19_manifest_duplicate_skip_and_conflict_never_overwrite() {
+    let (_dir, engine) = new_engine("t19", fast_config()).await;
+    engine.set_finalizer(ok_finalizer());
+    let root = TempDir::new("t19-files");
+    let dest_root = root.path().join("dest");
+    let existing = dest_root.join("Season 01/01.mp4");
+    let existing_hash = make_file(&existing, 32 * 1024, 41);
+    let source = root.path().join("incoming");
+    let duplicate_src = source.join("dup.mp4");
+    make_file(&duplicate_src, 32 * 1024, 41);
+    assert_eq!(sha256_file(&duplicate_src), existing_hash);
+    engine.reset_stats();
+    let req = manifest_request(
+        &source,
+        &dest_root,
+        &dest_root,
+        "dup-job",
+        "copy_only",
+        "inbox",
+        "disk-c",
+        vec![(&duplicate_src, "Season 01/01.mp4")],
+    );
+    let job_id = engine.enqueue_manifest(req).await.unwrap();
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "completed", "error={}", view.error);
+    let stats = engine.stats();
+    assert_eq!(stats.files_copied, 0, "فایل تکراری معتبر نباید دوباره نوشته شود");
+    assert_eq!(stats.files_reused_verified, 1);
+    assert_eq!(sha256_file(&existing), existing_hash);
+    assert!(duplicate_src.is_file());
+
+    // تعارض: همنام با محتوای متفاوت.
+    let conflict_src = source.join("conflict.mp4");
+    let conflict_hash = make_file(&conflict_src, 32 * 1024, 42);
+    let req = manifest_request(
+        &source,
+        &dest_root,
+        &dest_root,
+        "conflict-job",
+        "move",
+        "add_episodes",
+        "disk-c",
+        vec![(&conflict_src, "Season 01/01.mp4")],
+    );
+    let job_id = engine.enqueue_manifest(req).await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "failed", "تعارض باید ناموفق شود");
+    assert_eq!(sha256_file(&existing), existing_hash, "مقصد موجود بازنویسی نمی‌شود");
+    assert!(conflict_src.is_file(), "در شکست، مبدأ حفظ می‌شود");
+    assert_eq!(sha256_file(&conflict_src), conflict_hash);
+    let reservation: String = sqlx::query_scalar("SELECT state FROM storage_reservations WHERE job_id=?")
+        .bind(&job_id)
+        .fetch_one(&engine.pool().clone())
+        .await
+        .unwrap();
+    assert_eq!(reservation, "released");
+    engine.shutdown();
+    print_metric(
+        "19_duplicate_and_conflict",
+        32 * 1024,
+        &existing_hash,
+        Duration::from_millis(0),
+        1,
+        1,
+        "conflict source intact",
+        "existing destination never overwritten",
+    );
+}
+
+/// در حالت Move، اگر ثبت نهایی شکست بخورد مبدأ حذف نمی‌شود؛ Retry فقط ثبت نهایی
+/// را تکرار می‌کند، فایل‌ها را دوباره کپی نمی‌کند و سپس مبدأ را حذف می‌کند.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test20_manifest_finalize_failure_keeps_source_then_retry_deletes() {
+    let (_dir, engine) = new_engine("t20", fast_config()).await;
+    let finalizer = TestFinalizer::new();
+    finalizer.fail_times(1);
+    engine.set_finalizer(finalizer.clone().into_fn());
+    let root = TempDir::new("t20-files");
+    let source = root.path().join("incoming");
+    let dest_root = root.path().join("dest");
+    let a = source.join("a.mkv");
+    let b = source.join("b.mkv");
+    let hash_a = make_file(&a, 64 * 1024, 51);
+    let hash_b = make_file(&b, 80 * 1024, 52);
+    let req = manifest_request(
+        &source,
+        &dest_root,
+        &dest_root,
+        "episode-move",
+        "move",
+        "add_episodes",
+        "disk-d",
+        vec![(&a, "Season 01/02.mkv"), (&b, "Season 01/03.mkv")],
+    );
+    let job_id = engine.enqueue_manifest(req).await.unwrap();
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "failed");
+    assert!(!view.finalized);
+    assert!(a.is_file() && b.is_file(), "پس از شکست ثبت نهایی، مبدأ نباید حذف شود");
+    assert_eq!(sha256_file(&dest_root.join("Season 01/02.mkv")), hash_a);
+    assert_eq!(sha256_file(&dest_root.join("Season 01/03.mkv")), hash_b);
+    let reservation: String = sqlx::query_scalar("SELECT state FROM storage_reservations WHERE job_id=?")
+        .bind(&job_id)
+        .fetch_one(&engine.pool().clone())
+        .await
+        .unwrap();
+    assert_eq!(reservation, "released");
+
+    // Retry: فایل‌ها نباید دوباره کپی شوند (Retry از 2*kB حافظه جایگزین می‌شود).
+    let before = engine.stats();
+    engine.retry_job(&job_id).await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "completed", "error={}", view.error);
+    assert!(view.finalized);
+    assert!(!a.exists() && !b.exists(), "پس از ثبت نهایی موفق، مبدأ حذف می‌شود");
+    assert_eq!(sha256_file(&dest_root.join("Season 01/02.mkv")), hash_a);
+    assert_eq!(sha256_file(&dest_root.join("Season 01/03.mkv")), hash_b);
+    let after = engine.stats();
+    assert_eq!(after.files_copied, before.files_copied, "Retry نباید فایل را دوباره کپی کند");
+    assert!(finalizer.calls.lock().unwrap().len() >= 2);
+    engine.shutdown();
+    print_metric(
+        "20_manifest_retry_and_then_delete",
+        64 * 1024 + 80 * 1024,
+        &hash_a,
+        Duration::from_millis(0),
+        2,
+        0,
+        "source kept on finalize failure, deleted after retry success",
+        "verified files reused without recopy",
+    );
+}
+
+/// قطع برنامه هنگام انتقال Inbox: پس از Recovery کار ادامه می‌یابد، فایل موقت
+/// حفظ می‌شود، مقصد کامل و تأییدشده می‌شود و مبدأ (Copy Only) دست‌نخورده می‌ماند.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test21_manifest_crash_recovery_copy_only() {
+    let dir = TempDir::new("t21");
+    let pool = pool_connect(&dir.path().join("test.db")).await;
+    let config = EngineConfig {
+        throttle_bytes_per_second: Some(2 * 1024 * 1024),
+        ..EngineConfig::default()
+    };
+    let engine1 = TransferEngine::new(pool.clone(), config);
+    engine1.recover().await.unwrap();
+    let root = TempDir::new("t21-files");
+    let source = root.path().join("inbox");
+    let dest_root = root.path().join("dest");
+    let big = source.join("big.mkv");
+    let hash = make_file(&big, 6 * 1024 * 1024, 61);
+    let req = manifest_request(
+        &source,
+        &dest_root,
+        &dest_root,
+        "inbox-crash",
+        "copy_only",
+        "inbox",
+        "disk-e",
+        vec![(&big, "Movie/big.mkv")],
+    );
+    let job_id = engine1.enqueue_manifest(req).await.unwrap();
+    engine1.start_queue().await.unwrap();
+    let engine_run = engine1.clone();
+    let job_for_task = job_id.clone();
+    let handle = tokio::spawn(async move {
+        engine_run.run_job_now(&job_for_task).await;
+    });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let view = engine1.get_job(&job_id).await.unwrap();
+        if view.copied_bytes >= 512 * 1024 {
+            break;
+        }
+        if Instant::now() > deadline {
+            panic!("نرسیدن به پیشرفت کافی پیش از قطع");
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    handle.abort();
+    let _ = handle.await;
+    engine1.shutdown();
+    drop(engine1);
+
+    let engine2 = TransferEngine::new(pool.clone(), EngineConfig::default());
+    let report = engine2.recover().await.unwrap();
+    assert!(report.interrupted_jobs >= 1, "کار نیمه‌تمام باید شناسایی شود");
+    engine2.set_finalizer(ok_finalizer());
+    engine2.start_queue().await.unwrap();
+    engine2.run_until_idle().await.unwrap();
+    let view = engine2.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "completed", "error={}", view.error);
+    assert_eq!(sha256_file(&dest_root.join("Movie/big.mkv")), hash);
+    assert!(big.is_file(), "Copy Only: مبدأ پس از Recovery هم حفظ می‌شود");
+    assert_eq!(sha256_file(&big), hash);
+    let leftovers: Vec<String> = sqlx::query_scalar(
+        "SELECT temp_path FROM transfer_files WHERE job_id=? AND temp_path<>''",
+    )
+    .bind(&job_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(leftovers.is_empty(), "پس از تکمیل، فایل موقت نباید در رکورد بماند");
+    engine2.shutdown();
+    print_metric(
+        "21_manifest_crash_recovery",
+        6 * 1024 * 1024,
+        &hash,
+        Duration::from_millis(0),
+        1,
+        0,
+        "source intact",
+        "resumed and verified after recovery",
     );
 }

@@ -240,6 +240,8 @@ CREATE TABLE IF NOT EXISTS site_profiles (
 | `move_media_to_drive` | `media_id, drive_id, delete_source` | مسیر سازگاری قدیمی انتقال + ارسال رویداد `transfer-progress`؛ مسیرهای واقعی رابط کاربری از صف استفاده می‌کنند |
 | `enqueue_transfer_job` | `media_id, drive_id, delete_source, source_path?, priority?` | افزودن کار واقعی به صف پایدار `transfer_engine` پس از اعتبارسنجی مسیر/مقصد/هویت هارد/فضا و رزرو؛ خروجی `JobView` |
 | `start_transfer_queue` / `pause_transfer_queue` | — | شروع/توقف سراسری صف (زمان‌بند پس‌زمینه، هم‌زمانی بر اساس دیسک فیزیکی) |
+| `add_new_episodes` | `media_id, drive_id, source_folder, delete_source?, verify_hash?` | اسکن و تشخیص تکراری/تعارض، سپس ثبت کار Manifest (`kind=add_episodes`) در موتور واحد، انتظار تا پایان، ثبت افزایشی قسمت‌های تازه؛ قسمت‌های قبلی بازنویسی نمی‌شوند |
+| `transfer_inbox_items` | `items` | برای هر مورد کار Manifest (`kind=inbox`) در موتور واحد: بررسی جلوگیری از بازنویسی، Copy Only یا Move، ثبت جانبی در پوشه مقصد و پاسخ با مسیرها |
 | `list_transfer_jobs`, `pause_transfer_job`, `resume_transfer_job`, `skip_transfer_current_file`, `skip_transfer_job`, `cancel_transfer_job`, `retry_transfer_job`, `retry_failed_transfer_files`, `clear_completed_transfer_jobs`, `set_transfer_job_priority`, `open_transfer_destination` | `job_id` و پارامترهای مربوط | کنترل‌های واقعی صف؛ رویداد `transfer-queue` با `JobView`؛ حذف مبدأ فقط در حالت move و پس از تأیید اندازه/هش/ثبت نهایی |
 | `parse_saved_html` | `html_path, profile_id` | استخراج فیلدها با `scraper` بر اساس CSS Selectorهای پروفایل سایت |
 | `upsert_actor` / `reorder_actors` | `ActorProfile` / `Vec<String>` | ذخیره عکس/بیوگرافی بازیگر و ثبت ترتیب دلخواه |

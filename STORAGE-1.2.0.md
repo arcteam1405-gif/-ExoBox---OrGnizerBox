@@ -415,3 +415,63 @@ cargo test --target x86_64-pc-windows-msvc
 | اتصال چهار مسیر رابط کاربری (DrivesWorkspace، IncompleteOrganizer، App auto copy-only، پنل صف) | IMPLEMENTED (typecheck/build وب پاس؛ GUI مشاهده نشد) |
 | `add_new_episodes` و `Inbox` در موتور واحد | NOT IMPLEMENTED |
 | تست واقعی ویندوز/هارد/GUI | BLOCKED (محیط) |
+
+---
+
+## مرحله ۱۲ — تکمیل موتور واحد انتقال (افزودن قسمت جدید و Inbox) — ۲۰۲۶-۱۲-۲۲
+
+### الف) معماری جدید
+- **موتور واحد:** در `transfer_engine` نوع کار تخصصی اضافه نشد؛ همان `TransferEngine` با دوستون افزایشی در `transfer_jobs` کار می‌کند: `kind` (`media` پیش‌فرض، `add_episodes`، `inbox`) و `payload` (JSON ثبت نهایی). ستون‌ها با `CREATE TABLE IF NOT EXISTS` + `ALTER TABLE` تکرارپذیر در `schema::ensure` اضافه می‌شوند.
+- **Manifest صریح:** تابع جدید `enqueue_manifest(EnqueueManifestRequest { entries: Vec<ManifestEntry{source_path, relative_path}> })` همان جدول‌ها، همان رزرو (`storage_reservations`)، همان کپی تأییدشده با فایل موقت + `sync_all` + اندازه + SHA-256، همان کنترل‌های Pause/Resume/Cancel/Skip/Retry و همان بازیابی را استفاده می‌کند. مسیر نسبی مقصد اعتبارسنجی می‌شود (بدون `..`، مسیر مطلق یا نام تکراری).
+- **بدون بازنویسی:** موتور اگر فایل مقصد همنام با محتوای یکسان باشد آن را «تأییدشده» می‌پذیرد و نمی‌نویسد؛ اگر محتوای متفاوت باشد کار را ناموفق می‌کند و مقصد را بازنویسی نمی‌کند. حذف مبدأ فقط در حالت `move` و پس از تأیید هش + ثبت نهایی موفق انجام می‌شود.
+- **ثبت نهایی نوع‌محور:** `FinalizeContext` اکنون `kind` و `payload` دارد. `mover.rs::finalize_queue_job` برای `add_episodes` فقط قسمت‌های تازه را افزایشی در جدول فصل‌ها ثبت می‌کند، برای `inbox` فایل‌های جانبی و مسیرها را ثبت و در `payload` ذخیره می‌کند، و برای `media` همان منطق قبلی را دارد.
+- **رزرو اتمیک:** `transfer_queue::enqueue_manifest_job` زیر همان قفل `ENQUEUE_LOCK` هویت هارد (Volume GUID)، کار فعال تکراری، فضای واقعی قابل تخصیص و حاشیه امن را بررسی و سپس کار را ثبت می‌کند. `ensure_retry_capacity` پیش از Retry/Retry Failed فضای واقعی را دوباره بررسی می‌کند؛ `revalidate_recovered_jobs` هم برای هویت هارد و هم برای ظرفیت پس از بازیابی بررسی می‌کند.
+
+### ب) فایل‌های تغییرکرده
+| فایل | تغییر | وضعیت |
+|---|---|---|
+| `src-tauri/transfer_engine/src/schema.rs` | ستون‌های `kind`/`payload` + مهاجرت افزایشی `ensure_column` | TESTED (تست موتور) |
+| `src-tauri/transfer_engine/src/lib.rs` | `ManifestEntry`, `EnqueueManifestRequest`, `enqueue_manifest`, `wait_terminal`, `kind`/`payload` در `JobView`/`JobRow`/`FinalizeContext` | TESTED (تست موتور) |
+| `src-tauri/transfer_engine/tests/scenarios.rs` | ۵ تست جدید (۱۷ تا ۲۱) | 26 پاس / 0 شکست |
+| `src-tauri/src/commands/transfer_queue.rs` | `enqueue_manifest_job`، `ensure_retry_capacity`، اتصال Retry به بررسی ظرفیت | IMPLEMENTED (فقط بررسی نحو `rustfmt`؛ crate اصلی کامپایل نشد) |
+| `src-tauri/src/commands/mover.rs` | `register_added_episodes`، `finalize_add_episodes`، `finalize_inbox`، مسیر `add_new_episodes_inner` از `enqueue_manifest_job` + `run_job_now` عبور می‌کند | IMPLEMENTED (فقط بررسی نحو) |
+| `src-tauri/src/commands/inbox.rs` | `transfer_one` از `enqueue_manifest_job` + `start_queue` + `wait_terminal` عبور می‌کند؛ توابع کپی مستقل قدیمی (`copy_verified`, `sha256_of`, `remove_empty_source_dirs`) حذف شدند | IMPLEMENTED (فقط بررسی نحو) |
+| `DESKTOP.md`, `TAURI_RUST_BACKEND.md`, `STORAGE-1.2.0.md` | مستندسازی معماری و جدول فرمان‌ها | به‌روزرسانی شد |
+
+### ج) وضعیت همه مسیرهای انتقال
+| مسیر | وضعیت |
+|---|---|
+| `DrivesWorkspace` «انتقال به هارد» | Connected to Transfer Engine |
+| `IncompleteOrganizer` «انتقال به هارد» (دسکتاپ) | Connected to Transfer Engine |
+| `App.tsx::autoOrganizeRegisteredItem` (کپی فقط) | Connected to Transfer Engine |
+| پنل «صف واقعی انتقال» | Connected to Transfer Engine |
+| `mover.rs::add_new_episodes` / `add_new_episodes_inner` | Connected to Transfer Engine (Manifest `add_episodes`) — فقط هسته موتور تست شد؛ crate اصلی کامپایل نشد |
+| `inbox.rs::transfer_inbox_items` / `transfer_one` | Connected to Transfer Engine (Manifest `inbox`) — فقط هسته موتور تست شد؛ crate اصلی کامپایل نشد |
+| `mover.rs::move_media_to_drive` / `moveMediaToDriveNative` | **Blocked** (مسیر سازگاری قدیمی؛ هیچ فراخوان UI دسکتاپی ندارد، تا اثبات جایگزینی روی ویندوز حذف نمی‌شود) |
+| پوستر/تریلر/متادیتا (`trailers.rs`, `catalog.rs`, `write_sidecars`) | Non-transfer operation (فایل جانبی/دانلود، نه انتقال آرشیو) |
+| بکاپ/بازیابی دیتابیس (`db/backup.rs`)، تنظیمات (`settings.rs`)، پل افزونه، کپی‌های پایگاه‌داده کاتالوگ (`catalog.rs`) | Non-transfer operation |
+| Fan-out چندمقصدی | Not Implemented / Blocked (نیازمند بنچمارک سخت‌افزار واقعی) |
+
+### د) تست‌های الزامی و نتیجه
+- اجرا: `cd src-tauri/transfer_engine && cargo test --offline -- --nocapture --test-threads=1` → **3 unit + 23 scenario = 26 passed, 0 failed**.
+- نقشه تست‌های خواسته‌شده:
+  - افزودن یک قسمت جدید + افزودن فصل کامل → `test17` (PASS؛ قسمت قدیمی و فایل نامرتبط با همان هش/mtime ماندند).
+  - وجود فایل تکراری معتبر → `test19` قسمت اول (PASS؛ `files_copied=0`, `files_reused_verified=1`).
+  - تعارض فایل همنام متفاوت → `test19` قسمت دوم (PASS؛ کار `failed`، مقصد بازنویسی نشد، مبدأ حفظ شد، رزرو آزاد شد).
+  - قطع هارد هنگام انتقال → `test09` / `test10` (FAIL امن فایل و ادامه پس از بازگشت؛ PASS).
+  - Retry → `test08`, `test20` (PASS؛ Retry بعد از شکست ثبت نهایی بدون کپی مجدد).
+  - Cancel → `test07`, `test15` (PASS؛ مبدأ سالم، رزرو آزاد، فایل موقت پاک).
+  - Crash Recovery → `test11_12`, `test21` (PASS؛ کار Manifest پس از قطع ادامه یافت و مقصد تأیید شد).
+  - انتقال چند فایل Inbox → `test18` (PASS؛ سه فایل تو در تو).
+  - Copy Only → `test18`, `test21` (PASS؛ مبدأ دست‌نخورده).
+  - Move → `test17`, `test20` (PASS؛ حذف مبدأ فقط بعد از تأیید و ثبت نهایی).
+  - جلوگیری از حذف زودهنگام مبدأ → `test20` و `final_db_failure_then_retry_move` (PASS).
+  - حفظ روابط آرشیو (ثبت افزایشی فصل‌ها/فایل‌های جانبی در SQLite) → **در سطح موتور تست شد (finalizer با `kind`/`relative_files`)؛ تست واقعی `finalize_add_episodes`/`finalize_inbox` با SQLite در crate اصلی اجرا نشد** چون crate اصلی در این محیط کامپایل نمی‌شود.
+- `rustfmt --emit stdout` برای فایل‌های تغییرکرده crate اصلی (`transfer_queue.rs`, `mover.rs`, `inbox.rs`) بدون خطای نحو.
+- تست‌های قبلی `add_new_episodes_inner` در `mover.rs`/`storage_transfer_tests.rs` بازنویسی نشدند و باید روی ویندوز با کد جدید اجرا شوند.
+
+### ه) تست‌نشده و دلایل (VERIFIED نیستند)
+- **کامپایل و تست crate اصلی Tauri (`cargo check`, `cargo test --target x86_64-pc-windows-msvc`):** BLOCKED؛ این محیط لینوکسی GTK/WebKit و toolchain ویندوز ندارد. در نتیجه ممکن است خطای نوعی در `enqueue_manifest_job`/`finalize_inbox`/`add_new_episodes_inner` فقط روی ویندوز دیده شود. این موارد VERIFIED نیستند.
+- **تست واقعی `finalize_add_episodes` و `finalize_inbox` با پایگاه‌داده و `write_sidecars`:** انجام نشد.
+- **GUI و تست دو هارد/فلش واقعی، قطع فیزیکی USB، پر شدن واقعی Volume، بستن اجباری با Task Manager:** BLOCKED.
+- **UI:** تغییری در UI داده نشد و صفحه‌ای مشاهده نشد.

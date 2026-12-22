@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use tauri::State;
-use transfer_engine::{EnqueueRequest, JobView};
+use transfer_engine::{EnqueueManifestRequest, EnqueueRequest, JobView};
 
 use crate::commands::disk_identity;
 use crate::commands::drives::{
@@ -200,6 +200,7 @@ pub async fn cancel_transfer_job(state: State<'_, AppState>, job_id: String) -> 
 
 #[tauri::command]
 pub async fn retry_transfer_job(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
+    ensure_retry_capacity(&state.pool, &state.transfer, &job_id).await?;
     state.transfer.retry_job(&job_id).await
 }
 
@@ -208,6 +209,7 @@ pub async fn retry_failed_transfer_files(
     state: State<'_, AppState>,
     job_id: String,
 ) -> Result<u64, String> {
+    ensure_retry_capacity(&state.pool, &state.transfer, &job_id).await?;
     state.transfer.retry_failed_files(&job_id).await
 }
 
@@ -240,6 +242,181 @@ pub async fn open_transfer_destination(
         ));
     }
     crate::commands::files::reveal_path(target.to_string_lossy().to_string())
+}
+
+/// افزودن کار Manifest (افزودن قسمت جدید / Inbox) به موتور واحد با همان قفل
+/// سریال، بررسی هویت هارد، بررسی اتمیک ظرفیت و رزرو.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn enqueue_manifest_job(
+    pool: &sqlx::SqlitePool,
+    engine: &transfer_engine::TransferEngine,
+    drive_id: &str,
+    media_id: &str,
+    title: &str,
+    source_path: &Path,
+    destination_root: &Path,
+    mode: &str,
+    kind: &str,
+    payload: &str,
+    entries: Vec<transfer_engine::ManifestEntry>,
+) -> Result<String, String> {
+    if entries.is_empty() {
+        return Err("هیچ فایلی برای انتقال مشخص نشده است.".to_string());
+    }
+    transfer_engine::schema::ensure(pool).await?;
+    let lock = ENQUEUE_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _guard = lock.lock().await;
+
+    let drives = list_drives_inner(pool).await?;
+    let drive = drives
+        .iter()
+        .find(|candidate| candidate.id == drive_id)
+        .ok_or_else(|| format!("هارد مقصد با شناسه «{drive_id}» پیدا نشد."))?
+        .clone();
+    let allowed_root = PathBuf::from(strip_trailing_separators(&drive.root_label));
+    transfer_engine::validate_destination(source_path, destination_root, &allowed_root)?;
+
+    // رزرو تکراری ممنوع: برای همین اثر/مقصد/نوع نباید کار فعال دیگری باشد.
+    let active_duplicate: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM transfer_jobs
+         WHERE media_id = ? AND drive_id = ? AND kind = ? AND mode = ?
+           AND state IN ('queued','running','paused','finalizing')",
+    )
+    .bind(media_id)
+    .bind(drive_id)
+    .bind(kind)
+    .bind(mode)
+    .fetch_one(pool)
+    .await
+    .map_err(db_error)?;
+    if active_duplicate > 0 {
+        return Err(
+            "کاری برای همین اثر و مقصد هم‌اکنون در صف انتقال فعال است؛ ابتدا همان کار را پیگیری کنید."
+                .to_string(),
+        );
+    }
+
+    // هویت هارد: اگر Volume GUID ثبت شده با هارد فعلی یکی نباشد، متوقف می‌شود.
+    if allowed_root.exists() {
+        let recorded_raw: Option<String> =
+            sqlx::query_scalar("SELECT volume_guid FROM storage_drives WHERE id = ?")
+                .bind(&drive.id)
+                .fetch_optional(pool)
+                .await
+                .map_err(db_error)?
+                .flatten();
+        let recorded_guid = recorded_raw
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let Some(recorded_guid) = recorded_guid {
+            let snap = disk_identity::probe_root(&allowed_root);
+            if let Some(current_guid) = snap.volume_guid.as_deref() {
+                let same = recorded_guid
+                    .trim_start_matches("vol:")
+                    .trim_matches('\\')
+                    .eq_ignore_ascii_case(current_guid.trim_matches('\\'));
+                if !same {
+                    return Err(format!(
+                        "هارد دیگری جایگزین هارد ثبت‌شده شده است (هویت ثبت‌شده «{recorded_guid}» با هویت فعلی «{current_guid}» یکی نیست)؛ انتقال متوقف شد."
+                    ));
+                }
+            }
+        }
+    }
+
+    // اعتبارسنجی ظرفیت با رزروهای فعال همان Volume و حاشیه امن.
+    let total_bytes: u64 = entries
+        .iter()
+        .map(|entry| {
+            std::fs::metadata(&entry.source_path)
+                .map(|meta| meta.len())
+                .unwrap_or(0)
+        })
+        .sum();
+    let volume_key = volume_key_for(&allowed_root);
+    if let Some((_capacity, free)) = real_volume_space(&allowed_root) {
+        let reserved = reserved_by_volume(pool).await?;
+        let already_reserved = *reserved.get(&volume_key).unwrap_or(&0);
+        let allocatable = free.saturating_sub(already_reserved);
+        let safety = safety_margin_bytes(total_bytes);
+        let needed = total_bytes.saturating_add(safety);
+        if allocatable < needed {
+            return Err(format!(
+                "فضای قابل تخصیص ({}) برای حجم کار ({}) به‌علاوه حاشیه امن ({}) کافی نیست؛ کار به صف اضافه نشد.",
+                human_bytes(allocatable),
+                human_bytes(total_bytes),
+                human_bytes(safety)
+            ));
+        }
+    }
+
+    let disk_key = physical_disk_key_for(destination_root);
+    let source_disk_key = physical_disk_key_for(source_path);
+    let request = EnqueueManifestRequest {
+        media_id: media_id.to_string(),
+        title: title.to_string(),
+        drive_id: drive.id.clone(),
+        source_path: source_path.to_string_lossy().to_string(),
+        destination_root: destination_root.to_string_lossy().to_string(),
+        allowed_root: allowed_root.to_string_lossy().to_string(),
+        volume_key,
+        disk_key,
+        source_disk_key,
+        mode: mode.to_string(),
+        priority: 0,
+        kind: kind.to_string(),
+        payload: payload.to_string(),
+        entries,
+    };
+    engine.enqueue_manifest(request).await
+}
+
+/// پیش از Retry/Retry Failed، فضای آزاد واقعی Volume منهای رزرو کارهای دیگر
+/// دوباره بررسی می‌شود (رزرو تکراری یا نادیده‌گرفتن فضای واقعی مجاز نیست).
+pub(crate) async fn ensure_retry_capacity(
+    pool: &sqlx::SqlitePool,
+    engine: &transfer_engine::TransferEngine,
+    job_id: &str,
+) -> Result<(), String> {
+    let job = engine.get_job(job_id).await?;
+    let path = Path::new(&job.destination_root);
+    if !path.exists() {
+        return Err(format!(
+            "پوشه مقصد «{}» برای تلاش مجدد در دسترس نیست (هارد آفلاین است؟).",
+            job.destination_root
+        ));
+    }
+    let volume_key = volume_key_for(path);
+    let Some((_capacity, free)) = real_volume_space(path) else {
+        return Ok(());
+    };
+    let reserved = reserved_by_volume(pool).await?;
+    let reserved_total = *reserved.get(&volume_key).unwrap_or(&0);
+    let own_reserved: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(reserved_bytes), 0) FROM storage_reservations
+         WHERE job_id = ? AND state = 'reserved'",
+    )
+    .bind(job_id)
+    .fetch_one(pool)
+    .await
+    .map_err(db_error)?;
+    let reserved_others = reserved_total.saturating_sub(own_reserved.max(0) as u64);
+    let remaining = job
+        .remaining_bytes
+        .max(job.total_bytes.saturating_sub(job.copied_bytes));
+    let allocatable = free.saturating_sub(reserved_others);
+    let safety = safety_margin_bytes(job.total_bytes);
+    let needed = remaining.saturating_add(safety);
+    if allocatable < needed {
+        return Err(format!(
+            "فضای قابل تخصیص ({}) برای ادامه این کار ({}) به‌علاوه حاشیه امن ({}) کافی نیست؛ تلاش مجدد انجام نشد.",
+            human_bytes(allocatable),
+            human_bytes(remaining),
+            human_bytes(safety)
+        ));
+    }
+    Ok(())
 }
 
 /// پس از بازیابی، هویت هارد مقصد کارهای در انتظار/متوقف را دوباره بررسی می‌کند.
