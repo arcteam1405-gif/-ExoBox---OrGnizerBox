@@ -316,7 +316,14 @@ await listen('transfer-progress', (event) => {
 | `scan_media_path` | `path` | `ScanResult` |
 | `pick_media_folder` | — | `ScanResult \| null` |
 | `pick_directory` | `title?` | `string \| null` |
-| `move_media_to_drive` | `mediaId, driveId, deleteSource, sourcePath?, verifyHash?` | `MoveResult` |
+| `move_media_to_drive` | `mediaId, driveId, deleteSource, sourcePath?, verifyHash?` | `MoveResult` (مسیر سازگاری قدیمی؛ مسیرهای واقعی UI از صف استفاده می‌کنند) |
+| `enqueue_transfer_job` | `mediaId, driveId, deleteSource, sourcePath?, priority?` | `JobView`؛ اعتبارسنجی مسیر/مقصد، هویت هارد (Volume GUID)، فضای قابل تخصیص با رزرو قبلی و حاشیه امن، سپس ثبت کار در SQLite |
+| `list_transfer_jobs` | — | `JobView[]` |
+| `start_transfer_queue` / `pause_transfer_queue` | — | شروع/توقف سراسری صف |
+| `pause_transfer_job`, `resume_transfer_job`, `skip_transfer_job`, `cancel_transfer_job`, `retry_transfer_job`, `set_transfer_job_priority` | `jobId` (و `priority`) | کنترل واقعی یک کار |
+| `skip_transfer_current_file` | `jobId` | رد کردن فایل جاری |
+| `retry_failed_transfer_files` / `clear_completed_transfer_jobs` | `jobId` / — | تعداد فایل یا کار تغییرکرده |
+| `open_transfer_destination` | `jobId` | باز کردن پوشه مقصد واقعی کار (خطا اگر پوشه در دسترس نباشد) |
 | `list_actors` | — | `ActorProfile[]` |
 | `upsert_actor` | `actor` | `ActorProfile` |
 | `delete_actor` | `actorId` | — |
@@ -370,8 +377,12 @@ src/lib/desktop/
   انجام می‌شود تا تایپ در فرم‌ها باعث نوشتن مکرر نشود.
 * **مسیر مطلق فایل**: در فیلد موجود `mediaFiles.sourcePathHint` نگهداری می‌شود و Rust آن را
   در ستون `source_path` ذخیره می‌کند. (فیلد جدید `sourcePath` روی `MediaItem` اضافه نشد.)
-* **انتقال در رابط کاربری**: `executeBrowserDriveTransfer` در دسکتاپ به
-  `moveMediaToDriveNative` می‌رود؛ در وب همان مسیر File System Access قبلی باقی می‌ماند.
+* **انتقال در رابط کاربری (به‌روزرسانی ۲۰۲۶-۱۲-۲۲):** انتقال واقعی در دسکتاپ از صف
+  پایدار `transfer_engine` (`enqueueTransferJob` + `startTransferQueue`) انجام می‌شود:
+  دکمه «انتقال به هارد» در `DrivesWorkspace` و `IncompleteOrganizer`، ثبت خودکار اثر در
+  `App.tsx` (حالت copy_only) و پنل «صف واقعی انتقال». `move_media_to_drive` و
+  `moveMediaToDriveNative` فقط مسیر سازگاری قدیمی هستند. در وب همان مسیر File System Access
+  قبلی باقی می‌ماند. «افزودن قسمت جدید» و «Inbox» هنوز به موتور صف وصل نشده‌اند.
 
 > `dragDropEnabled` در `tauri.conf.json` عمداً `false` است تا رهاکردن پوشه/HTML با
 > Drag & Drop استاندارد HTML5 داخل WebView کار کند (در حالت `true`، Tauri رویدادهای

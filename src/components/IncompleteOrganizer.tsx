@@ -45,7 +45,7 @@ import type {
 } from '../types/media';
 import type { SiteProfile } from '../types/siteProfile';
 import { getCompletionPercent, getMissingFields, isItemIncomplete } from '../utils/completeness';
-import { fetchTmdbDetails, searchTmdb } from '../lib/desktop/api';
+import { enqueueTransferJob, fetchTmdbDetails, searchTmdb, startTransferQueue } from '../lib/desktop/api';
 import { nativeScanToScannedResult, pickAndScanMedia } from '../lib/desktop/media';
 import type { MediaEnrichment } from '../lib/desktop/types';
 import { isDesktop } from '../lib/desktop/tauri';
@@ -2454,6 +2454,38 @@ export function IncompleteOrganizer({
                                   disabled={driveMoving}
                                   onClick={async () => {
                                     setDriveMoving(true);
+                                    // نسخه دسکتاپ: انتقال واقعی از صف پایدار موتور انتقال
+                                    // انجام می‌شود؛ وضعیت «منتقل‌شده» فقط پس از ثبت نهایی
+                                    // موفق Backend تغییر می‌کند.
+                                    if (isDesktop() && plan.drive) {
+                                      try {
+                                        const job = await enqueueTransferJob({
+                                          mediaId: activeItem.id,
+                                          driveId: plan.drive.id,
+                                          deleteSource: true,
+                                          sourcePath:
+                                            activeItem.sourcePath ??
+                                            activeItem.mediaFiles?.sourcePathHint ??
+                                            null,
+                                          priority: 0,
+                                        });
+                                        await startTransferQueue();
+                                        setDriveMoveStatus(
+                                          `این اثر برای انتقال واقعی به صف ثبت شد (${job.filesTotal} فایل، ${formatFileSize(
+                                            job.totalBytes
+                                          )}). پیشرفت و کنترل‌ها در «صف واقعی انتقال» است؛ حذف مبدأ فقط پس از تأیید کامل انجام می‌شود.`
+                                        );
+                                      } catch (error) {
+                                        setDriveMoveStatus(
+                                          error instanceof Error
+                                            ? error.message
+                                            : 'افزودن کار به صف انتقال ناموفق بود.'
+                                        );
+                                      } finally {
+                                        setDriveMoving(false);
+                                      }
+                                      return;
+                                    }
                                     const res = await executeBrowserDriveTransfer({
                                       item: activeItem,
                                       plan,

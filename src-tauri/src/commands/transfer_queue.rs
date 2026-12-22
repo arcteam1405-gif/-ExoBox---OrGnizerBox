@@ -249,7 +249,7 @@ pub async fn revalidate_recovered_jobs(
     engine: &transfer_engine::TransferEngine,
 ) -> Result<u64, String> {
     let rows = sqlx::query(
-        "SELECT id, drive_id, destination_root FROM transfer_jobs
+        "SELECT id, drive_id, destination_root, volume_key, total_bytes FROM transfer_jobs
          WHERE state IN ('queued','paused')",
     )
     .fetch_all(pool)
@@ -261,6 +261,8 @@ pub async fn revalidate_recovered_jobs(
         let id: String = row.try_get("id").unwrap_or_default();
         let drive_id: String = row.try_get("drive_id").unwrap_or_default();
         let destination_root: String = row.try_get("destination_root").unwrap_or_default();
+        let volume_key: String = row.try_get("volume_key").unwrap_or_default();
+        let total_bytes: i64 = row.try_get("total_bytes").unwrap_or(0);
         let recorded: Option<String> = sqlx::query_scalar(
             "SELECT volume_guid FROM storage_drives WHERE id = ?",
         )
@@ -289,6 +291,68 @@ pub async fn revalidate_recovered_jobs(
         if !same {
             let message = format!(
                 "هارد مقصد پس از بازیابی با هارد دیگری جایگزین شده است (ثبت‌شده «{recorded_guid}»، فعلی «{current_guid}»)؛ کار متوقف شد."
+            );
+            let now = transfer_engine::now_millis();
+            sqlx::query(
+                "UPDATE transfer_jobs SET state='failed', error=?, message=?, updated_at=?, finished_at=? WHERE id=?",
+            )
+            .bind(&message)
+            .bind(&message)
+            .bind(now)
+            .bind(now)
+            .bind(&id)
+            .execute(pool)
+            .await
+            .map_err(db_error)?;
+            let _ = sqlx::query(
+                "UPDATE storage_reservations SET state='released', updated_at=? WHERE job_id=? AND state='reserved'",
+            )
+            .bind(now)
+            .bind(&id)
+            .execute(pool)
+            .await;
+            blocked += 1;
+            continue;
+        }
+
+        // بازاعتبارسنجی ظرفیت برای کار بازیابی‌شده: اگر فضای آزاد واقعی Volume با
+        // احتساب رزروهای دیگر برای ادامه فایل‌های باقی‌مانده + حاشیه امن کافی
+        // نباشد، کار پیش از نوشتن متوقف و رزروش آزاد می‌شود.
+        if volume_key.trim().is_empty() {
+            continue;
+        }
+        let Some((_capacity, free)) = real_volume_space(path) else {
+            continue;
+        };
+        let reserved = reserved_by_volume(pool).await?;
+        let reserved_total = *reserved.get(&volume_key).unwrap_or(&0);
+        let own_reserved: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(reserved_bytes), 0) FROM storage_reservations
+             WHERE job_id = ? AND state = 'reserved'",
+        )
+        .bind(&id)
+        .fetch_one(pool)
+        .await
+        .map_err(db_error)?;
+        let reserved_others = reserved_total.saturating_sub(own_reserved.max(0) as u64);
+        let remaining_files: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(size_bytes), 0) FROM transfer_files
+             WHERE job_id = ? AND state NOT IN ('done','skipped')",
+        )
+        .bind(&id)
+        .fetch_one(pool)
+        .await
+        .map_err(db_error)?;
+        let remaining_bytes = (remaining_files.max(0) as u64).min(total_bytes.max(0) as u64);
+        let allocatable = free.saturating_sub(reserved_others);
+        let safety = safety_margin_bytes(total_bytes.max(0) as u64);
+        let needed = remaining_bytes.saturating_add(safety);
+        if allocatable < needed {
+            let message = format!(
+                "پس از بازیابی، فضای قابل تخصیص ({}) برای ادامه این کار ({}) به‌علاوه حاشیه امن ({}) کافی نیست؛ کار متوقف شد و رزرو آزاد شد.",
+                human_bytes(allocatable),
+                human_bytes(remaining_bytes),
+                human_bytes(safety)
             );
             let now = transfer_engine::now_millis();
             sqlx::query(

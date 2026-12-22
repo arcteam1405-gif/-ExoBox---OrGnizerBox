@@ -363,3 +363,55 @@ cargo test --target x86_64-pc-windows-msvc
 ```
 
 **نتیجه حفاظت داده‌ها:** در این محیط به دیتابیس عملیاتی، آرشیو، نصاب یا فایل‌های اصلی دست زده نشد. تغییرات فقط در کد منبع و گزارش روی شاخه `feature/storage-completion` (Commitهای محلی) است.
+
+---
+
+## مرحله ۱۱ — یکپارچه‌سازی مسیرهای باقی‌مانده و بازاعتبارسنجی ظرفیت (۲۰۲۶-۱۲-۲۲)
+
+### الف) یکپارچه‌سازی انجام‌شده
+
+| مسیر پیشین | وضعیت جدید | تغییر | تست |
+|---|---|---|---|
+| `App.tsx::autoOrganizeRegisteredItem` | متصل به موتور (Job از نوع `copy_only`) | `enqueueTransferJob({ deleteSource: false })` + `startTransferQueue`؛ انتظار برای رویداد واقعی `transfer-queue` (یا خواندن `listTransferJobs` برای رفع race)؛ وضعیت `moved` فقط پس از `state='completed'` واقعی در state محلی ثبت می‌شود. اگر کار ناموفق/لغو شود یا ثبت در صف خطا بدهد، اثر دست‌نخورده می‌ماند. مبدأ هرگز حذف نمی‌شود. | `tsc --noEmit` پاس؛ تست UI/BACKEND واقعی انجام نشد |
+| `IncompleteOrganizer.tsx` دکمه «انتقال به هارد» | متصل به موتور (Job از نوع `move`) | در دسکتاپ `enqueueTransferJob({ deleteSource: true })` + `startTransferQueue` و پیام صف؛ الگوی یکسان با `DrivesWorkspace`؛ وضعیت `moved` را فقط ثبت نهایی Backend (`finalize_queue_job`) تغییر می‌دهد. مسیر وب (File System Access) دست‌نخورده مانده. | `tsc --noEmit` پاس؛ تست UI انجام نشد |
+| `transfer_queue.rs::revalidate_recovered_jobs` | بازاعتبارسنجی ظرفیت اضافه شد | پس از بازیابی، برای هر کار `queued/paused`: فضای آزاد واقعی Volume منهای رزروهای دیگر همان Volume، در برابر مجموع `size_bytes` فایل‌های باقی‌مانده به‌علاوه `safety_margin_bytes(total_bytes)`. اگر کم باشد کار `failed` می‌شود، پیام ثبت می‌شود و رزرو آزاد می‌شود. | فقط بررسی نحو (`rustfmt`)؛ کامپایل crate اصلی و تست ویندوز انجام نشد |
+| `TAURI_RUST_BACKEND.md`, `DESKTOP.md` | به‌روزرسانی شد | جدول فرمان‌های صف (از جمله `enqueue_transfer_job`, `open_transfer_destination`)، توضیح مسیر سازگاری قدیمی و مسیرهای متصل/غیرمتصل | مشاهده دستی |
+
+### ب) وضعیت مسیرهای انتقال پس از این مرحله
+
+| مسیر | وضعیت |
+|---|---|
+| دکمه «انتقال به هارد» در `DrivesWorkspace` | متصل به موتور (از مرحله ۱۰) |
+| دکمه «انتقال به هارد» در `IncompleteOrganizer` | متصل به موتور (این مرحله) |
+| ثبت خودکار اثر در `App.tsx` (کپی فقط) | متصل به موتور (این مرحله) |
+| پنل «صف واقعی انتقال» | متصل به موتور |
+| `driveOrganizer.ts::executeBrowserDriveTransfer` (دسکتاپ) | فقط مسیر سازگاری/وب؛ در دسکتاپ فراخوان اصلی (`IncompleteOrganizer`) دیگر به آن نمی‌رسد؛ `DrivesWorkspace` هم پیش از آن صف را صدا می‌زند. `moveMediaToDriveNative` هنوز استفاده می‌شود اما مسیر جدیدی به آن اضافه نشد. |
+| `mover.rs::add_new_episodes` | **هنوز مستقیم — NOT IMPLEMENTED**؛ منطق کپی مستقل (به‌هم‌ریزی نام فایل و فصل موجود) نیازمند نوع Job تخصصی با Manifest در موتور است |
+| `inbox.rs::transfer_inbox_items` | **هنوز مستقیم — NOT IMPLEMENTED**؛ انتقال rename/copy مستقل و مدل داده متفاوت (بدون `media_items` از پیش موجود) |
+| پوستر/تریلر/متادیتا | عمداً مستثنا |
+
+### ج) تست‌ها
+
+- `npx tsc --noEmit` → بدون خطا در `src/` (خطاهای `server.ts`/`trigger` مربوط به وابستگی نصب‌نشده `@trigger.dev/sdk` و ازپیش‌موجود است، نه این تغییر).
+- `npm run build:web` → موفق (`✓ built in 1.54s`).
+- `src-tauri/src/commands/transfer_queue.rs` → بررسی نحو با `rustfmt --emit stdout` بدون خطا.
+- تست موتور (`cargo test --offline -- --nocapture --test-threads=1`) در این مرحله دوباره اجرا نشد چون کد موتور تغییر نکرد؛ نتیجه مرحله ۱۰ (21 پاس / 0 شکست) به قوت خود باقی است.
+- **انجام نشد:** کامپایل crate اصلی Tauri، `cargo test` ویندوزی، GUI و تست سخت‌افزاری دو هارد/فلش واقعی.
+
+### د) TODO باقی‌مانده
+
+1. **انتقال `add_new_episodes` به موتور:** نیازمند نوع Job «افزودن قسمت» با Manifest فایل‌های تازه/تعارض‌ها و ثبت نهایی افزایشی؛ تست Regression موجود (`add_new_episodes_transfers_only_new_episode_and_never_touches_old`) باید بدون تضعیف پاس بماند.
+2. **انتقال `inbox.rs` به موتور:** نیازمند تعریف Job بدون `media_item` قبلی یا ساخت اثر پیش از صف.
+3. **حذف تدریجی مسیر قدیمی `move_media_to_drive`/`moveMediaToDriveNative`** پس از اطمینان از تست ویندوز.
+4. **تست و کامپایل ویندوز، GUI و سخت‌افزار واقعی:** BLOCKED در این محیط.
+5. **Fan-out چندمقصدی:** فقط طراحی/بنچمارک مقدماتی؛ نیازمند بنچمارک واقعی.
+
+### ه) وضعیت نهایی قابلیت‌ها
+
+| قابلیت | وضعیت |
+|---|---|
+| موتور صف پایدار SQLite، بازیابی، کنترل‌ها، رزرو، هویت هارد | TESTED (تست موتور) |
+| بازاعتبارسنجی ظرفیت کارهای بازیابی‌شده | IMPLEMENTED (فقط بررسی نحو) |
+| اتصال چهار مسیر رابط کاربری (DrivesWorkspace، IncompleteOrganizer، App auto copy-only، پنل صف) | IMPLEMENTED (typecheck/build وب پاس؛ GUI مشاهده نشد) |
+| `add_new_episodes` و `Inbox` در موتور واحد | NOT IMPLEMENTED |
+| تست واقعی ویندوز/هارد/GUI | BLOCKED (محیط) |

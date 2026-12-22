@@ -50,11 +50,15 @@ import type { SiteProfile } from './types/siteProfile';
 import { buildActorsFromLibrary, loadActors, normalizeActorKey, saveActors } from './utils/actors';
 import { isItemIncomplete } from './utils/completeness';
 import {
+  enqueueTransferJob,
   listInboxFolders,
+  listTransferJobs,
   queueMediaForExtension,
   revealPath,
   scanInboxFolders,
   setInboxFolders,
+  startTransferQueue,
+  type TransferJobView,
 } from './lib/desktop/api';
 import type { F2mItem, InboxFolder, InboxScanReport } from './lib/desktop/types';
 import {
@@ -66,7 +70,7 @@ import {
 import { collectFilesFromDataTransfer } from './utils/htmlParser';
 import { loadSiteProfiles, saveSiteProfiles } from './utils/siteProfiles';
 import { getTmdbStatus, listF2mItems } from './lib/desktop/api';
-import { moveMediaToDriveNative, resolveItemSourcePath } from './lib/desktop/media';
+import { resolveItemSourcePath } from './lib/desktop/media';
 import {
   loadDesktopSnapshot,
   persistActors,
@@ -74,7 +78,7 @@ import {
   persistLibrary,
   persistSiteProfiles,
 } from './lib/desktop/persistence';
-import { isDesktop } from './lib/desktop/tauri';
+import { isDesktop, listenDesktopEvent } from './lib/desktop/tauri';
 
 const STORAGE_KEY = 'cinemamac_library_v1';
 
@@ -613,46 +617,79 @@ export default function App() {
 
     autoOrganizeInFlightRef.current.add(item.id);
     try {
-      const result = await moveMediaToDriveNative({
-        item,
-        plan,
-        // ایمنی: فایل اصلی کاربر هرگز حذف یا تغییر نام داده نمی‌شود.
+      // نسخه دسکتاپ: کپی فقط (بدون حذف مبدأ) از طریق صف واقعی موتور انتقال
+      // انجام می‌شود؛ وضعیت «منتقل‌شده» فقط پس از تکمیل واقعی کار ثبت می‌شود.
+      const job = await enqueueTransferJob({
+        mediaId: item.id,
+        driveId: plan.drive.id,
         deleteSource: false,
+        sourcePath,
+        priority: 0,
       });
-      if (!result.ok) return;
-      setLibrary((prev) =>
-        prev.map((existing) => {
-          if (existing.id !== item.id) return existing;
-          const destinationPath = result.destinationPath || plan.fullDisplayPath;
-          const separator = destinationPath.includes('\\') ? '\\' : '/';
-          const primaryFileName = existing.mediaFiles?.primaryFileName;
-          return {
-            ...existing,
-            driveId: plan.drive?.id ?? existing.driveId,
-            targetFolderPath: destinationPath,
-            organizationStatus: 'moved',
-            seasons: existing.seasons?.map((season) => {
-              const moved = result.seasonFolderPaths?.find(
-                (entry) => entry.seasonNumber === season.seasonNumber
-              );
-              return moved?.folderPath
-                ? { ...season, folderPath: moved.folderPath }
-                : season;
-            }),
-            mediaFiles: {
-              ...existing.mediaFiles,
-              // مبدأ حذف نمی‌شود؛ مسیر اصلی برای مرجع و بازبینی می‌ماند.
-              sourcePathHint: existing.mediaFiles?.sourcePathHint,
-              primaryFilePath: primaryFileName
-                ? `${destinationPath}${separator}${primaryFileName}`
-                : existing.mediaFiles?.primaryFilePath,
-              posterPath: result.posterPath ?? existing.mediaFiles?.posterPath,
-              trailerPath: result.trailerPath ?? existing.mediaFiles?.trailerPath,
-              metadataPath: result.metadataPath ?? existing.mediaFiles?.metadataPath,
-            },
-          };
-        })
-      );
+      await startTransferQueue();
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        let unlisten: (() => void) | null = null;
+        let timer = 0;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          unlisten?.();
+          resolve();
+        };
+        const applyTerminal = (update: TransferJobView) => {
+          if (!['completed', 'failed', 'cancelled', 'skipped'].includes(update.state)) {
+            return;
+          }
+          if (update.state === 'completed') {
+            const destinationPath = update.destinationRoot || plan.fullDisplayPath;
+            const separator = destinationPath.includes('\\') ? '\\' : '/';
+            setLibrary((prev) =>
+              prev.map((existing) => {
+                if (existing.id !== item.id) return existing;
+                const primaryFileName = existing.mediaFiles?.primaryFileName;
+                return {
+                  ...existing,
+                  driveId: plan.drive?.id ?? existing.driveId,
+                  targetFolderPath: destinationPath,
+                  organizationStatus: 'moved',
+                  mediaFiles: {
+                    ...existing.mediaFiles,
+                    // کپی فقط: مبدأ حذف نمی‌شود و مسیر اصلی برای مرجع می‌ماند.
+                    sourcePathHint: existing.mediaFiles?.sourcePathHint,
+                    primaryFilePath: primaryFileName
+                      ? `${destinationPath}${separator}${primaryFileName}`
+                      : existing.mediaFiles?.primaryFilePath,
+                  },
+                };
+              })
+            );
+          }
+          finish();
+        };
+        // سقف انتظار: اگر کار در صف نماند، قفل درون‌حافظه‌ای باز می‌شود.
+        timer = window.setTimeout(finish, 10 * 60 * 1000);
+        void listenDesktopEvent<{ job: TransferJobView }>('transfer-queue', (payload) => {
+          const update = payload?.job;
+          if (!update || update.id !== job.id) return;
+          applyTerminal(update);
+        }).then((stop) => {
+          unlisten = stop;
+          if (settled) stop();
+          else {
+            // اگر کار پیش از ثبت شنونده تمام شده باشد، از فهرست واقعی خوانده می‌شود.
+            void listTransferJobs()
+              .then((jobs) => {
+                const found = jobs.find((entry) => entry.id === job.id);
+                if (found) applyTerminal(found);
+              })
+              .catch(() => undefined);
+          }
+        });
+      });
+    } catch {
+      // ثبت کار در صف ناموفق بود؛ وضعیت اثر دست‌نخورده می‌ماند.
     } finally {
       autoOrganizeInFlightRef.current.delete(item.id);
     }

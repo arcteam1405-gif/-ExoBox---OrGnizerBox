@@ -237,7 +237,10 @@ CREATE TABLE IF NOT EXISTS site_profiles (
 | `scan_movie_file` | `file_path: String` | استخراج عنوان پاک‌شده، سال، فرمت و حجم واقعی فایل ویدیو |
 | `scan_series_folder` | `folder_path: String` | اسکن زیرپوشه‌ها (هر زیرپوشه = ۱ فصل) و شمارش قسمت‌های هر فصل |
 | `compute_routing_plan` | `media_id: String` | محاسبه هارد مقصد و مسیر نهایی استاندارد بر اساس نوع/زیرنوع/کشور |
-| `move_media_to_drive` | `media_id, drive_id, delete_source` | انتقال واقعی فایل یا کل پوشه فصل‌ها + ارسال رویداد `transfer-progress` |
+| `move_media_to_drive` | `media_id, drive_id, delete_source` | مسیر سازگاری قدیمی انتقال + ارسال رویداد `transfer-progress`؛ مسیرهای واقعی رابط کاربری از صف استفاده می‌کنند |
+| `enqueue_transfer_job` | `media_id, drive_id, delete_source, source_path?, priority?` | افزودن کار واقعی به صف پایدار `transfer_engine` پس از اعتبارسنجی مسیر/مقصد/هویت هارد/فضا و رزرو؛ خروجی `JobView` |
+| `start_transfer_queue` / `pause_transfer_queue` | — | شروع/توقف سراسری صف (زمان‌بند پس‌زمینه، هم‌زمانی بر اساس دیسک فیزیکی) |
+| `list_transfer_jobs`, `pause_transfer_job`, `resume_transfer_job`, `skip_transfer_current_file`, `skip_transfer_job`, `cancel_transfer_job`, `retry_transfer_job`, `retry_failed_transfer_files`, `clear_completed_transfer_jobs`, `set_transfer_job_priority`, `open_transfer_destination` | `job_id` و پارامترهای مربوط | کنترل‌های واقعی صف؛ رویداد `transfer-queue` با `JobView`؛ حذف مبدأ فقط در حالت move و پس از تأیید اندازه/هش/ثبت نهایی |
 | `parse_saved_html` | `html_path, profile_id` | استخراج فیلدها با `scraper` بر اساس CSS Selectorهای پروفایل سایت |
 | `upsert_actor` / `reorder_actors` | `ActorProfile` / `Vec<String>` | ذخیره عکس/بیوگرافی بازیگر و ثبت ترتیب دلخواه |
 | `filter_works_by_actor` | `actor_id: String` | بازگرداندن لیست آثار مرتبط از SQLite |
