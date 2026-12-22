@@ -353,6 +353,8 @@ async fn routing_prefers_country_and_category_match() {
     let dir_a = TempDir::new("drive-a");
     let dir_b = TempDir::new("drive-b");
 
+    drives::test_disk_identity_archive_root(dir_a.path());
+    drives::test_disk_identity_archive_root(dir_b.path());
     let plain = drive("plain", dir_a.path(), vec![]);
     let mut tuned = drive("tuned", dir_b.path(), vec![DriveCategoryKey::Movie]);
     tuned.preferred_countries = vec!["آمریکا".to_string()];
@@ -369,6 +371,7 @@ async fn routing_prefers_country_and_category_match() {
 #[tokio::test]
 async fn routing_blocks_when_space_is_not_enough() {
     let dir = TempDir::new("drive-full");
+    drives::test_disk_identity_archive_root(dir.path());
     let mut item = sample_item("m1", "Huge");
     item.media_files = Some(MediaFileMeta {
         total_size_bytes: Some(u64::MAX),
@@ -383,6 +386,7 @@ async fn routing_blocks_when_space_is_not_enough() {
 #[tokio::test]
 async fn routing_blocks_when_category_is_not_allowed() {
     let dir = TempDir::new("drive-cat");
+    drives::test_disk_identity_archive_root(dir.path());
     let plan = drives::compute_plan_for(
         &sample_item("m1", "Dune"),
         &[drive("d", dir.path(), vec![DriveCategoryKey::Series])],
@@ -941,6 +945,7 @@ fn source_resolution_falls_back_to_db_path() {
 #[test]
 fn automatic_routing_excludes_kids_drive_for_unrated_or_adult_titles() {
     let dir = TempDir::new("drive-special");
+    drives::test_disk_identity_archive_root(dir.path());
     let mut target = drive("special", dir.path(), vec![]);
     target.name = "Kids".into();
     let mut item = sample_item("changed", "Example");
@@ -1789,3 +1794,4 @@ async fn real_video_with_wrong_name_from_scan_to_playback_blocks_episode_as_trai
     );
     assert!(good.movie_path.is_some());
 }
+

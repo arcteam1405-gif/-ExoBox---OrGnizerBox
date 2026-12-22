@@ -1,6 +1,7 @@
 pub mod actors;
 pub mod background;
 pub mod catalog;
+pub mod disk_identity;
 pub mod drives;
 pub mod enrichment;
 pub mod extension_bridge;
@@ -12,6 +13,7 @@ pub mod local_assets;
 pub mod media;
 pub mod mover;
 pub mod playback;
+pub mod probe_cache;
 pub mod proxy;
 pub mod scanner;
 pub mod settings;

@@ -1040,7 +1040,17 @@ async fn transfer_entries(
                     continue;
                 }
                 Err(_) => {
-                    // محدودیت سیستم‌عامل: کپی امن و سپس حذف تأییدشده.
+                    // محدودیت سیستم‌عامل: کپی امن و سپس حذف تأییدشده. چون Rename
+                    // شکست خورد و عملیات به Copy تبدیل می‌شود، ظرفیت تازه بررسی می‌شود.
+                    let safety = crate::commands::drives::safety_margin_bytes(size);
+                    let Some((_, free)) =
+                        crate::commands::drives::available_space_for_transfer(allowed_root)
+                    else {
+                        return Err("جابجایی آنی درون همان هارد ممکن نشد و فضای مقصد خوانده نشد؛ کپی جایگزین متوقف شد.".to_string());
+                    };
+                    if !crate::commands::drives::core_accepts(free, free, 0, size, safety) {
+                        return Err("جابجایی آنی درون همان هارد ممکن نشد و فضای کافی برای کپی جایگزین وجود ندارد؛ انتقال متوقف شد.".to_string());
+                    }
                 }
             }
         }
@@ -1195,8 +1205,33 @@ pub async fn move_media_to_drive(
     source_path: Option<String>,
     verify_hash: Option<bool>,
 ) -> Result<MoveResult, String> {
-    let item = crate::commands::media::load_item(&state.pool, &media_id).await?;
-    let drives = list_drives_inner(&state.pool).await?;
+    move_media_to_drive_inner(
+        &state.pool,
+        Some(&app),
+        Some(state.inner()),
+        &media_id,
+        &drive_id,
+        delete_source,
+        source_path.as_deref(),
+        verify_hash,
+    )
+    .await
+}
+
+/// هسته اصلی انتقال (دستی/گروهی/صف)؛ جدا از Tauri تا در تست هم اجرا شود.
+#[allow(clippy::too_many_arguments)]
+pub async fn move_media_to_drive_inner(
+    pool: &sqlx::SqlitePool,
+    app: Option<&tauri::AppHandle>,
+    state: Option<&AppState>,
+    media_id: &str,
+    drive_id: &str,
+    delete_source: bool,
+    source_path: Option<&str>,
+    verify_hash: Option<bool>,
+) -> Result<MoveResult, String> {
+    let item = crate::commands::media::load_item(pool, media_id).await?;
+    let drives = list_drives_inner(pool).await?;
     let drive = drives
         .iter()
         .find(|candidate| candidate.id == drive_id)
@@ -1204,7 +1239,7 @@ pub async fn move_media_to_drive(
         .clone();
 
     let plan = build_plan_for_drive(&item, &drive);
-    let raw_source = resolve_transfer_source(&item, source_path.as_deref().map(Path::new))?;
+    let raw_source = resolve_transfer_source(&item, source_path.map(Path::new))?;
     let allowed_root = PathBuf::from(strip_trailing_separators(&drive.root_label));
     let destination_root = allowed_root.join(
         plan.relative_folder_path
@@ -1219,13 +1254,29 @@ pub async fn move_media_to_drive(
         .sum();
 
     let mode = if delete_source { "move" } else { "copy_only" };
+    // رزرو اتمیک ظرفیت پیش از نوشتن هر بایت. Move درون همان Volume با Rename
+    // فضای اضافه‌ای لازم ندارد؛ Copy یا Move بین دو Volume کل حجم را رزرو می‌کند.
+    let required_reservation = if delete_source && same_volume(&raw_source, &destination_root) {
+        0
+    } else {
+        total_bytes
+    };
+    let job_id = crate::commands::drives::reserve_for_volume(
+        pool,
+        media_id,
+        &drive.id,
+        &allowed_root,
+        required_reservation,
+    )
+    .await?;
     let journal_id = format!("transfer-{}", uuid::Uuid::new_v4());
-    let _ = journal_write(&state.pool, &journal_id, &media_id, &drive.id, "planned", mode).await;
+    let _ = journal_write(pool, &journal_id, media_id, &drive.id, "planned", mode).await;
+    let _ = crate::commands::drives::mark_job_state(pool, &job_id, "running", mode).await;
 
     let mut progress = Progress::new(
-        Some(app.clone()),
-        media_id.clone(),
-        drive_id.clone(),
+        app.cloned(),
+        media_id.to_string(),
+        drive_id.to_string(),
         total_bytes,
         entries.len(),
     );
@@ -1252,7 +1303,8 @@ pub async fn move_media_to_drive(
     {
         Ok(outcomes) => outcomes,
         Err(error) => {
-            let _ = journal_write(&state.pool, &journal_id, &media_id, &drive.id, "failed", &error).await;
+            let _ = journal_write(pool, &journal_id, media_id, &drive.id, "failed", &error).await;
+            let _ = crate::commands::drives::finish_job(pool, &job_id, "failed", &error).await;
             progress.emit("error", "", &error);
             return Err(error);
         }
@@ -1260,9 +1312,9 @@ pub async fn move_media_to_drive(
 
     let moved_relative: Vec<String> = outcomes.iter().map(|o| o.relative.clone()).collect();
     let _ = journal_write(
-        &state.pool,
+        pool,
         &journal_id,
-        &media_id,
+        media_id,
         &drive.id,
         if delete_source { "verified_and_moved" } else { "copied" },
         &moved_relative.join("|"),
@@ -1286,7 +1338,12 @@ pub async fn move_media_to_drive(
     }
 
     progress.emit("finalizing", "", "ذخیره پوستر، تریلر و metadata.json...");
-    let package = write_sidecars(&destination_root, &item, &app, &state, &moved_relative, false).await;
+    let package = match (app, state) {
+        (Some(app), Some(state)) => {
+            write_sidecars(&destination_root, &item, app, state, &moved_relative, false).await
+        }
+        _ => PackageOutcome::default(),
+    };
     for warning in package.warnings.iter() {
         progress.emit("finalizing", "", warning);
     }
@@ -1298,6 +1355,7 @@ pub async fn move_media_to_drive(
     if !delete_source {
         let moved_files = outcomes.len();
         progress.copied_bytes = total_bytes;
+        let _ = crate::commands::drives::finish_job(pool, &job_id, "completed", "copy_only").await;
         progress.emit("done", "", "کپی برای مشتری کامل شد؛ آرشیو مبدأ بدون تغییر ماند");
         return Ok(MoveResult {
             ok: true,
@@ -1335,7 +1393,7 @@ pub async fn move_media_to_drive(
             })
     };
 
-    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    let mut tx = pool.begin().await.map_err(db_error)?;
     sqlx::query(
         "UPDATE media_items
          SET drive_id = ?, target_folder_path = ?, organization_status = 'moved',
@@ -1349,7 +1407,7 @@ pub async fn move_media_to_drive(
     .bind(package.poster.as_ref().map(|p| p.to_string_lossy().to_string()))
     .bind(package.trailer.as_ref().map(|p| p.to_string_lossy().to_string()))
     .bind(package.metadata.as_ref().map(|p| p.to_string_lossy().to_string()))
-    .bind(&media_id)
+    .bind(media_id)
     .execute(&mut *tx)
     .await
     .map_err(db_error)?;
@@ -1359,7 +1417,7 @@ pub async fn move_media_to_drive(
         if let Some(folder_path) = season_folder_path(&destination_root, season, &moved_relative) {
             sqlx::query("UPDATE seasons SET folder_path = ? WHERE media_id = ? AND season_number = ?")
                 .bind(&folder_path)
-                .bind(&media_id)
+                .bind(media_id)
                 .bind(season.season_number as i64)
                 .execute(&mut *tx)
                 .await
@@ -1379,8 +1437,9 @@ pub async fn move_media_to_drive(
         format!("کپی/انتقال فایل‌ها تأیید شد اما ثبت پایگاه‌داده ناموفق بود (پاک‌سازی/ثبت باقی مانده): {error}")
     })?;
 
-    let _ = refresh_drive_usage(&state.pool, &drive.id, Path::new(&drive.root_label)).await;
-    let _ = journal_write(&state.pool, &journal_id, &media_id, &drive.id, "done", &destination_path).await;
+    let _ = refresh_drive_usage(pool, &drive.id, Path::new(&drive.root_label)).await;
+    let _ = journal_write(pool, &journal_id, media_id, &drive.id, "done", &destination_path).await;
+    let _ = crate::commands::drives::finish_job(pool, &job_id, "completed", &destination_path).await;
 
     let moved_files = outcomes.len();
     progress.copied_bytes = total_bytes;
@@ -1575,7 +1634,7 @@ pub async fn add_new_episodes_inner(
         ));
     }
 
-    let scan = crate::commands::scanner::scan_folder_impl(source_folder)?;
+    let scan = crate::commands::scanner::scan_folder_cached(source_folder, pool).await?;
     if scan.kind != "series_folder" {
         return Err("پوشه انتخاب‌شده مانند یک سریال با چند قسمت شناسایی نشد.".to_string());
     }
@@ -1611,20 +1670,36 @@ pub async fn add_new_episodes_inner(
         let destination = destination_root
             .join(&season_folder)
             .join(&file_name);
+        let source_path = source_folder
+            .join(file.relative_path.replace('/', std::path::MAIN_SEPARATOR_STR));
         if destination.exists() {
             let existing_len = std::fs::metadata(&destination).map(|meta| meta.len()).unwrap_or(0);
-            if existing_len == file.size_bytes {
-                skipped_existing += 1;
-            } else {
+            if existing_len != file.size_bytes {
                 conflicts.push(format!(
                     "{}/{}: فایل همنام در مقصد با اندازه متفاوت از قبل وجود دارد",
                     season_folder, file_name
                 ));
+            } else {
+                // اندازه برابر کافی نیست؛ محتوا هم باید یکسان باشد. هش فقط برای
+                // فایل‌های همنام هم‌اندازه محاسبه می‌شود (نه کل آرشیو).
+                let same_content = match (
+                    sha256_of(&source_path).await,
+                    sha256_of(&destination).await,
+                ) {
+                    (Ok(source_hash), Ok(existing_hash)) => source_hash == existing_hash,
+                    _ => false,
+                };
+                if same_content {
+                    skipped_existing += 1;
+                } else {
+                    conflicts.push(format!(
+                        "{}/{}: فایل همنام با اندازه برابر اما محتوای متفاوت در مقصد وجود دارد؛ بازنویسی نشد",
+                        season_folder, file_name
+                    ));
+                }
             }
             continue;
         }
-        let source_path = source_folder
-            .join(file.relative_path.replace('/', std::path::MAIN_SEPARATOR_STR));
         if !source_path.is_file() {
             continue;
         }
@@ -1664,9 +1739,24 @@ pub async fn add_new_episodes_inner(
         .map(|(path, _)| std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0))
         .sum();
     validate_destination(source_folder, &destination_root, &allowed_root)?;
+    // رزرو اتمیک ظرفیت پیش از نوشتن هر بایت؛ در صورت رد شدن هیچ فایلی نوشته نمی‌شود.
+    let required_reservation = if delete_source && same_volume(source_folder, &destination_root) {
+        0
+    } else {
+        total_bytes
+    };
+    let job_id = crate::commands::drives::reserve_for_volume(
+        pool,
+        media_id,
+        drive_id,
+        &allowed_root,
+        required_reservation,
+    )
+    .await?;
 
     let journal_id = format!("add-episodes-{}", uuid::Uuid::new_v4());
     let _ = journal_write(pool, &journal_id, media_id, drive_id, "planned", "add_episodes").await;
+    let _ = crate::commands::drives::mark_job_state(pool, &job_id, "running", "add_episodes").await;
 
     let mut progress = Progress::new(
         app,
@@ -1689,6 +1779,7 @@ pub async fn add_new_episodes_inner(
         Ok(outcomes) => outcomes,
         Err(error) => {
             let _ = journal_write(pool, &journal_id, media_id, drive_id, "failed", &error).await;
+            let _ = crate::commands::drives::finish_job(pool, &job_id, "failed", &error).await;
             return Err(error);
         }
     };
@@ -1789,6 +1880,7 @@ pub async fn add_new_episodes_inner(
 
     let _ = refresh_drive_usage(pool, drive_id, &allowed_root).await;
     let _ = journal_write(pool, &journal_id, media_id, drive_id, "done", &destination_display).await;
+    let _ = crate::commands::drives::finish_job(pool, &job_id, "completed", &destination_display).await;
 
     Ok(NewEpisodesResult {
         ok: conflicts.is_empty(),

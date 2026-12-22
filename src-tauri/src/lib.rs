@@ -11,6 +11,10 @@ mod state;
 
 #[cfg(test)]
 mod backend_tests;
+#[cfg(test)]
+mod storage_tests;
+#[cfg(test)]
+mod storage_transfer_tests;
 
 use std::sync::RwLock;
 

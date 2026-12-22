@@ -1,0 +1,438 @@
+//! تست‌های یکپارچه سیستم ذخیره‌سازی و انتقال (بدون پنجره Tauri).
+//! همه تست‌ها روی پوشه موقت و پایگاه‌داده آزمایشی اجرا می‌شوند.
+
+use std::path::{Path, PathBuf};
+
+use sqlx::{Row, SqlitePool};
+
+use crate::db;
+
+pub struct TempDir(PathBuf);
+
+impl TempDir {
+    pub fn new(tag: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "cinematec-storage-test-{tag}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&path).expect("ساخت پوشه موقت");
+        Self(path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// ساخت پایگاه‌داده آزمایشی مشابه نسخه 1.1.9 (اسکیمای قدیمی بدون ستون‌های مسیر)
+/// در حالت WAL با داده‌های انبوه. اتصال برگشتی باید تا پایان آزمون بسته شود.
+pub async fn create_legacy_119_db(dir: &TempDir, titles: i64) -> SqlitePool {
+    let legacy_path = dir.path().join(db::DB_FILE_NAME);
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&legacy_path)
+        .create_if_missing(true)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+    let legacy = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .expect("ساخت پایگاه‌داده قدیمی 1.1.9");
+
+    sqlx::raw_sql(
+        r#"
+        CREATE TABLE storage_drives (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            root_path TEXT NOT NULL,
+            capacity_bytes INTEGER NOT NULL,
+            used_bytes INTEGER NOT NULL,
+            allowed_categories_json TEXT NOT NULL DEFAULT '[]',
+            preferred_countries_json TEXT NOT NULL DEFAULT '[]',
+            path_template TEXT NOT NULL DEFAULT '',
+            is_default INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE media_items (
+            id TEXT PRIMARY KEY,
+            media_type TEXT NOT NULL,
+            animation_format TEXT,
+            title TEXT NOT NULL,
+            original_title TEXT,
+            year INTEGER,
+            rating REAL NOT NULL DEFAULT 0,
+            runtime INTEGER,
+            director TEXT NOT NULL DEFAULT '',
+            genres_json TEXT NOT NULL DEFAULT '[]',
+            countries_json TEXT NOT NULL DEFAULT '[]',
+            overview TEXT NOT NULL DEFAULT '',
+            poster_url TEXT NOT NULL DEFAULT '',
+            backdrop_url TEXT,
+            trailer_url TEXT NOT NULL DEFAULT '',
+            source_path TEXT,
+            drive_id TEXT,
+            target_folder_path TEXT,
+            organization_status TEXT NOT NULL DEFAULT 'unassigned',
+            total_size_bytes INTEGER NOT NULL DEFAULT 0,
+            custom_order INTEGER NOT NULL DEFAULT 0,
+            tmdb_id INTEGER,
+            folder_name TEXT,
+            source_html_name TEXT,
+            media_format TEXT,
+            primary_file_name TEXT,
+            notes TEXT,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE seasons (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_id TEXT NOT NULL,
+            season_number INTEGER NOT NULL,
+            episode_count INTEGER NOT NULL DEFAULT 0,
+            folder_name TEXT,
+            episode_files_json TEXT NOT NULL DEFAULT '[]',
+            UNIQUE(media_id, season_number)
+        );
+        CREATE TABLE actors (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            original_name TEXT,
+            photo_path_or_url TEXT NOT NULL DEFAULT '',
+            bio TEXT NOT NULL DEFAULT '',
+            nationality TEXT DEFAULT '',
+            tmdb_person_id INTEGER,
+            custom_order INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE media_cast (
+            media_id TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            character_name TEXT,
+            cast_order INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (media_id, actor_id)
+        );
+        "#,
+    )
+    .execute(&legacy)
+    .await
+    .expect("اجرای اسکیمای قدیمی");
+
+    // خاموش‌کردن checkpoint خودکار تا داده‌های واردشده داخل فایل -wal بمانند.
+    sqlx::raw_sql("PRAGMA wal_autocheckpoint = 0")
+        .execute(&legacy)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO storage_drives (id, name, root_path, capacity_bytes, used_bytes, created_at)
+        VALUES ('d1', 'Archive 1', 'E:\Archive', 1000000000000, 100, 1);
+        "#,
+    )
+    .execute(&legacy)
+    .await
+    .unwrap();
+
+    for chunk_start in (1..=titles).step_by(2500) {
+        let chunk_end = (chunk_start + 2499).min(titles);
+        sqlx::raw_sql(&format!(
+            r#"
+            WITH RECURSIVE n(i) AS (SELECT {chunk_start} UNION ALL SELECT i+1 FROM n WHERE i < {chunk_end})
+            INSERT INTO media_items (id, media_type, title, custom_order, created_at, drive_id, organization_status)
+            SELECT 'm'||i, 'series', 'Title '||i, i, 1700000000000,
+                   CASE WHEN i % 2 = 0 THEN 'd1' ELSE NULL END, 'moved' FROM n;
+            "#
+        ))
+        .execute(&legacy)
+        .await
+        .unwrap();
+    }
+    let actors = 1000.min(titles);
+    sqlx::raw_sql(&format!(
+        r#"
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < {titles})
+        INSERT INTO seasons (media_id, season_number, episode_count, episode_files_json)
+        SELECT 'm'||i, 1, 10, '["01.mkv"]' FROM n;
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < {half})
+        INSERT INTO seasons (media_id, season_number, episode_count)
+        SELECT 'm'||i, 2, 8 FROM n;
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < {actors})
+        INSERT INTO actors (id, name, created_at) SELECT 'a'||i, 'Actor '||i, 1 FROM n;
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < {titles})
+        INSERT INTO media_cast (media_id, actor_id, character_name, cast_order)
+        SELECT 'm'||i, 'a'||((i % {actors}) + 1), 'Role '||i, 0 FROM n;
+        "#,
+        half = titles / 2,
+    ))
+    .execute(&legacy)
+    .await
+    .unwrap();
+
+    legacy
+}
+
+async fn count_table(pool: &SqlitePool, table: &str) -> i64 {
+    sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+        .fetch_one(pool)
+        .await
+        .unwrap_or(-1)
+}
+
+#[tokio::test]
+async fn backup_before_migration_captures_wal_and_is_not_duplicated() {
+    let dir = TempDir::new("backup-wal");
+    let writer = create_legacy_119_db(&dir, 10_000).await;
+    assert_eq!(count_table(&writer, "media_items").await, 10_000);
+
+    let wal = dir.path().join(format!("{}-wal", db::DB_FILE_NAME));
+    let wal_len = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+    assert!(wal_len > 0, "داده‌های تازه باید در فایل -wal باشند");
+
+    // پایگاه‌داده در حالت WAL و با اتصال نویسنده باز است؛ بکاپ باید کل داده را بگیرد.
+    let pool = db::init(dir.path())
+        .await
+        .expect("ارتقای پایگاه‌داده 1.1.9");
+    let backups = db::backup::list_backups(dir.path());
+    assert_eq!(backups.len(), 1, "پیش از ارتقا باید یک بکاپ ساخته شود");
+    let meta = &backups[0];
+    assert_eq!(meta.reason, "pre-migration");
+    assert_eq!(meta.from_schema_version, 0);
+    assert_eq!(meta.to_schema_version, db::SCHEMA_VERSION);
+    assert!(meta.integrity_ok && meta.foreign_key_ok, "بکاپ باید سالم باشد");
+    assert_eq!(meta.media_items, 10_000, "بکاپ WAL باید همه عنوان‌ها را داشته باشد");
+    assert!(meta.size_bytes > 0 && meta.sha256.len() == 64);
+
+    let version: i32 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(version, db::SCHEMA_VERSION);
+
+    pool.close().await;
+    writer.close().await;
+
+    // اجرای دوباره برنامه نباید بکاپ تکراری بسازد.
+    let pool2 = db::init(dir.path()).await.expect("init دوم");
+    assert_eq!(
+        db::backup::list_backups(dir.path()).len(),
+        1,
+        "اجرای بعدی بدون ارتقای اسکیما نباید بکاپ تکراری بسازد"
+    );
+    assert_eq!(count_table(&pool2, "media_items").await, 10_000);
+    assert_eq!(count_table(&pool2, "seasons").await, 15_000);
+    assert_eq!(count_table(&pool2, "media_cast").await, 10_000);
+}
+
+#[tokio::test]
+async fn failed_migration_restores_backup_with_integrity_and_foreign_keys() {
+    let dir = TempDir::new("backup-restore");
+    let writer = create_legacy_119_db(&dir, 10_000).await;
+    writer.close().await;
+
+    // شبیه‌سازی شکست وسط Migration.
+    let failed = db::init_with_options(
+        dir.path(),
+        db::InitOptions {
+            simulate_migration_failure: true,
+            db_file_name: None,
+        },
+    )
+    .await;
+    assert!(failed.is_err(), "Migration شبیه‌سازی‌شده باید شکست بخورد");
+
+    let backups = db::backup::list_backups(dir.path());
+    assert!(!backups.is_empty());
+    let meta = backups[0].clone();
+    assert!(meta.integrity_ok && meta.foreign_key_ok);
+    assert_eq!(meta.media_items, 10_000);
+
+    let db_file = dir.path().join(db::DB_FILE_NAME);
+    let (_, _, count_before) = db::backup::verify_db_file(&db_file).await.unwrap();
+    assert_eq!(count_before, 10_000);
+
+    // بازیابی واقعی روی مسیر آزمایشی.
+    let report = db::backup::restore_backup(dir.path(), &meta.id)
+        .await
+        .expect("بازیابی باید موفق شود");
+    assert_eq!(report.restored_from, meta.id);
+    assert!(report.integrity_ok);
+    assert!(report.foreign_key_ok);
+    assert_eq!(report.media_items, 10_000);
+
+    // بررسی سلامت با کوئری مستقیم روی فایل بازیابی‌شده.
+    let (integrity_ok, foreign_key_ok, media_items) = db::backup::verify_db_file(&db_file)
+        .await
+        .expect("verify فایل بازیابی‌شده");
+    assert!(integrity_ok, "integrity_check باید ok باشد");
+    assert!(foreign_key_ok, "foreign_key_check باید خالی باشد");
+    assert_eq!(media_items, 10_000);
+
+    // اسکیمای بازیابی‌شده باید همان نسخه 1.1.9 (بدون ستون جدید) باشد.
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&db_file);
+    let restored = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let cols = sqlx::query("PRAGMA table_info('media_items')")
+        .fetch_all(&restored)
+        .await
+        .unwrap();
+    let has_primary = cols.iter().any(|row| {
+        row.try_get::<String, _>("name")
+            .map(|name| name == "primary_file_path")
+            .unwrap_or(false)
+    });
+    assert!(!has_primary, "بازیابی باید اسکیمای 1.1.9 را برگرداند");
+    assert_eq!(count_table(&restored, "seasons").await, 15_000);
+    assert_eq!(count_table(&restored, "actors").await, 1_000);
+    assert_eq!(count_table(&restored, "media_cast").await, 10_000);
+    let orphan_cast: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM media_cast c LEFT JOIN media_items m ON m.id = c.media_id \
+         LEFT JOIN actors a ON a.id = c.actor_id WHERE m.id IS NULL OR a.id IS NULL",
+    )
+    .fetch_one(&restored)
+    .await
+    .unwrap();
+    assert_eq!(orphan_cast, 0);
+    let version: i32 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&restored)
+        .await
+        .unwrap();
+    assert_eq!(version, 0, "نسخه اسکیمای فایل بازیابی‌شده باید 0 باشد");
+    restored.close().await;
+
+    // اجرای دوباره Migration روی پایگاه‌داده بازیابی‌شده باید موفق باشد و داده را حفظ کند.
+    let pool = db::init(dir.path()).await.expect("Migration پس از بازیابی");
+    assert_eq!(count_table(&pool, "media_items").await, 10_000);
+    assert_eq!(count_table(&pool, "seasons").await, 15_000);
+    assert_eq!(count_table(&pool, "media_cast").await, 10_000);
+    let version: i32 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(version, db::SCHEMA_VERSION);
+}
+
+#[tokio::test]
+async fn backup_failure_blocks_migration_and_keeps_legacy_data() {
+    let dir = TempDir::new("backup-block");
+    let writer = create_legacy_119_db(&dir, 20).await;
+    writer.close().await;
+
+    // مسدودکردن ساخت پوشه بکاپ با یک فایل هم‌نام.
+    std::fs::write(dir.path().join(db::backup::BACKUP_DIR_NAME), b"blocker").unwrap();
+
+    let result = db::init(dir.path()).await;
+    assert!(result.is_err(), "شکست بکاپ باید مانع Migration شود");
+    assert!(result.unwrap_err().contains("بکاپ"));
+
+    // پایگاه‌داده باید همچنان سالم و در اسکیمای قبلی باشد.
+    let db_file = dir.path().join(db::DB_FILE_NAME);
+    let (integrity_ok, foreign_key_ok, count) = db::backup::verify_db_file(&db_file)
+        .await
+        .expect("پایگاه‌داده دست‌نخورده");
+    assert!(integrity_ok && foreign_key_ok);
+    assert_eq!(count, 20);
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&db_file);
+    let raw = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let version: i32 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&raw)
+        .await
+        .unwrap();
+    assert_eq!(version, 0, "Migration نباید اجرا شده باشد");
+    let cols = sqlx::query("PRAGMA table_info('media_items')")
+        .fetch_all(&raw)
+        .await
+        .unwrap();
+    assert!(!cols.iter().any(|row| row
+        .try_get::<String, _>("name")
+        .map(|name| name == "primary_file_path")
+        .unwrap_or(false)));
+    raw.close().await;
+}
+
+#[tokio::test]
+async fn backup_retention_limits_growth_and_keeps_latest_healthy() {
+    let dir = TempDir::new("backup-retention");
+    let pool = db::init(dir.path()).await.unwrap();
+
+    let policy = db::backup::save_policy(
+        dir.path(),
+        db::backup::BackupPolicy {
+            retention: 2,
+            max_total_bytes: u64::MAX,
+        },
+    )
+    .unwrap();
+    assert_eq!(policy.retention, 2);
+
+    let mut ids = Vec::new();
+    for _ in 0..4 {
+        let meta = db::backup::create_backup(
+            dir.path(),
+            &pool,
+            db::DB_FILE_NAME,
+            "manual",
+            db::SCHEMA_VERSION,
+            db::SCHEMA_VERSION,
+        )
+        .await
+        .expect("ساخت بکاپ دستی");
+        ids.push(meta.id);
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
+
+    let backups = db::backup::list_backups(dir.path());
+    assert_eq!(backups.len(), 2, "فقط دو بکاپ باید نگه داشته شوند");
+    assert!(backups.iter().any(|b| b.id == ids[3]), "جدیدترین باید بماند");
+    assert!(backups.iter().any(|b| b.id == ids[2]));
+    let dir_path = db::backup::backup_dir(dir.path());
+    for (index, id) in ids.iter().enumerate() {
+        let file = dir_path.join(format!("cinematec-backup-{id}.db"));
+        assert_eq!(file.exists(), index >= 2, "فایل بکاپ قدیمی باید حذف شده باشد");
+    }
+
+    // سقف حجم: با سقف بسیار کوچک، آخرین نسخه سالم هرگز حذف نمی‌شود.
+    db::backup::save_policy(
+        dir.path(),
+        db::backup::BackupPolicy {
+            retention: 50,
+            max_total_bytes: 1,
+        },
+    )
+    .unwrap();
+    let meta = db::backup::create_backup(
+        dir.path(),
+        &pool,
+        db::DB_FILE_NAME,
+        "manual",
+        db::SCHEMA_VERSION,
+        db::SCHEMA_VERSION,
+    )
+    .await
+    .unwrap();
+    let backups = db::backup::list_backups(dir.path());
+    assert_eq!(backups.len(), 1, "با سقف حجم فقط آخرین بکاپ سالم می‌ماند");
+    assert_eq!(backups[0].id, meta.id);
+    assert!(dir_path.join(format!("cinematec-backup-{}.db", meta.id)).exists());
+
+    // سیاست نامعتبر: retention=0 به ۱ اصلاح می‌شود.
+    let fixed = db::backup::save_policy(
+        dir.path(),
+        db::backup::BackupPolicy {
+            retention: 0,
+            max_total_bytes: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(fixed.retention, 1);
+    assert_eq!(fixed.max_total_bytes, db::backup::DEFAULT_MAX_TOTAL_BYTES);
+}

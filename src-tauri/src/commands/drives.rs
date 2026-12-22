@@ -298,7 +298,14 @@ pub fn real_volume_space(root: &Path) -> Option<(u64, u64)> {
 /// کلید Volume برای جمع‌زدن یک‌باره رزرو و ظرفیت (دو ریشه روی یک Volume یک کلید
 /// دارند). روی ویندوز حرف درایو/مسیر mount؛ برای شناسه پایدارتر، GUID در صورت
 /// وجود می‌تواند جایگزین شود.
+/// کلید Volume برای رزرو/ظرفیت: اگر هویت پایدار (Volume GUID/Serial) خوانده شود
+/// همان کلید است؛ وگرنه حرف درایو/مسیر.
 pub fn volume_key_for(root: &Path) -> String {
+    crate::commands::disk_identity::stable_volume_id(root)
+}
+
+/// کلید قدیمی بر اساس حرف درایو/مسیر (پایه fallback).
+pub fn legacy_volume_key_for(root: &Path) -> String {
     let raw = strip_trailing_separators(&root.to_string_lossy()).replace('/', "\\");
     let bytes = raw.as_bytes();
     if bytes.len() >= 2 && bytes[1] == b':' {
@@ -377,6 +384,12 @@ pub fn evaluate_destinations(
     for drive in drives {
         let root = Path::new(&drive.root_label);
         let online = root.exists();
+        // هویت واقعی Volume: هارد ناشناخته/SSD سیستم/فلش مشتری خودکار وارد آرشیو نمی‌شود.
+        let identity = if online {
+            crate::commands::disk_identity::probe_root(root)
+        } else {
+            crate::commands::disk_identity::VolumeSnapshot::default()
+        };
         let (capacity, free) = match real_volume_space(root) {
             Some((total, free)) => (total, free),
             None => (
@@ -407,6 +420,16 @@ pub fn evaluate_destinations(
         if !online {
             eligible = false;
             reasons.push("هارد آفلاین یا مسیر ریشه در دسترس نیست".to_string());
+        }
+        // این محدودیت‌ها فقط انتخاب خودکار را محدود می‌کند؛ انتخاب دستی صریح کاربر
+        // فقط باید هویت تأییدشده داشته باشد (تعویض هارد روی همان حرف در رزرو مسدود می‌شود).
+        if online && manual_drive_id.is_none() {
+            if let Err(identity_reason) =
+                crate::commands::disk_identity::auto_archive_eligibility(&identity)
+            {
+                eligible = false;
+                reasons.push(identity_reason);
+            }
         }
         if !category_allowed {
             eligible = false;
@@ -728,6 +751,22 @@ pub async fn save_drive_config(
 
     tx.commit().await.map_err(db_error)?;
 
+    // ثبت هویت واقعی Volume در زمان ذخیره تنظیمات هارد.
+    if Path::new(&root).exists() {
+        let snap = crate::commands::disk_identity::probe_root(Path::new(&root));
+        if snap.identity_confirmed {
+            let _ = sqlx::query(
+                "UPDATE storage_drives SET volume_guid = ?, volume_serial = ? WHERE id = ?",
+            )
+            .bind(snap.volume_guid.as_deref())
+            .bind(snap.volume_serial.as_deref())
+            .bind(&id)
+            .execute(&state.pool)
+            .await;
+            let _ = crate::commands::disk_identity::record_volume(&state.pool, &snap).await;
+        }
+    }
+
     let saved = sqlx::query("SELECT * FROM storage_drives WHERE id = ?")
         .bind(&id)
         .fetch_one(&state.pool)
@@ -793,6 +832,14 @@ pub struct DriveCapacityView {
     pub title_count: u64,
     pub allowed_categories: Vec<String>,
     pub reason: String,
+    /// نوع هارد: HDD / SSD / Unknown
+    pub media_type: String,
+    /// نوع اتصال: USB / SATA / NVMe / ...
+    pub bus_type: String,
+    /// نقش هارد: archive / system / customer_flash / unknown
+    pub volume_role: String,
+    /// confirmed / replaced / offline / unknown
+    pub identity_status: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -828,9 +875,57 @@ pub async fn get_storage_overview(state: tauri::State<'_, AppState>) -> Result<S
     let mut total_capacity_online: u64 = 0;
     let mut total_free_online: u64 = 0;
 
+    let recorded_guids: Vec<(String, Option<String>)> = sqlx::query(
+        "SELECT id, volume_guid FROM storage_drives",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .map_err(db_error)?
+    .iter()
+    .map(|row| {
+        (
+            row.try_get::<String, _>("id").unwrap_or_default(),
+            row.try_get::<Option<String>, _>("volume_guid")
+                .ok()
+                .flatten()
+                .filter(|raw| !raw.trim().is_empty()),
+        )
+    })
+    .collect();
+
     for drive in drives.iter() {
         let root = Path::new(&drive.root_label);
         let online = root.exists();
+        let identity = if online {
+            let snap = crate::commands::disk_identity::probe_root(root);
+            let _ = crate::commands::disk_identity::record_volume(&state.pool, &snap).await;
+            snap
+        } else {
+            crate::commands::disk_identity::VolumeSnapshot::default()
+        };
+        let recorded_guid = recorded_guids
+            .iter()
+            .find(|(id, _)| id == &drive.id)
+            .and_then(|(_, guid)| guid.clone());
+        let identity_status = if !online {
+            "offline".to_string()
+        } else if let (Some(recorded), Some(current)) =
+            (recorded_guid.as_deref(), identity.volume_guid.as_deref())
+        {
+            if recorded
+                .trim_start_matches("vol:")
+                .trim_matches('\\')
+                .eq_ignore_ascii_case(current.trim_matches('\\'))
+            {
+                "confirmed".to_string()
+            } else {
+                "replaced".to_string()
+            }
+        } else if identity.identity_confirmed {
+            "confirmed".to_string()
+        } else {
+            "unknown".to_string()
+        };
         let volume_key = volume_key_for(root);
         let (capacity, free) = match real_volume_space(root) {
             Some((c, f)) => (c, f),
@@ -862,15 +957,24 @@ pub async fn get_storage_overview(state: tauri::State<'_, AppState>) -> Result<S
             fill_percent: (fill * 10.0).round() / 10.0,
             title_count: *title_counts.get(&drive.id).unwrap_or(&0),
             allowed_categories: drive.allowed_categories.iter().map(|c| c.as_str().to_string()).collect(),
-            reason: if online {
+            media_type: if online { identity.media_type.clone() } else { "Unknown".into() },
+            bus_type: if online { identity.bus_type.clone() } else { "Unknown".into() },
+            volume_role: if online { identity.role.clone() } else { "unknown".into() },
+            identity_status: identity_status.clone(),
+            reason: if !online {
+                "هارد آفلاین است؛ مقادیر آخرین مقدار شناخته‌شده است".to_string()
+            } else if identity_status == "replaced" {
+                "هارد دیگری با همین حرف درایو جایگزین شده است؛ انتقال به این هارد مسدود است".to_string()
+            } else {
                 format!(
-                    "ظرفیت {}، آزاد {}، رزرو {}",
+                    "ظرفیت {}، آزاد {}، رزرو {}، نوع {} ({})، نقش {}",
                     crate::fsutil::human_bytes(capacity),
                     crate::fsutil::human_bytes(free),
-                    crate::fsutil::human_bytes(reserved)
+                    crate::fsutil::human_bytes(reserved),
+                    identity.media_type,
+                    identity.bus_type,
+                    identity.role
                 )
-            } else {
-                "هارد آفلاین است؛ مقادیر آخرین مقدار شناخته‌شده است".to_string()
             },
         });
     }
@@ -931,7 +1035,140 @@ pub async fn compute_storage_plan(
     })
 }
 
+/// فقط تست: ثبت ریشه مصنوعی به‌عنوان هارد آرشیو (درایو سیستم واقعی نباشد).
+#[cfg(test)]
+pub fn test_disk_identity_archive_root(root: &Path) {
+    crate::commands::disk_identity::test_register_archive_root(root);
+}
+
 static RESERVE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+/// در تست‌ها می‌توان فضای آزاد/کل Volume را برای سناریوی سقف ظرفیت جایگزین کرد.
+#[cfg(test)]
+pub static TEST_VOLUME_SPACE_OVERRIDE: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+
+/// فضای واقعی Volume برای تصمیم رزرو انتقال. در تست با override کنترل می‌شود.
+pub fn available_space_for_transfer(root: &Path) -> Option<(u64, u64)> {
+    #[cfg(test)]
+    {
+        if let Ok(guard) = TEST_VOLUME_SPACE_OVERRIDE.lock() {
+            if let Some((capacity, free)) = *guard {
+                return Some((capacity, free));
+            }
+        }
+    }
+    real_volume_space(root)
+}
+
+/// رزرو مشترک همه مسیرهای انتقال واقعی: هویت Volume، فضای تازه، رزروهای دیگر
+/// و ثبت اتمیک Job + رزرو در SQLite. هر خطا یعنی عملیات باید پیش از نوشتن هر
+/// بایت متوقف شود.
+pub async fn reserve_for_volume(
+    pool: &sqlx::SqlitePool,
+    media_id: &str,
+    drive_id: &str,
+    drive_root: &Path,
+    required_bytes: u64,
+) -> Result<String, String> {
+    // اگر هارد شناسایی‌شده قبلاً روی همین مسیر هارد دیگری بود، عملیات مسدود شود.
+    if drive_root.exists() {
+        let recorded: Option<String> = sqlx::query_scalar(
+            "SELECT volume_guid FROM storage_drives WHERE id = ?",
+        )
+        .bind(drive_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_error)?
+        .flatten()
+        .map(|raw: String| raw.trim().to_string())
+        .filter(|raw| !raw.is_empty());
+        if let Some(recorded_guid) = recorded {
+            let snap = crate::commands::disk_identity::probe_root(drive_root);
+            if let Some(current_guid) = snap.volume_guid.as_deref() {
+                let same = recorded_guid
+                    .trim_start_matches("vol:")
+                    .trim_matches('\\')
+                    .eq_ignore_ascii_case(current_guid.trim_matches('\\'));
+                if !same {
+                    return Err(format!(
+                        "هارد دیگری با حرف/مسیر همین هارد جایگزین شده است (هویت ثبت‌شده «{recorded_guid}» با هویت فعلی «{current_guid}» یکی نیست)؛ انتقال مسدود شد."
+                    ));
+                }
+            }
+        }
+    }
+    let (capacity, free) = available_space_for_transfer(drive_root).ok_or_else(|| {
+        format!(
+            "هارد مقصد «{}» در دسترس نیست یا فضای آن خوانده نشد؛ رزرو انجام نشد.",
+            drive_root.display()
+        )
+    })?;
+    let volume_key = volume_key_for(drive_root);
+    reserve_job_inner(
+        pool,
+        media_id,
+        drive_id,
+        &volume_key,
+        required_bytes,
+        capacity,
+        free,
+        free,
+    )
+    .await
+}
+
+/// به‌روزرسانی وضعیت Job و آزاد/مصرف‌کردن رزرو آن در یک تراکنش کوتاه.
+pub async fn finish_job(
+    pool: &sqlx::SqlitePool,
+    job_id: &str,
+    final_state: &str,
+    message: &str,
+) -> Result<(), String> {
+    let now = now_millis();
+    let reservation_state = if final_state == "completed" {
+        "consumed"
+    } else {
+        "released"
+    };
+    let mut tx = pool.begin().await.map_err(db_error)?;
+    sqlx::query(
+        "UPDATE storage_reservations SET state = ?, updated_at = ? WHERE job_id = ? AND state = 'reserved'",
+    )
+    .bind(reservation_state)
+    .bind(now)
+    .bind(job_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_error)?;
+    sqlx::query("UPDATE storage_jobs SET state = ?, message = ?, updated_at = ? WHERE id = ?")
+        .bind(final_state)
+        .bind(message)
+        .bind(now)
+        .bind(job_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
+    Ok(())
+}
+
+/// تغییر فقط وضعیت Job (مثلاً running/preparing) بدون دست‌زدن به رزرو.
+pub async fn mark_job_state(
+    pool: &sqlx::SqlitePool,
+    job_id: &str,
+    state: &str,
+    message: &str,
+) -> Result<(), String> {
+    sqlx::query("UPDATE storage_jobs SET state = ?, message = ?, updated_at = ? WHERE id = ?")
+        .bind(state)
+        .bind(message)
+        .bind(now_millis())
+        .bind(job_id)
+        .execute(pool)
+        .await
+        .map_err(db_error)?;
+    Ok(())
+}
 
 /// هسته رزرو با تراکنش SQLite و سریال‌سازی تصمیم‌گیری برای هر Volume.
 /// مقدارهای C/F/A صریح‌اند تا هم فرمان واقعی و هم تست هم‌زمانی قابل اجرا باشد.

@@ -1,5 +1,7 @@
 //! لایه ماندگاری: SQLite با حالت WAL و کلیدهای خارجی فعال.
 
+pub mod backup;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -10,13 +12,40 @@ use sqlx::{Row, SqlitePool};
 
 pub const DB_FILE_NAME: &str = "cinematec.db";
 
+/// نسخه فعلی اسکیمای پایگاه‌داده (در `PRAGMA user_version` ذخیره می‌شود).
+/// پایگاه‌داده‌های قدیمی‌تر (نسخه 1.1.9 = 0) پیش از ارتقا بکاپ می‌گیرند.
+pub const SCHEMA_VERSION: i32 = 3;
+
+/// گزینه‌های راه‌اندازی پایگاه‌داده (برای تست نقاط شکست هم استفاده می‌شود).
+#[derive(Debug, Clone, Default)]
+pub struct InitOptions {
+    /// شبیه‌سازی شکست Migration پس از بکاپ (فقط تست).
+    pub simulate_migration_failure: bool,
+    /// مسیر جایگزین فایل پایگاه‌داده در همان پوشه (فقط تست).
+    pub db_file_name: Option<String>,
+}
+
 /// اتصال به پایگاه‌داده محلی و اجرای Migration اولیه.
 /// اگر فایل وجود نداشته باشد ساخته می‌شود؛ داده‌ها هرگز از سیستم خارج نمی‌شوند.
 pub async fn init(app_data_dir: &Path) -> Result<SqlitePool, String> {
+    init_with_options(app_data_dir, InitOptions::default()).await
+}
+
+/// مانند `init` با گزینه‌های اضافه؛ پیش از هر ارتقای اسکیما بکاپ سالم می‌گیرد و
+/// اگر بکاپ شکست بخورد Migration را ادامه نمی‌دهد.
+pub async fn init_with_options(
+    app_data_dir: &Path,
+    opts: InitOptions,
+) -> Result<SqlitePool, String> {
     std::fs::create_dir_all(app_data_dir)
         .map_err(|e| format!("ساخت پوشه داده برنامه ناموفق بود: {e}"))?;
 
-    let db_path = app_data_dir.join(DB_FILE_NAME);
+    let db_file = opts
+        .db_file_name
+        .clone()
+        .unwrap_or_else(|| DB_FILE_NAME.to_string());
+    let db_path = app_data_dir.join(&db_file);
+    let db_existed = db_path.exists();
 
     let options = SqliteConnectOptions::new()
         .filename(&db_path)
@@ -33,6 +62,25 @@ pub async fn init(app_data_dir: &Path) -> Result<SqlitePool, String> {
         .await
         .map_err(|e| format!("اتصال به پایگاه‌داده SQLite ناموفق بود: {e}"))?;
 
+    // نسخه اسکیمای فعلی روی دیسک؛ پایگاه‌داده قدیمی پیش از هر تغییر بکاپ می‌گیرد.
+    let current_version: i32 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| format!("خواندن نسخه اسکیمای پایگاه‌داده ناموفق بود: {e}"))?;
+    if db_existed && current_version < SCHEMA_VERSION {
+        backup::backup_before_migration(
+            app_data_dir,
+            &pool,
+            &db_file,
+            current_version,
+            SCHEMA_VERSION,
+        )
+        .await
+        .inspect_err(|_| {
+            // خطای بکاپ باید مانع Migration شود؛ pool بسته می‌شود تا فایل قفل نماند.
+        })?;
+    }
+
     sqlx::raw_sql(include_str!("migrations/001_init.sql"))
         .execute(&pool)
         .await
@@ -46,6 +94,11 @@ pub async fn init(app_data_dir: &Path) -> Result<SqlitePool, String> {
         .map_err(|e| format!("ساخت جدول‌های فیلم‌۲مدیا ناموفق بود: {e}"))?;
 
     migrate_path_indexes(&pool).await?;
+
+    if opts.simulate_migration_failure {
+        // شبیه‌سازی شکست وسط Migration: نسخه اسکیما ثبت نمی‌شود و بکاپ دست‌نخورده می‌ماند.
+        return Err("شبیه‌سازی شکست Migration (فقط تست)".to_string());
+    }
 
     // پوشه‌های خام/Inbox برای اسکن خودکار هنگام اجرای برنامه.
     sqlx::raw_sql(
@@ -87,6 +140,11 @@ pub async fn init(app_data_dir: &Path) -> Result<SqlitePool, String> {
     .execute(&pool)
     .await
     .map_err(|e| format!("ساخت جدول‌های افزونه ناموفق بود: {e}"))?;
+
+    sqlx::raw_sql(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))
+        .execute(&pool)
+        .await
+        .map_err(|e| format!("ثبت نسخه اسکیمای پایگاه‌داده ناموفق بود: {e}"))?;
 
     Ok(pool)
 }

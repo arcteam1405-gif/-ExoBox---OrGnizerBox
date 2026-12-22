@@ -7,6 +7,7 @@
 //! * وجود دو فایل ویدئویی به‌تنهایی سریال نمی‌سازد (فیلم + تریلر = فیلم).
 //! * فایل‌های `.part` نادیده گرفته می‌شوند.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -260,6 +261,73 @@ pub fn scan_movie_impl(path: &Path) -> Result<ScanResult, String> {
 }
 
 pub fn scan_folder_impl(root: &Path) -> Result<ScanResult, String> {
+    scan_folder_core(root, &HashMap::new())
+}
+
+/// اسکن پوشه با Probe واقعی FFprobe و کش پایدار SQLite. Probeها هم‌زمان آغاز
+/// می‌شوند و Semaphore داخلی هم‌زمانی را محدود می‌کند. فایل بدون تغییر در اسکن
+/// بعدی دوباره Probe نمی‌شود.
+pub async fn scan_folder_cached(
+    root: &Path,
+    pool: &sqlx::SqlitePool,
+) -> Result<ScanResult, String> {
+    let metadata = std::fs::metadata(root)
+        .map_err(|error| format!("دسترسی به پوشه ناموفق بود: {error}"))?;
+    if !metadata.is_dir() {
+        return Err("مسیر انتخاب‌شده یک پوشه نیست.".to_string());
+    }
+    let mut jobs = tokio::task::JoinSet::new();
+    for entry in jwalk::WalkDir::new(root).into_iter().flatten() {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let file_name = file_name_of(&path);
+        if !is_video_file(&file_name) || file_name.to_lowercase().ends_with(".part") {
+            continue;
+        }
+        let relative_path = path
+            .strip_prefix(root)
+            .unwrap_or(path.as_path())
+            .to_path_buf()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let pool = pool.clone();
+        jobs.spawn(async move {
+            let result = crate::commands::probe_cache::probe_cached(&pool, &path).await;
+            (relative_path, result)
+        });
+    }
+    let mut probes: HashMap<String, ProbeSummary> = HashMap::new();
+    while let Some(joined) = jobs.join_next().await {
+        if let Ok((relative_path, Ok((info, _)))) = joined {
+            if !info.failed {
+                probes.insert(relative_path, info.summary());
+            }
+        }
+    }
+    scan_folder_core(root, &probes)
+}
+
+/// اسکن مسیر (فایل یا پوشه) با Probe و کش؛ برای فایل تکی هم Probe می‌شود.
+pub async fn scan_path_cached(
+    path: &Path,
+    pool: &sqlx::SqlitePool,
+) -> Result<ScanResult, String> {
+    let metadata = std::fs::metadata(path)
+        .map_err(|error| format!("مسیر انتخاب‌شده در دسترس نیست: {error}"))?;
+    if metadata.is_dir() {
+        scan_folder_cached(path, pool).await
+    } else {
+        let _ = crate::commands::probe_cache::probe_cached(pool, path).await;
+        scan_movie_impl(path)
+    }
+}
+
+fn scan_folder_core(
+    root: &Path,
+    probes: &HashMap<String, ProbeSummary>,
+) -> Result<ScanResult, String> {
     let metadata = std::fs::metadata(root)
         .map_err(|error| format!("دسترسی به پوشه ناموفق بود: {error}"))?;
     if !metadata.is_dir() {
@@ -339,15 +407,6 @@ pub fn scan_folder_impl(root: &Path) -> Result<ScanResult, String> {
         || root_has_episode_marker
         || (root_numbered >= 2 && root_content.len() >= 2);
 
-    let probe = ProbeSummary {
-        duration_secs: None,
-        has_video_stream: true,
-        has_audio_stream: false,
-        width: None,
-        height: None,
-        failed: false,
-    };
-
     let mut files: Vec<ScannedFile> = Vec::new();
     let mut trailer_files: Vec<String> = Vec::new();
     let mut main_files: Vec<ScannedFile> = Vec::new();
@@ -367,13 +426,22 @@ pub fn scan_folder_impl(root: &Path) -> Result<ScanResult, String> {
         } else {
             root_series_context
         };
+        let probed = probes.get(&raw.relative_path).filter(|p| !p.failed);
+        let probe = probed.cloned().unwrap_or(ProbeSummary {
+            duration_secs: None,
+            has_video_stream: true,
+            has_audio_stream: false,
+            width: None,
+            height: None,
+            failed: false,
+        });
         let ctx = RoleContext {
             series_context,
             work_identity_known: true,
             allow_short_feature: is_animation,
             source_confirmed_trailer: false,
             manual_role: None,
-            probe_available: false,
+            probe_available: probed.is_some(),
         };
         let decision = classify(&raw.file_name, raw.size, &probe, &ctx);
         let scanned = ScannedFile {
