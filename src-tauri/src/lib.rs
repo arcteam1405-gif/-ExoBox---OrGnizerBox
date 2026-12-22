@@ -184,6 +184,15 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
                         report.leftover_temp_files.len()
                     );
                 }
+                let pool = engine_for_start.pool().clone();
+                if let Err(error) = commands::transfer_queue::revalidate_recovered_jobs(
+                    &pool,
+                    &engine_for_start,
+                )
+                .await
+                {
+                    eprintln!("[transfer-queue] recovered job revalidation failed: {error}");
+                }
             }
             Err(error) => eprintln!("[transfer-queue] recovery failed: {error}"),
         }
@@ -346,6 +355,7 @@ pub fn run() {
             commands::transfer_queue::retry_failed_transfer_files,
             commands::transfer_queue::clear_completed_transfer_jobs,
             commands::transfer_queue::set_transfer_job_priority,
+            commands::transfer_queue::open_transfer_destination,
             commands::drives::save_drive_config,
             commands::drives::delete_drive,
             commands::drives::compute_routing_plan,

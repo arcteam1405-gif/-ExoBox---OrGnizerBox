@@ -4,6 +4,7 @@ import {
   ArrowUp,
   CheckCircle2,
   FileWarning,
+  FolderOpen,
   Pause,
   Play,
   RefreshCw,
@@ -16,6 +17,7 @@ import {
   cancelTransferJob,
   clearCompletedTransferJobs,
   listTransferJobs,
+  openTransferDestination,
   pauseTransferJob,
   pauseTransferQueue,
   resumeTransferJob,
@@ -365,6 +367,19 @@ export function TransferQueuePanel({ refreshSignal, onJobCompleted }: TransferQu
                         <CheckCircle2 className="h-3 w-3" />تأییدشده
                       </span>
                     ) : null}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() =>
+                        runAction(
+                          job.id,
+                          () => openTransferDestination(job.id),
+                          'پوشه مقصد باز شد'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[10.5px] text-white/85 hover:bg-white/[0.1] disabled:opacity-40"
+                      title="باز کردن پوشه مقصد در فایل‌منیجر"
+                    ><FolderOpen className="h-3 w-3" />Open Destination</button>
                   </div>
                 </div>
 

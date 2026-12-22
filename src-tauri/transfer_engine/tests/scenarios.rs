@@ -728,8 +728,11 @@ async fn test09_destination_disconnect_isolated() {
         .enqueue(request(&source_fail, &dest_root.join("A"), &dest_root, "disconnect", "copy_only", "disk-a"))
         .await
         .unwrap();
+    // کلید مقصد دوم عمداً همان disk-a است تا کار اول قطعاً پیش از کار دوم
+    // اجرا شود و خطای یک‌باره تزریقی به کار دوم نرسد؛ سپس موفقیت کار دوم
+    // نشان می‌دهد خطای کار اول صف را متوقف نکرده است.
     let job_ok = engine
-        .enqueue(request(&source_ok, &dest_root.join("B"), &dest_root, "other", "copy_only", "disk-b"))
+        .enqueue(request(&source_ok, &dest_root.join("B"), &dest_root, "other", "copy_only", "disk-a"))
         .await
         .unwrap();
     engine.start_queue().await.unwrap();
@@ -1217,6 +1220,174 @@ async fn enqueue_rejects_unsafe_destination() {
         .unwrap_err();
     assert!(err2.contains("خارج از ریشه"), "err={err2}");
     assert!(validate_destination(&source_dir, &allowed.join("ok"), &allowed).is_ok());
+}
+
+// ---------------------------------------------------------------------------
+// ۱۵. آزادسازی رزرو در شکست/لغو و پاک‌سازی رزروهای پایانی در بازیابی
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test15_reservation_released_on_failure_and_recover_cleanup() {
+    let config = EngineConfig {
+        fault: Some(FaultMode {
+            after_bytes: 512 * 1024,
+            message: "قطع آزمایشی برای آزمون آزادسازی رزرو".to_string(),
+        }),
+        ..fast_config()
+    };
+    let (_dir, engine) = new_engine("t15", config).await;
+    engine.set_finalizer(ok_finalizer());
+    let root = TempDir::new("t15-files");
+    let source = root.path().join("Reserve Movie.mkv");
+    let dest_root = root.path().join("dest");
+    std::fs::create_dir_all(&dest_root).unwrap();
+    make_file(&source, 2 * 1024 * 1024, 151);
+    let job_id = engine
+        .enqueue(request(&source, &dest_root.join("A"), &dest_root, "reserve", "copy_only", "disk-a"))
+        .await
+        .unwrap();
+    let reserved: String = sqlx::query_scalar(
+        "SELECT state FROM storage_reservations WHERE job_id=?",
+    )
+    .bind(&job_id)
+    .fetch_one(engine.pool())
+    .await
+    .unwrap();
+    assert_eq!(reserved, "reserved");
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "failed", "error={}", view.error);
+    let released: String = sqlx::query_scalar(
+        "SELECT state FROM storage_reservations WHERE job_id=?",
+    )
+    .bind(&job_id)
+    .fetch_one(engine.pool())
+    .await
+    .unwrap();
+    assert_eq!(released, "released", "رزرو کار ناموفق باید آزاد شود");
+
+    // شبیه‌سازی رزرو جاافتاده پس از قطع: بازیابی باید رزرو کار پایانی را آزاد کند.
+    sqlx::query("UPDATE storage_reservations SET state='reserved' WHERE job_id=?")
+        .bind(&job_id)
+        .execute(engine.pool())
+        .await
+        .unwrap();
+    let report = engine.recover().await.unwrap();
+    let _ = report;
+    let cleaned: String = sqlx::query_scalar(
+        "SELECT state FROM storage_reservations WHERE job_id=?",
+    )
+    .bind(&job_id)
+    .fetch_one(engine.pool())
+    .await
+    .unwrap();
+    assert_eq!(cleaned, "released", "رزرو کار پایانی باید در بازیابی آزاد شود");
+
+    // لغو کار در انتظار هم رزرو را آزاد می‌کند.
+    engine.start_queue().await.unwrap();
+    let job2 = engine
+        .enqueue(request(&source, &dest_root.join("B"), &dest_root, "cancel-res", "copy_only", "disk-a"))
+        .await
+        .unwrap();
+    engine.pause_queue().await.unwrap();
+    engine.cancel_job(&job2).await.unwrap();
+    let cancel_state: String = sqlx::query_scalar(
+        "SELECT state FROM storage_reservations WHERE job_id=?",
+    )
+    .bind(&job2)
+    .fetch_one(engine.pool())
+    .await
+    .unwrap();
+    assert_eq!(cancel_state, "released", "رزرو کار لغوشده باید آزاد شود");
+}
+
+// ---------------------------------------------------------------------------
+// ۱۶. تغییر محتوای مبدأ در زمان توقف: ادامه نباید پیشوند قدیمی را با محتوای جدید بدوزد
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test16_resume_after_source_changed_keeps_old_temp_and_copies_fresh() {
+    let config = EngineConfig {
+        throttle_bytes_per_second: Some(4 * 1024 * 1024),
+        progress_db_interval_ms: 30,
+        ..fast_config()
+    };
+    let (_dir, engine) = new_engine("t16", config).await;
+    engine.set_finalizer(ok_finalizer());
+    let root = TempDir::new("t16-files");
+    let source = root.path().join("Changed Source.mkv");
+    let dest_root = root.path().join("dest");
+    std::fs::create_dir_all(&dest_root).unwrap();
+    let size = 4 * 1024 * 1024;
+    make_file(&source, size, 161);
+
+    let job_id = engine
+        .enqueue(request(&source, &dest_root.join("Changed"), &dest_root, "changed", "copy_only", "disk-a"))
+        .await
+        .unwrap();
+    engine.start_queue().await.unwrap();
+    engine.start();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let view = engine.get_job(&job_id).await.unwrap();
+        if view.percent >= 20.0 {
+            engine.pause_job(&job_id).await.unwrap();
+            break;
+        }
+        if Instant::now() > deadline {
+            panic!("نرسیدن به ۲۰ درصد");
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let view = engine.get_job(&job_id).await.unwrap();
+        if view.state == "paused" {
+            break;
+        }
+        if Instant::now() > deadline {
+            panic!("کار متوقف نشد: {} {}", view.state, view.message);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let old_temp: String = sqlx::query_scalar(
+        "SELECT temp_path FROM transfer_files WHERE job_id=? ORDER BY id ASC LIMIT 1",
+    )
+    .bind(&job_id)
+    .fetch_one(engine.pool())
+    .await
+    .unwrap();
+    assert!(!old_temp.is_empty() && Path::new(&old_temp).is_file());
+
+    // محتوای مبدأ با همان اندازه ولی متفاوت می‌شود.
+    let new_sha = make_file(&source, size, 199);
+    engine.set_throttle(None);
+    engine.resume_job(&job_id).await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "completed", "error={}", view.error);
+    let dest = dest_root.join("Changed/Changed Source.mkv");
+    assert_eq!(sha256_file(&dest), new_sha, "مقصد باید با محتوای تازه مبدأ یکی باشد");
+    assert_eq!(sha256_file(&source), new_sha);
+    assert!(Path::new(&old_temp).is_file(), "فایل موقت قدیمی مشکوک باید حفظ شود");
+    let parts: Vec<_> = std::fs::read_dir(dest.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
+        .collect();
+    assert_eq!(parts.len(), 1, "فقط فایل موقت قدیمی باید باقی بماند");
+    engine.shutdown();
+    print_metric(
+        "16_source_changed_resume",
+        size as u64,
+        &new_sha,
+        Duration::from_millis(0),
+        1,
+        0,
+        "intact (new content)",
+        "verified; old temp kept",
+    );
 }
 
 // ---------------------------------------------------------------------------

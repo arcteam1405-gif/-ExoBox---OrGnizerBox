@@ -763,6 +763,11 @@ export async function clearCompletedTransferJobs(): Promise<number> {
   return invokeCommand<number>('clear_completed_transfer_jobs');
 }
 
+export async function openTransferDestination(jobId: string): Promise<void> {
+  requireDesktopTransfer();
+  await invokeCommand<void>('open_transfer_destination', { jobId });
+}
+
 export async function setTransferJobPriority(
   jobId: string,
   priority: number

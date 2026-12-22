@@ -562,6 +562,10 @@ impl TransferEngine {
             }
         }
 
+        // تطبیق رزروها با وضعیت واقعی کارها: رزرو کارهای پایانی‌یافته آزاد و
+        // رزرو کارهای فعال/متوقف که به اشتباه آزاد شده‌اند دوباره فعال می‌شود.
+        release_terminal_reservations(&self.inner.pool, now).await?;
+
         // فایل‌های موقت بی‌صاحب در پوشه مقصد و ریشه مجاز کارهای ناتمام شناسایی
         // می‌شوند (بدون حذف).
         let roots: Vec<String> = sqlx::query_scalar(
@@ -1320,6 +1324,7 @@ async fn run_job(inner: Arc<Inner>, job_id: String) {
         .bind(&job_id)
         .execute(&inner.pool)
         .await;
+        let _ = release_reservation(&inner.pool, &job_id).await;
     }
     finish_task(&inner, &job_id, &ctl).await;
 }
@@ -1472,6 +1477,7 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, ctl: &Arc<JobCtl>) -> Res
         .execute(&inner.pool)
         .await
         .map_err(db_err)?;
+        let _ = release_reservation(&inner.pool, job_id).await;
         emit_progress(inner, job_id).await;
         return Ok(());
     }
@@ -1558,6 +1564,7 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, ctl: &Arc<JobCtl>) -> Res
                 .execute(&inner.pool)
                 .await
                 .map_err(db_err)?;
+                let _ = release_reservation(&inner.pool, job_id).await;
                 emit_progress(inner, job_id).await;
                 return Ok(());
             }
@@ -1568,9 +1575,8 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, ctl: &Arc<JobCtl>) -> Res
     if job.mode == "move" && finalized_now {
         for file in files_after.iter().filter(|f| f.state == "done") {
             if let Some(request) = controls_requested(ctl) {
-                if request == "pause" {
-                    return pause_or_stop(inner, &job, "pause").await;
-                }
+                // در مرحله حذف مبدأ، Cancel/Skip هم باید فوراً جلوی حذف بیشتر را بگیرد.
+                return pause_or_stop(inner, &job, request).await;
             }
             if let Err(error) = delete_verified_source(inner, file).await {
                 let message = format!("ثبت نهایی انجام شد اما حذف مبدأ کامل نشد: {error}");
@@ -1585,6 +1591,7 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, ctl: &Arc<JobCtl>) -> Res
                 .execute(&inner.pool)
                 .await
                 .map_err(db_err)?;
+                let _ = release_reservation(&inner.pool, job_id).await;
                 emit_progress(inner, job_id).await;
                 return Ok(());
             }
@@ -2001,6 +2008,18 @@ async fn process_pending_file(
         temp = new_temp_path(&destination);
         offset = 0;
     }
+    // اعتبارسنجی فایل موقت پیش از ادامه: اگر پیشوند فایل موقت با پیشوند
+    // فایل مبدأ فعلی یکسان نباشد (تغییر محتوای مبدأ)، هرگز به آن افزوده
+    // نمی‌شود؛ فایل موقت قبلی برای بازبینی حفظ و از فایل موقت تازه شروع می‌شود.
+    if offset > 0 {
+        match prefix_matches(&source, &temp, offset).await {
+            Ok(true) => {}
+            _ => {
+                temp = new_temp_path(&destination);
+                offset = 0;
+            }
+        }
+    }
     let temp_text = temp.to_string_lossy().to_string();
 
     // ثبت فایل موقت و وضعیت در حال کپی برای بازیابی آینده.
@@ -2415,6 +2434,72 @@ async fn sha256_file(path: &Path) -> Result<(String, u64), String> {
 // ---------------------------------------------------------------------------
 // کمک‌تابع‌های پایگاه‌داده
 // ---------------------------------------------------------------------------
+
+async fn release_reservation(pool: &SqlitePool, job_id: &str) -> Result<(), String> {
+    sqlx::query("UPDATE storage_reservations SET state='released', updated_at=? WHERE job_id=? AND state='reserved'")
+        .bind(now_millis())
+        .bind(job_id)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+    Ok(())
+}
+
+/// رزرو کارهای تمام‌شده را آزاد و رزرو کارهای فعال را دوباره فعال می‌کند.
+async fn release_terminal_reservations(pool: &SqlitePool, now: i64) -> Result<(), String> {
+    sqlx::query(
+        "UPDATE storage_reservations SET state='released', updated_at=?
+         WHERE state='reserved' AND job_id IN (
+             SELECT id FROM transfer_jobs WHERE state IN ('completed','failed','cancelled','skipped')
+         )",
+    )
+    .bind(now)
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+    sqlx::query(
+        "UPDATE storage_reservations
+         SET state='reserved', updated_at=?,
+             reserved_bytes=(SELECT total_bytes FROM transfer_jobs WHERE id=storage_reservations.job_id)
+         WHERE state <> 'reserved' AND job_id IN (
+             SELECT id FROM transfer_jobs WHERE state IN ('queued','running','paused','finalizing')
+         )",
+    )
+    .bind(now)
+    .execute(pool)
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+/// مقایسه پیشوند `len` بایت از دو فایل با مقایسه جریانی (بدون بارگذاری کامل).
+async fn prefix_matches(first: &Path, second: &Path, len: u64) -> Result<bool, String> {
+    let mut a = tokio::fs::File::open(first)
+        .await
+        .map_err(|e| format!("باز کردن فایل مبدأ برای بررسی پیشوند ناموفق بود: {e}"))?;
+    let mut b = tokio::fs::File::open(second)
+        .await
+        .map_err(|e| format!("باز کردن فایل موقت برای بررسی پیشوند ناموفق بود: {e}"))?;
+    let mut left = len;
+    let mut buf_a = vec![0u8; READ_CHUNK];
+    let mut buf_b = vec![0u8; READ_CHUNK];
+    while left > 0 {
+        let want = left.min(READ_CHUNK as u64) as usize;
+        let read_a = a
+            .read(&mut buf_a[..want])
+            .await
+            .map_err(|e| format!("خواندن پیشوند مبدأ ناموفق بود: {e}"))?;
+        let read_b = b
+            .read(&mut buf_b[..want])
+            .await
+            .map_err(|e| format!("خواندن پیشوند فایل موقت ناموفق بود: {e}"))?;
+        if read_a != read_b || read_a == 0 || buf_a[..read_a] != buf_b[..read_b] {
+            return Ok(false);
+        }
+        left -= read_a as u64;
+    }
+    Ok(true)
+}
 
 fn db_err(error: sqlx::Error) -> String {
     format!("خطای پایگاه‌داده: {error}")

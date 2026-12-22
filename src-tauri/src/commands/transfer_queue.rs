@@ -1,10 +1,12 @@
 //! فرمان‌های Tauri صف واقعی انتقال — لایه نازک روی `transfer_engine`.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use tauri::State;
 use transfer_engine::{EnqueueRequest, JobView};
 
+use crate::commands::disk_identity;
 use crate::commands::drives::{
     build_plan_for_drive, list_drives_inner, real_volume_space, reserved_by_volume,
     safety_margin_bytes, volume_key_for,
@@ -13,7 +15,25 @@ use crate::commands::mover::resolve_transfer_source;
 use crate::fsutil::{human_bytes, strip_trailing_separators};
 use crate::state::{db_error, AppState};
 
-/// افزودن یک کار انتقال واقعی به صف (پس از اعتبارسنجی مسیر، مقصد و فضا).
+static ENQUEUE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+/// کلید دیسک فیزیکی از هویت واقعی Volume (چند دیسک فیزیکی با هم).
+fn physical_disk_key_for(path: &Path) -> String {
+    let snap = disk_identity::probe_root(path);
+    if !snap.physical_disks.is_empty() {
+        let mut disks = snap.physical_disks.clone();
+        disks.sort_unstable();
+        disks.dedup();
+        return disks
+            .iter()
+            .map(|d| d.to_string())
+            .collect::<Vec<_>>()
+            .join("-");
+    }
+    transfer_engine::physical_disk_key(path)
+}
+
+/// افزودن یک کار انتقال واقعی به صف (پس از اعتبارسنجی مسیر، مقصد، هویت هارد و فضا).
 #[tauri::command]
 pub async fn enqueue_transfer_job(
     state: State<'_, AppState>,
@@ -23,6 +43,11 @@ pub async fn enqueue_transfer_job(
     source_path: Option<String>,
     priority: Option<i64>,
 ) -> Result<JobView, String> {
+    // رزرو/بررسی فضا و ثبت کار باید سریال باشد تا دو درخواست هم‌زمان
+    // نتوانند یک فضای آزاد را دو بار رزرو کنند.
+    let lock = ENQUEUE_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _guard = lock.lock().await;
+
     let item = crate::commands::media::load_item(&state.pool, &media_id).await?;
     let drives = list_drives_inner(&state.pool).await?;
     let drive = drives
@@ -61,9 +86,41 @@ pub async fn enqueue_transfer_job(
         );
     }
 
+    // بررسی هویت هارد: اگر برای این هارد Volume GUID ثبت شده و هارد دیگری
+    // روی همان مسیر نشسته باشد، انتقال پیش از هر نوشتن متوقف می‌شود.
+    let allowed_path = Path::new(&allowed_root);
+    if allowed_path.exists() {
+        let recorded_raw: Option<String> = sqlx::query_scalar(
+            "SELECT volume_guid FROM storage_drives WHERE id = ?",
+        )
+        .bind(&drive.id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(db_error)?
+        .flatten();
+        let recorded_guid = recorded_raw
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let Some(recorded_guid) = recorded_guid {
+            let snap = disk_identity::probe_root(allowed_path);
+            if let Some(current_guid) = snap.volume_guid.as_deref() {
+                let same = recorded_guid
+                    .trim_start_matches("vol:")
+                    .trim_matches('\\')
+                    .eq_ignore_ascii_case(current_guid.trim_matches('\\'));
+                if !same {
+                    return Err(format!(
+                        "هارد دیگری جایگزین هارد ثبت‌شده شده است (هویت ثبت‌شده «{recorded_guid}» با هویت فعلی «{current_guid}» یکی نیست)؛ انتقال متوقف شد."
+                    ));
+                }
+            }
+        }
+    }
+
     // اعتبارسنجی ظرفیت با رزروهای فعال همان Volume و حاشیه امن.
-    let volume_key = volume_key_for(Path::new(&drive.root_label));
-    if let Some((_capacity, free)) = real_volume_space(Path::new(&drive.root_label)) {
+    let volume_key = volume_key_for(allowed_path);
+    if let Some((_capacity, free)) = real_volume_space(allowed_path) {
         let reserved = reserved_by_volume(&state.pool).await?;
         let already_reserved = *reserved.get(&volume_key).unwrap_or(&0);
         let allocatable = free.saturating_sub(already_reserved);
@@ -79,8 +136,8 @@ pub async fn enqueue_transfer_job(
         }
     }
 
-    let disk_key = transfer_engine::physical_disk_key(&destination_root);
-    let source_disk_key = transfer_engine::physical_disk_key(&raw_source);
+    let disk_key = physical_disk_key_for(&destination_root);
+    let source_disk_key = physical_disk_key_for(&raw_source);
     let request = EnqueueRequest {
         media_id: media_id.clone(),
         title: item.title.clone(),
@@ -166,4 +223,95 @@ pub async fn set_transfer_job_priority(
     priority: i64,
 ) -> Result<(), String> {
     state.transfer.set_priority(&job_id, priority).await
+}
+
+/// باز کردن پوشه مقصد یک کار انتقال در فایل‌منیجر.
+#[tauri::command]
+pub async fn open_transfer_destination(
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<(), String> {
+    let job = state.transfer.get_job(&job_id).await?;
+    let target = PathBuf::from(&job.destination_root);
+    if !target.exists() {
+        return Err(format!(
+            "پوشه مقصد «{}» در دسترس نیست (هارد آفلاین است یا هنوز ساخته نشده).",
+            target.display()
+        ));
+    }
+    crate::commands::files::reveal_path(target.to_string_lossy().to_string())
+}
+
+/// پس از بازیابی، هویت هارد مقصد کارهای در انتظار/متوقف را دوباره بررسی می‌کند.
+/// اگر هارد جایگزین شده باشد، کار ناموفق می‌شود و رزروش آزاد می‌شود.
+pub async fn revalidate_recovered_jobs(
+    pool: &sqlx::SqlitePool,
+    engine: &transfer_engine::TransferEngine,
+) -> Result<u64, String> {
+    let rows = sqlx::query(
+        "SELECT id, drive_id, destination_root FROM transfer_jobs
+         WHERE state IN ('queued','paused')",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_error)?;
+    let mut blocked = 0u64;
+    for row in rows.iter() {
+        use sqlx::Row;
+        let id: String = row.try_get("id").unwrap_or_default();
+        let drive_id: String = row.try_get("drive_id").unwrap_or_default();
+        let destination_root: String = row.try_get("destination_root").unwrap_or_default();
+        let recorded: Option<String> = sqlx::query_scalar(
+            "SELECT volume_guid FROM storage_drives WHERE id = ?",
+        )
+        .bind(&drive_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_error)?
+        .flatten()
+        .map(|raw: String| raw.trim().to_string())
+        .filter(|raw| !raw.is_empty());
+        let Some(recorded_guid) = recorded else {
+            continue;
+        };
+        let path = Path::new(&destination_root);
+        if !path.exists() {
+            continue;
+        }
+        let snap = disk_identity::probe_root(path);
+        let Some(current_guid) = snap.volume_guid.as_deref() else {
+            continue;
+        };
+        let same = recorded_guid
+            .trim_start_matches("vol:")
+            .trim_matches('\\')
+            .eq_ignore_ascii_case(current_guid.trim_matches('\\'));
+        if !same {
+            let message = format!(
+                "هارد مقصد پس از بازیابی با هارد دیگری جایگزین شده است (ثبت‌شده «{recorded_guid}»، فعلی «{current_guid}»)؛ کار متوقف شد."
+            );
+            let now = transfer_engine::now_millis();
+            sqlx::query(
+                "UPDATE transfer_jobs SET state='failed', error=?, message=?, updated_at=?, finished_at=? WHERE id=?",
+            )
+            .bind(&message)
+            .bind(&message)
+            .bind(now)
+            .bind(now)
+            .bind(&id)
+            .execute(pool)
+            .await
+            .map_err(db_error)?;
+            let _ = sqlx::query(
+                "UPDATE storage_reservations SET state='released', updated_at=? WHERE job_id=? AND state='reserved'",
+            )
+            .bind(now)
+            .bind(&id)
+            .execute(pool)
+            .await;
+            blocked += 1;
+        }
+    }
+    let _ = engine;
+    Ok(blocked)
 }
