@@ -90,21 +90,31 @@
 
 - تست UI واقعی Organizer و تست‌های ۱ تا ۱۲ درخواست: **اجرا نشد** (GUI روی داده واقعی ~۸۰MB بی‌خطر نیست و سخت‌افزار واقعی در دسترس نیست).
 - تست نصب/بازگشت updater روی نصب یک‌بارمصرف: **انجام نشد** (نیاز به Administrator و نصب واقعی؛ فقط حالت `-InfoOnly` آزمایش شد).
-- بیلد دسکتاپ محلی: در حال اجرا هنگام نوشتن گزارش؛ نتیجه در پیام پایانی و در `STATE.md` خصوصی ثبت می‌شود.
+- بیلد دسکتاپ محلی روی پوشه هدف پیش‌فرض شکست خورد (`The process cannot access the file because it is being used by another process. (os error 32)` در اسکریپت ساخت `tauri_build`؛ برنامه در حال اجرای `cinematec-organizer.exe` مسیر `target\x86_64-pc-windows-gnu\release` را در اختیار داشت)؛ تکرار هم همان خطا را داد. بیلد در پوشه هدف جداگانه (`CARGO_TARGET_DIR=src-tauri\target-p2`) موفق شد (خروجی ۰).
 - CI گیت‌هاب پس از پوش باید توسط کاربر یا گردش‌کار بررسی شود.
 
 ## ۱۴. نتیجه بیلد ویندوز و نصاب
 
-گردش‌کار `.github/workflows/windows-release.yml` موجود است. وضعیت بیلد محلی این نشست پایین‌تر در پیوست گزارش ثبت شده است.
+بیلد محلی ویندوزی (GNU، NSIS+MSI) در پوشه هدف جداگانه موفق شد: `DESKTOP_BUILD3_EXIT=0`، زمان کامپایل `release` ۱۲ دقیقه و ۴۷ ثانیه. خروجی‌ها:
+
+| فایل | حجم (بایت) | SHA-256 |
+|---|---|---|
+| `src-tauri/target-p2/x86_64-pc-windows-gnu/release/cinematec-organizer.exe` | 16,765,440 | `ff7cb92b6911f7fddbffc24ee54947b2ce3b830c688f78a644ea006fe81a271b` |
+| `.../release/bundle/nsis/Cinematec Mac_1.2.0_x64-setup.exe` | 9,814,735 | `19dcc893bf6ba431be017bad4f2ef155069062712caefc0e4c41cef99ac16951` |
+| `.../release/bundle/msi/Cinematec Mac_1.2.0_x64_en-US.msi` | 11,235,328 | `19c32e28b464dbb276823ed1e2d1a702de4ecc41f4ed541737ee3475939641d2` |
+
+هش جدید با هش نسخه قبلی (کامیت `6c4252a`) متفاوت است چون کد برنامه تغییر کرده است؛ شماره نسخه همان `1.2.0` ماند.
+نصب واقعی نصاب انجام نشد. گردش‌کار `.github/workflows/windows-release.yml` برای انتشار خودکار وجود دارد.
 
 ## ۱۵. نتیجه تست updater
 
-`-InfoOnly` موفق. تست نصب و بازگشت انجام نشد.
+`-InfoOnly` موفق: نسخه ۱٫۲٫۰، ساخت ۷، کامیت `6c4252a`، انتشار `2026-12-23T17:32:41Z`. تست نصب واقعی و بازگشت انجام نشد.
 
 ## ۱۶. کامیت‌ها و پوش
 
-- کامیت‌های این نشست و وضعیت پوش در پیام پایانی و `STATE.md` خصوصی ثبت شده‌اند.
-- پوش با fast-forward روی `feature/storage-completion`؛ `main` تغییر نکرد؛ force push انجام نشد.
+- کامیت این نشست: `8542e11c8586dafdf9ed48059ac35d08bb48eb61` — `feat(organizer): add scan, batch identify, review and preview/execute workspace`
+- پوش با fast-forward به `origin/feature/storage-completion` انجام شد (قبل `6c4252a`، بعد `8542e11`).
+- `main` تغییر نکرد؛ force push انجام نشد.
 
 ## ۱۷. کارهای باقی‌مانده
 
