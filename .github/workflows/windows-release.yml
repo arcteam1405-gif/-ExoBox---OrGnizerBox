@@ -113,7 +113,29 @@ jobs:
         run: cargo test --manifest-path src-tauri/transfer_engine/Cargo.toml --locked --target x86_64-pc-windows-gnu
 
       - name: Main Tauri Rust check
-        run: cargo check --manifest-path src-tauri/Cargo.toml --locked --target x86_64-pc-windows-gnu
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-check.log'
+          cargo check --manifest-path src-tauri/Cargo.toml --locked --target x86_64-pc-windows-gnu 2>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $lines = @(Get-Content $log)
+            $reported = 0
+            for ($i = 0; $i -lt $lines.Count -and $reported -lt 30; $i++) {
+              if ($lines[$i] -match '^error(\[|:)') {
+                $parts = @($lines[$i])
+                for ($j = $i + 1; $j -lt [Math]::Min($i + 6, $lines.Count); $j++) {
+                  if ($lines[$j] -match '^\s*-->' -or $lines[$j] -match '^\s*\|') { $parts += $lines[$j] }
+                  if ($lines[$j] -match '^error(\[|:)') { break }
+                }
+                $msg = (($parts -join ' ') -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A')
+                if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+                Write-Host "::error title=Rust check::$msg"
+                $reported++
+              }
+            }
+            throw "cargo check failed with exit code $code"
+          }
 
       # Build from a drive without spaces: windres fails on paths with spaces.
       - name: Build Windows NSIS installer
