@@ -143,13 +143,26 @@ jobs:
         run: |
           subst X: "$env:GITHUB_WORKSPACE"
           if ($LASTEXITCODE -ne 0) { throw 'subst X: failed' }
+          $log = Join-Path $env:RUNNER_TEMP 'tauri-nsis-build.log'
+          $code = 1
           try {
             Set-Location X:\
-            npx tauri build --target x86_64-pc-windows-gnu --bundles nsis
-            if ($LASTEXITCODE -ne 0) { throw 'NSIS build failed' }
+            npx tauri build --target x86_64-pc-windows-gnu --bundles nsis 2>&1 | Tee-Object -FilePath $log
+            $code = $LASTEXITCODE
           } finally {
             Set-Location $env:GITHUB_WORKSPACE
             subst X: /D | Out-Null
+          }
+          if ($code -ne 0) {
+            $lines = @(Get-Content $log)
+            $picked = @($lines | Where-Object { $_ -match '(?i)(^error|error\[|error:|failed|panic|undefined reference|collect2|cannot find|not found|makensis|nsis|bundle)' } | Select-Object -Last 25)
+            $tail = @($lines | Select-Object -Last 20)
+            foreach ($line in @($picked + $tail | Select-Object -Unique)) {
+              $msg = (([string]$line) -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A')
+              if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
+              Write-Host "::error title=NSIS build::$msg"
+            }
+            throw "NSIS build failed with exit code $code"
           }
 
       # MSI is optional: it is published only when WiX generation succeeds.
