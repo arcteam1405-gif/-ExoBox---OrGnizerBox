@@ -406,6 +406,7 @@ name = "cinematec-organizer"
 version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
+ "exobox-transfer-engine",
  "jwalk",
  "regex",
  "reqwest 0.12.28",
@@ -993,6 +994,17 @@ checksum = "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93"
 dependencies = [
  "event-listener",
  "pin-project-lite",
+]
+
+[[package]]
+name = "exobox-transfer-engine"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sha2 0.10.9",
+ "sqlx",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
