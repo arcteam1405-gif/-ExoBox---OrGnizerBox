@@ -1,27 +1,59 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* EXOBOX design tokens — one central place for color, type, spacing, radius and elevation. */
 @layer base {
   :root {
-    --mac-canvas: #0b0c0f;
-    --mac-sidebar: rgba(20, 22, 27, 0.84);
-    --mac-surface: #15171c;
-    --mac-surface-elevated: #1c1f26;
-    --mac-border: rgba(255, 255, 255, 0.08);
-    --mac-border-strong: rgba(255, 255, 255, 0.14);
-    --mac-accent: #0a84ff;
-    --mac-accent-hover: #2492ff;
+    --bg: #11151e;
+    --surface: #191f2a;
+    --elevated: #202938;
+    --surface-hover: #263144;
+    --border: rgba(255, 255, 255, 0.075);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --accent: #2997d5;
+    --accent-hover: #3aa8e4;
+    --accent-soft: rgba(41, 151, 213, 0.14);
+    --text: #f1f4f8;
+    --text-secondary: #a0a9b8;
+    --text-muted: #6f7a8c;
+    --success: #5ac58a;
+    --warning: #e2b457;
+    --danger: #e27676;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 10px;
+    --space-page: 24px;
+    --header-height: 56px;
+    --sidebar-width: 244px;
+    --sidebar-collapsed: 68px;
+    --shadow-popover: 0 10px 30px rgba(0, 0, 0, 0.32);
+
+    /* Legacy tokens kept so older workspaces inherit the new palette. */
+    --mac-canvas: var(--bg);
+    --mac-sidebar: var(--surface);
+    --mac-surface: var(--surface);
+    --mac-surface-elevated: var(--elevated);
+    --mac-border: var(--border);
+    --mac-border-strong: var(--border-strong);
+    --mac-accent: var(--accent);
+    --mac-accent-hover: var(--accent-hover);
   }
 
   html {
     font-family: 'Vazirmatn', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     color-scheme: dark;
+    background: var(--bg);
   }
 
   body {
-    background-color: var(--mac-canvas);
-    color: #f3f4f6;
+    background-color: var(--bg);
+    color: var(--text);
     overflow-x: hidden;
+  }
+
+  ::selection {
+    background: rgba(41, 151, 213, 0.32);
+    color: #fff;
   }
 }
 
@@ -35,10 +67,124 @@
 }
 
 .mac-ease {
-  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
-/* Soft macOS dark scrollbar */
+/* Shared design-system primitives */
+.exo-surface {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.exo-elevated {
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.exo-input {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-size: 12.5px;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.exo-input::placeholder {
+  color: var(--text-muted);
+}
+
+.exo-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--elevated);
+}
+
+.exo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 7px 12px;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  white-space: nowrap;
+}
+
+.exo-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.exo-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.exo-btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #fff;
+}
+
+.exo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.exo-badge-accent {
+  color: #8fd0f4;
+  border-color: rgba(41, 151, 213, 0.32);
+  background: var(--accent-soft);
+}
+
+.exo-badge-success {
+  color: #86d6a8;
+  border-color: rgba(90, 197, 138, 0.28);
+  background: rgba(90, 197, 138, 0.1);
+}
+
+.exo-badge-warning {
+  color: #ecc77c;
+  border-color: rgba(226, 180, 87, 0.28);
+  background: rgba(226, 180, 87, 0.1);
+}
+
+.exo-badge-danger {
+  color: #ee9b9b;
+  border-color: rgba(226, 118, 118, 0.28);
+  background: rgba(226, 118, 118, 0.1);
+}
+
+.exo-section-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.exo-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+
+/* Soft dark scrollbar */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;

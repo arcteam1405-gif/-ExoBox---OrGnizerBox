@@ -356,12 +356,12 @@ export function ActorsWorkspace({
   const selectedWorks = selectedActor ? worksByActorId.get(selectedActor.id) || [] : [];
 
   return (
-    <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-12 gap-4 p-4 overflow-y-auto lg:overflow-hidden bg-[#0b0c0f]">
+    <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-12 gap-4 p-4 overflow-y-auto lg:overflow-hidden bg-[#11151e]">
       {/* RIGHT PANE: Actors Directory & Custom Sorting */}
       <section className="lg:col-span-5 flex flex-col min-h-[340px] lg:min-h-0 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#12141a]">
         <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3 bg-[#151820]">
           <div className="flex items-center gap-2 min-w-0">
-            <Users className="h-4 w-4 text-[#0a84ff] shrink-0" />
+            <Users className="h-4 w-4 text-[#2997d5] shrink-0" />
             <h2 className="text-[13.5px] font-semibold text-white truncate">فهرست بازیگران</h2>
             <span className="font-mono-num text-[11.5px] text-white/40">
               ({actors.length})
@@ -371,7 +371,7 @@ export function ActorsWorkspace({
           <button
             type="button"
             onClick={() => setAddingNew((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#0a84ff] px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 rounded-lg bg-[#2997d5] px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>افزودن بازیگر</span>
@@ -401,7 +401,7 @@ export function ActorsWorkspace({
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="نام فارسی (مثلاً: نوید محمدزاده)"
-                className="rounded-lg border border-white/[0.1] bg-[#111318] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                className="rounded-lg border border-white/[0.1] bg-[#191f2a] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
               />
               <input
                 type="text"
@@ -409,7 +409,7 @@ export function ActorsWorkspace({
                 value={newOriginalName}
                 onChange={(e) => setNewOriginalName(e.target.value)}
                 placeholder="English Name"
-                className="font-latin rounded-lg border border-white/[0.1] bg-[#111318] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                className="font-latin rounded-lg border border-white/[0.1] bg-[#191f2a] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
               />
             </div>
             <div className="flex items-center gap-2">
@@ -418,11 +418,11 @@ export function ActorsWorkspace({
                 value={newNationality}
                 onChange={(e) => setNewNationality(e.target.value)}
                 placeholder="ملیت / کشور (اختیاری)"
-                className="flex-1 rounded-lg border border-white/[0.1] bg-[#111318] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                className="flex-1 rounded-lg border border-white/[0.1] bg-[#191f2a] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 rounded-lg bg-[#0a84ff] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] whitespace-nowrap"
+                className="inline-flex items-center gap-1 rounded-lg bg-[#2997d5] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] whitespace-nowrap"
               >
                 <Check className="h-3.5 w-3.5" />
                 <span>ثبت</span>
@@ -440,7 +440,7 @@ export function ActorsWorkspace({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="جستجوی بازیگر یا ملیت..."
-              className="w-full rounded-lg border border-white/[0.09] bg-[#171920] py-1.5 pr-8 pl-7 text-[12px] text-white placeholder:text-white/35 focus:border-[#0a84ff] focus:outline-none"
+              className="w-full rounded-lg border border-white/[0.09] bg-[#191f2a] py-1.5 pr-8 pl-7 text-[12px] text-white placeholder:text-white/35 focus:border-[#2997d5] focus:outline-none"
             />
             {searchQuery ? (
               <button
@@ -456,7 +456,7 @@ export function ActorsWorkspace({
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as ActorSort)}
-            className="rounded-lg border border-white/[0.09] bg-[#171920] px-2.5 py-1.5 text-[12px] text-white/85 focus:border-[#0a84ff] focus:outline-none"
+            className="rounded-lg border border-white/[0.09] bg-[#191f2a] px-2.5 py-1.5 text-[12px] text-white/85 focus:border-[#2997d5] focus:outline-none"
           >
             <option value="custom">ترتیب دلخواه</option>
             <option value="works">بیشترین آثار</option>
@@ -472,7 +472,7 @@ export function ActorsWorkspace({
                 ? 'کلید TMDB_API_KEY تنظیم نشده است'
                 : 'جستجوی خودکار همه بازیگران بدون عکس در TMDB و گذاشتن عکس روی پروفایل'
             }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0a84ff]/40 bg-[#0a84ff]/15 px-2.5 py-1.5 text-[12px] font-medium text-[#8fc4ff] hover:bg-[#0a84ff]/25 disabled:opacity-40 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2997d5]/40 bg-[#2997d5]/15 px-2.5 py-1.5 text-[12px] font-medium text-[#8fc4ff] hover:bg-[#2997d5]/25 disabled:opacity-40 whitespace-nowrap"
           >
             {autoPhotoRunning ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -530,7 +530,7 @@ export function ActorsWorkspace({
                     }
                   }}
                   className={`flex items-center justify-between gap-3 px-4 py-2.5 cursor-pointer transition-colors ${
-                    isSelected ? 'bg-[#0a84ff]/16' : 'hover:bg-white/[0.04]'
+                    isSelected ? 'bg-[#2997d5]/16' : 'hover:bg-white/[0.04]'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -627,9 +627,9 @@ export function ActorsWorkspace({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[12px] font-medium text-white/85 hover:bg-white/[0.1] disabled:opacity-40 whitespace-nowrap"
                 >
                   {tmdbSearching ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0a84ff]" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2997d5]" />
                   ) : (
-                    <Sparkles className="h-3.5 w-3.5 text-[#0a84ff]" />
+                    <Sparkles className="h-3.5 w-3.5 text-[#2997d5]" />
                   )}
                   <span>تکمیل از TMDB</span>
                 </button>
@@ -637,7 +637,7 @@ export function ActorsWorkspace({
                 <button
                   type="button"
                   onClick={() => onFilterLibraryByActor(selectedActor.name)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] whitespace-nowrap"
                 >
                   <Filter className="h-3.5 w-3.5" />
                   <span>فیلتر آثار در آرشیو</span>
@@ -652,7 +652,7 @@ export function ActorsWorkspace({
               ) : null}
 
               {tmdbResults.length > 0 ? (
-                <div className="rounded-xl border border-white/[0.08] bg-[#16181f] divide-y divide-white/[0.06]">
+                <div className="rounded-xl border border-white/[0.08] bg-[#191f2a] divide-y divide-white/[0.06]">
                   <div className="flex items-center justify-between px-3.5 py-2">
                     <span className="text-[12px] font-medium text-white/80">
                       انتخاب شخص از TMDB:
@@ -696,7 +696,7 @@ export function ActorsWorkspace({
                         type="button"
                         disabled={tmdbApplyingId === p.tmdbPersonId}
                         onClick={() => handleApplyTmdbPerson(p.tmdbPersonId)}
-                        className="shrink-0 rounded-lg bg-[#0a84ff] px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-[#2492ff]"
+                        className="shrink-0 rounded-lg bg-[#2997d5] px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-[#3aa8e4]"
                       >
                         {tmdbApplyingId === p.tmdbPersonId ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -737,7 +737,7 @@ export function ActorsWorkspace({
                   <button
                     type="button"
                     onClick={() => photoInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 text-[11.5px] text-[#0a84ff] hover:underline"
+                    className="inline-flex items-center gap-1 text-[11.5px] text-[#2997d5] hover:underline"
                   >
                     <ImagePlus className="h-3 w-3" />
                     <span>آپلود تصویر</span>
@@ -751,7 +751,7 @@ export function ActorsWorkspace({
                       type="text"
                       value={selectedActor.name}
                       onChange={(e) => updateSelectedActor({ name: e.target.value })}
-                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -762,7 +762,7 @@ export function ActorsWorkspace({
                       value={selectedActor.originalName || ''}
                       onChange={(e) => updateSelectedActor({ originalName: e.target.value })}
                       placeholder="Actor Name"
-                      className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                      className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -772,7 +772,7 @@ export function ActorsWorkspace({
                       value={selectedActor.nationality || ''}
                       onChange={(e) => updateSelectedActor({ nationality: e.target.value })}
                       placeholder="مثلاً: آمریکا، ایران..."
-                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                     />
                   </div>
                   <div>
@@ -786,7 +786,7 @@ export function ActorsWorkspace({
                         updateSelectedActor({ photoUrl: e.target.value });
                       }}
                       placeholder="https://..."
-                      className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+                      className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -800,7 +800,7 @@ export function ActorsWorkspace({
                   value={selectedActor.bio}
                   onChange={(e) => updateSelectedActor({ bio: e.target.value })}
                   placeholder="بیوگرافی کوتاه یا نکات مرتب‌سازی درباره این بازیگر..."
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[12.5px] leading-relaxed text-white focus:border-[#0a84ff] focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[12.5px] leading-relaxed text-white focus:border-[#2997d5] focus:outline-none"
                 />
               </div>
 
@@ -814,7 +814,7 @@ export function ActorsWorkspace({
                     <button
                       type="button"
                       onClick={() => onFilterLibraryByActor(selectedActor.name)}
-                      className="text-[11.5px] text-[#0a84ff] hover:underline"
+                      className="text-[11.5px] text-[#2997d5] hover:underline"
                     >
                       نمایش همه در گرید اصلی
                     </button>
@@ -873,7 +873,7 @@ export function ActorsWorkspace({
                               </p>
                             </div>
                           </div>
-                          <span className="inline-flex items-center gap-1 text-[11.5px] text-[#0a84ff] shrink-0">
+                          <span className="inline-flex items-center gap-1 text-[11.5px] text-[#2997d5] shrink-0">
                             <Film className="h-3.5 w-3.5" />
                             <ExternalLink className="h-3 w-3" />
                           </span>

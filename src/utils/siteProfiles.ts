@@ -384,7 +384,7 @@ export function buildSanitizedPreviewHtml(
   style.textContent = `
     * { cursor: crosshair !important; }
     .__trainer-hover {
-      outline: 2px solid #0a84ff !important;
+      outline: 2px solid #2997d5 !important;
       outline-offset: 2px !important;
       background-color: rgba(10, 132, 255, 0.14) !important;
     }

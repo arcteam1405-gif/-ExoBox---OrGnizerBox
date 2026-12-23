@@ -630,13 +630,13 @@ export function DrivesWorkspace({
   };
 
   return (
-    <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-12 gap-4 p-4 overflow-y-auto lg:overflow-hidden bg-[#0b0c0f]">
+    <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-12 gap-4 p-4 overflow-y-auto lg:overflow-hidden bg-[#11151e]">
       {/* RIGHT PANE: Hard Drives Management */}
       <section className="lg:col-span-5 flex flex-col min-h-[340px] lg:min-h-0 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#12141a]">
         <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3 bg-[#151820]">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <HardDrive className="h-4 w-4 text-[#0a84ff] shrink-0" />
+              <HardDrive className="h-4 w-4 text-[#2997d5] shrink-0" />
               <h2 className="text-[13.5px] font-semibold text-white truncate">
                 هاردها و فضای ذخیره‌سازی
               </h2>
@@ -658,7 +658,7 @@ export function DrivesWorkspace({
           <button
             type="button"
             onClick={() => handleOpenDriveEditor()}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#0a84ff] px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 rounded-lg bg-[#2997d5] px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>افزودن هارد</span>
@@ -708,7 +708,7 @@ export function DrivesWorkspace({
                       setEditingDrive({ ...editingDrive, name: e.target.value })
                     }
                     placeholder="مثلاً: هارد ۳ · آرشیو انیمه"
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#111318] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#191f2a] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -725,7 +725,7 @@ export function DrivesWorkspace({
                     }
                     onBlur={(e) => void refreshDriveSpace(e.target.value)}
                     placeholder="D:\CinemaArchive"
-                    className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#111318] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#191f2a] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
                   {isDesktop() ? (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -782,7 +782,7 @@ export function DrivesWorkspace({
                               ),
                             })
                           }
-                          className="flex w-full items-center justify-between gap-2 rounded-md border border-white/[0.08] bg-[#111318] px-2 py-1 text-[11px] text-white/75 hover:border-[#0a84ff]/50"
+                          className="flex w-full items-center justify-between gap-2 rounded-md border border-white/[0.08] bg-[#191f2a] px-2 py-1 text-[11px] text-white/75 hover:border-[#2997d5]/50"
                         >
                           <span dir="ltr" className="font-latin truncate">
                             {disk.mountPoint || disk.name}
@@ -808,7 +808,7 @@ export function DrivesWorkspace({
                         capacityGB: Number(e.target.value) || 0,
                       })
                     }
-                    className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#111318] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#191f2a] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -824,7 +824,7 @@ export function DrivesWorkspace({
                         usedGB: Number(e.target.value) || 0,
                       })
                     }
-                    className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#111318] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#191f2a] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
                 </div>
               </div>
@@ -839,7 +839,7 @@ export function DrivesWorkspace({
                     return (
                       <label
                         key={opt.key}
-                        className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#111318] px-2.5 py-1.5 text-[11.5px] text-white/85 cursor-pointer"
+                        className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#191f2a] px-2.5 py-1.5 text-[11.5px] text-white/85 cursor-pointer"
                       >
                         <input
                           type="checkbox"
@@ -850,7 +850,7 @@ export function DrivesWorkspace({
                               : editingDrive.allowedCategories.filter((k) => k !== opt.key);
                             setEditingDrive({ ...editingDrive, allowedCategories: next });
                           }}
-                          className="accent-[#0a84ff]"
+                          className="accent-[#2997d5]"
                         />
                         <span>{opt.label}</span>
                       </label>
@@ -868,7 +868,7 @@ export function DrivesWorkspace({
                   value={countriesDraft}
                   onChange={(e) => setCountriesDraft(e.target.value)}
                   placeholder="مثلاً: ژاپن، کره جنوبی، ایران"
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#111318] px-3 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#191f2a] px-3 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
                 />
               </div>
 
@@ -881,7 +881,7 @@ export function DrivesWorkspace({
                   onChange={(e) =>
                     setEditingDrive({ ...editingDrive, pathTemplate: e.target.value })
                   }
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#111318] px-3 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#191f2a] px-3 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
                 >
                   {TEMPLATE_PRESETS.map((p) => (
                     <option key={p.value} value={p.value}>
@@ -901,7 +901,7 @@ export function DrivesWorkspace({
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff]"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4]"
                 >
                   <Check className="h-3.5 w-3.5" />
                   <span>ذخیره هارد</span>
@@ -975,7 +975,7 @@ export function DrivesWorkspace({
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                     <div
                       className={`h-full rounded-full transition-all ${
-                        pct > 90 ? 'bg-rose-500' : 'bg-[#0a84ff]'
+                        pct > 90 ? 'bg-rose-500' : 'bg-[#2997d5]'
                       }`}
                       style={{ width: `${pct}%` }}
                     />
@@ -1034,7 +1034,7 @@ export function DrivesWorkspace({
                     onClick={() => handleConnectDriveFolder(drive)}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[11.5px] text-white/85 hover:bg-white/[0.1] whitespace-nowrap shrink-0"
                   >
-                    <FolderOpen className="h-3.5 w-3.5 text-[#0a84ff]" />
+                    <FolderOpen className="h-3.5 w-3.5 text-[#2997d5]" />
                     <span>{isConnected ? 'تغییر پوشه هارد' : 'اتصال پوشه هارد'}</span>
                   </button>
                 </div>
@@ -1048,7 +1048,7 @@ export function DrivesWorkspace({
       <section className="lg:col-span-7 flex flex-col min-h-0 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#12141a]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3 bg-[#151820]">
           <div className="flex items-center gap-2 min-w-0">
-            <Wand2 className="h-4 w-4 text-[#0a84ff] shrink-0" />
+            <Wand2 className="h-4 w-4 text-[#2997d5] shrink-0" />
             <h2 className="text-[13.5px] font-semibold text-white truncate">
               مسیریابی و انتقال خودکار روی هاردها
             </h2>
@@ -1060,14 +1060,14 @@ export function DrivesWorkspace({
               onClick={() => setShowScriptPanel((v) => !v)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1.5 text-[12px] text-white/85 hover:bg-white/[0.1] whitespace-nowrap"
             >
-              <Terminal className="h-3.5 w-3.5 text-[#0a84ff]" />
+              <Terminal className="h-3.5 w-3.5 text-[#2997d5]" />
               <span>اسکریپت انتقال</span>
             </button>
 
             <button
               type="button"
               onClick={handleAutoOrganizeAllDrives}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] whitespace-nowrap"
             >
               <Wand2 className="h-3.5 w-3.5" />
               <span>مرتب‌سازی خودکار همه هاردها</span>
@@ -1112,7 +1112,7 @@ export function DrivesWorkspace({
 
         {/* Filter Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-2 bg-[#101217]">
-          <div className="flex items-center gap-1 rounded-lg bg-[#16181f] p-0.5 border border-white/[0.07]">
+          <div className="flex items-center gap-1 rounded-lg bg-[#191f2a] p-0.5 border border-white/[0.07]">
             {(
               [
                 { id: 'all', label: `همه (${plannedItems.length})` },
@@ -1177,7 +1177,7 @@ export function DrivesWorkspace({
                 onClick={() => setQueueFilter(tab.id)}
                 className={`rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
                   queueFilter === tab.id
-                    ? 'bg-[#282c36] text-white'
+                    ? 'bg-[#263144] text-white'
                     : 'text-white/50 hover:text-white/85'
                 }`}
               >
@@ -1192,7 +1192,7 @@ export function DrivesWorkspace({
               setRouteSort(event.target.value as 'default' | 'country' | 'title')
             }
             title="مرتب‌سازی صف مسیریابی"
-            className="rounded-lg border border-white/[0.08] bg-[#16181f] px-2 py-1 text-[11.5px] text-white/85 focus:border-[#0a84ff] focus:outline-none"
+            className="rounded-lg border border-white/[0.08] bg-[#191f2a] px-2 py-1 text-[11.5px] text-white/85 focus:border-[#2997d5] focus:outline-none"
           >
             <option value="default">ترتیب پیش‌فرض</option>
             <option value="country">کشور</option>
@@ -1216,7 +1216,7 @@ export function DrivesWorkspace({
                   onClick={() => setScriptFormat('powershell')}
                   className={`rounded-md px-2.5 py-1 text-[11.5px] font-medium ${
                     scriptFormat === 'powershell'
-                      ? 'bg-[#0a84ff] text-white'
+                      ? 'bg-[#2997d5] text-white'
                       : 'bg-white/[0.05] text-white/60 hover:text-white'
                   }`}
                 >
@@ -1227,7 +1227,7 @@ export function DrivesWorkspace({
                   onClick={() => setScriptFormat('bash')}
                   className={`rounded-md px-2.5 py-1 text-[11.5px] font-medium ${
                     scriptFormat === 'bash'
-                      ? 'bg-[#0a84ff] text-white'
+                      ? 'bg-[#2997d5] text-white'
                       : 'bg-white/[0.05] text-white/60 hover:text-white'
                   }`}
                 >
@@ -1349,7 +1349,7 @@ export function DrivesWorkspace({
                             targetFolderPath: nextPlan.fullDisplayPath,
                           });
                         }}
-                        className="rounded-lg border border-white/[0.1] bg-[#171920] px-2.5 py-1 text-[11.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="rounded-lg border border-white/[0.1] bg-[#191f2a] px-2.5 py-1 text-[11.5px] text-white focus:border-[#2997d5] focus:outline-none"
                       >
                         <option value="">هارد خودکار ({plan.drive?.name || 'نامشخص'})</option>
                         {drives.map((d) => (
@@ -1394,7 +1394,7 @@ export function DrivesWorkspace({
                   ) : null}
 
                   {/* Destination Path & Reason */}
-                  <div className="rounded-lg border border-white/[0.06] bg-[#16181f] px-3 py-2 space-y-1">
+                  <div className="rounded-lg border border-white/[0.06] bg-[#191f2a] px-3 py-2 space-y-1">
                     <div className="flex items-center justify-between gap-2 text-[11px] text-white/45">
                       <span>مسیر مقصد محاسبه‌شده:</span>
                       <span className="truncate">{plan.reason}</span>
@@ -1413,7 +1413,7 @@ export function DrivesWorkspace({
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                         <div
-                          className="h-full bg-[#0a84ff] transition-all"
+                          className="h-full bg-[#2997d5] transition-all"
                           style={{ width: `${transferProgress.pct}%` }}
                         />
                       </div>
@@ -1425,7 +1425,7 @@ export function DrivesWorkspace({
                     <div className="flex flex-wrap items-center gap-2 text-white/55">
                       {hasMediaMeta ? (
                         <span className="inline-flex items-center gap-1.5 text-white/75">
-                          <FileVideo className="h-3.5 w-3.5 text-[#0a84ff]" />
+                          <FileVideo className="h-3.5 w-3.5 text-[#2997d5]" />
                           <span className="truncate max-w-[230px]">
                             {item.mediaFiles?.primaryFileName || `${sessionFiles.length} فایل`}
                           </span>
@@ -1459,7 +1459,7 @@ export function DrivesWorkspace({
                               attachTargetItemIdRef.current = item.id;
                               void handleAttachNativeScan('folder');
                             }}
-                            className="rounded-md border border-[#0a84ff]/40 bg-[#0a84ff]/15 px-2 py-1 text-[11px] text-white hover:bg-[#0a84ff]/25"
+                            className="rounded-md border border-[#2997d5]/40 bg-[#2997d5]/15 px-2 py-1 text-[11px] text-white hover:bg-[#2997d5]/25"
                           >
                             انتخاب پوشه سریال
                           </button>
@@ -1505,7 +1505,7 @@ export function DrivesWorkspace({
                               true
                             )
                           }
-                          className="inline-flex items-center gap-1 rounded-md bg-[#0a84ff] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#2492ff] disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-md bg-[#2997d5] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#3aa8e4] disabled:opacity-40"
                         >
                           {isBusy ? (
                             <Loader2 className="h-3 w-3 animate-spin" />
@@ -1603,7 +1603,7 @@ export function DrivesWorkspace({
                                 setTransferProgress(null);
                               }
                             }}
-                            className="rounded-md border border-[#0a84ff]/35 bg-[#0a84ff]/10 px-2.5 py-1 text-[11px] text-[#60b0ff] hover:bg-[#0a84ff]/20 disabled:opacity-40"
+                            className="rounded-md border border-[#2997d5]/35 bg-[#2997d5]/10 px-2.5 py-1 text-[11px] text-[#60b0ff] hover:bg-[#2997d5]/20 disabled:opacity-40"
                             title="فقط قسمت‌های تازه را به همان پوشه فصل در هارد اضافه می‌کند"
                           >
                             {addingEpisodesId === item.id ? 'در حال افزودن...' : 'افزودن قسمت جدید'}

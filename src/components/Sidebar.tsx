@@ -79,11 +79,11 @@ export function Sidebar({
   ];
 
   return (
-    <aside className="flex h-full w-60 shrink-0 flex-col border-l border-white/[0.08] bg-[#13151a]/90 backdrop-blur-xl select-none">
+    <aside className="flex h-full w-60 shrink-0 flex-col border-l border-white/[0.08] bg-[#191f2a]/90 backdrop-blur-xl select-none">
       {/* Brand Header */}
       <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.06]">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/[0.07] border border-white/[0.08] text-[#0a84ff]">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/[0.07] border border-white/[0.08] text-[#2997d5]">
             <Clapperboard className="h-3.5 w-3.5" />
           </div>
           <span className="text-[14.5px] font-semibold tracking-tight text-white whitespace-nowrap truncate">
@@ -110,16 +110,16 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectWorkspaceMode('incomplete')}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${
+            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997d5] ${
               workspaceMode === 'incomplete'
-                ? 'bg-[#0a84ff]/18 text-white font-medium'
+                ? 'bg-[#2997d5]/18 text-white font-medium'
                 : 'text-white/75 hover:bg-white/[0.05] hover:text-white'
             }`}
           >
             <span className="flex items-center gap-2.5 min-w-0">
               <SlidersHorizontal
                 className={`h-4 w-4 shrink-0 ${
-                  workspaceMode === 'incomplete' ? 'text-[#0a84ff]' : 'text-amber-300/80'
+                  workspaceMode === 'incomplete' ? 'text-[#2997d5]' : 'text-amber-300/80'
                 }`}
               />
               <span className="truncate">مرتب‌سازی ناقص‌ها</span>
@@ -132,15 +132,15 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectWorkspaceMode('add')}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${
+            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997d5] ${
               workspaceMode === 'add'
-                ? 'bg-[#0a84ff]/18 text-white font-medium'
+                ? 'bg-[#2997d5]/18 text-white font-medium'
                 : 'text-white/75 hover:bg-white/[0.05] hover:text-white'
             }`}
           >
             <Plus
               className={`h-4 w-4 shrink-0 ${
-                workspaceMode === 'add' ? 'text-[#0a84ff]' : 'text-white/50'
+                workspaceMode === 'add' ? 'text-[#2997d5]' : 'text-white/50'
               }`}
             />
             <span className="truncate">افزودن عنوان جدید</span>
@@ -149,16 +149,16 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectWorkspaceMode('actors')}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${
+            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997d5] ${
               workspaceMode === 'actors'
-                ? 'bg-[#0a84ff]/18 text-white font-medium'
+                ? 'bg-[#2997d5]/18 text-white font-medium'
                 : 'text-white/75 hover:bg-white/[0.05] hover:text-white'
             }`}
           >
             <span className="flex items-center gap-2.5 min-w-0">
               <Users
                 className={`h-4 w-4 shrink-0 ${
-                  workspaceMode === 'actors' ? 'text-[#0a84ff]' : 'text-white/50'
+                  workspaceMode === 'actors' ? 'text-[#2997d5]' : 'text-white/50'
                 }`}
               />
               <span className="truncate">بازیگران و ترتیب</span>
@@ -169,16 +169,16 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectWorkspaceMode('drives')}
-            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${
+            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997d5] ${
               workspaceMode === 'drives'
-                ? 'bg-[#0a84ff]/18 text-white font-medium'
+                ? 'bg-[#2997d5]/18 text-white font-medium'
                 : 'text-white/75 hover:bg-white/[0.05] hover:text-white'
             }`}
           >
             <span className="flex items-center gap-2.5 min-w-0">
               <HardDrive
                 className={`h-4 w-4 shrink-0 ${
-                  workspaceMode === 'drives' ? 'text-[#0a84ff]' : 'text-white/50'
+                  workspaceMode === 'drives' ? 'text-[#2997d5]' : 'text-white/50'
                 }`}
               />
               <span className="truncate">هاردها و انتقال</span>
@@ -189,15 +189,15 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectWorkspaceMode('verify')}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${
+            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997d5] ${
               workspaceMode === 'verify'
-                ? 'bg-[#0a84ff]/18 text-white font-medium'
+                ? 'bg-[#2997d5]/18 text-white font-medium'
                 : 'text-white/75 hover:bg-white/[0.05] hover:text-white'
             }`}
           >
             <BadgeCheck
               className={`h-4 w-4 shrink-0 ${
-                workspaceMode === 'verify' ? 'text-[#0a84ff]' : 'text-white/50'
+                workspaceMode === 'verify' ? 'text-[#2997d5]' : 'text-white/50'
               }`}
             />
             <span className="truncate">اعتبارسنجی متادیتا</span>
@@ -206,15 +206,15 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectWorkspaceMode('inbox')}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${
+            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997d5] ${
               workspaceMode === 'inbox'
-                ? 'bg-[#0a84ff]/18 text-white font-medium'
+                ? 'bg-[#2997d5]/18 text-white font-medium'
                 : 'text-white/75 hover:bg-white/[0.05] hover:text-white'
             }`}
           >
                         <Inbox
                 className={`h-4 w-4 shrink-0 ${
-                  workspaceMode === 'inbox' ? 'text-[#0a84ff]' : 'text-white/50'
+                  workspaceMode === 'inbox' ? 'text-[#2997d5]' : 'text-white/50'
                 }`}
               />
               <span className="truncate">پوشه‌های خام</span>
@@ -223,15 +223,15 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onSelectWorkspaceMode('f2m')}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${
+            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997d5] ${
               workspaceMode === 'f2m'
-                ? 'bg-[#0a84ff]/18 text-white font-medium'
+                ? 'bg-[#2997d5]/18 text-white font-medium'
                 : 'text-white/75 hover:bg-white/[0.05] hover:text-white'
             }`}
           >
             <CloudDownload
               className={`h-4 w-4 shrink-0 ${
-                workspaceMode === 'f2m' ? 'text-[#0a84ff]' : 'text-white/50'
+                workspaceMode === 'f2m' ? 'text-[#2997d5]' : 'text-white/50'
               }`}
             />
             <span className="truncate">کاتالوگ فیلم‌۲مدیا و زردفیلم</span>
@@ -254,16 +254,16 @@ export function Sidebar({
                     onSelectGenre(null);
                     onSelectFilter(item.id);
                   }}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997d5] ${
                     isActive
-                      ? 'bg-[#0a84ff]/18 text-white font-medium'
+                      ? 'bg-[#2997d5]/18 text-white font-medium'
                       : 'text-white/70 hover:bg-white/[0.05] hover:text-white'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Icon
                       className={`h-4 w-4 shrink-0 ${
-                        isActive ? 'text-[#0a84ff]' : 'text-white/45'
+                        isActive ? 'text-[#2997d5]' : 'text-white/45'
                       }`}
                     />
                     <span className="truncate">{item.label}</span>
@@ -283,7 +283,7 @@ export function Sidebar({
                 <button
                   type="button"
                   onClick={() => onSelectGenre(null)}
-                  className="text-[11px] text-[#0a84ff] hover:underline"
+                  className="text-[11px] text-[#2997d5] hover:underline"
                 >
                   پاک کردن
                 </button>
@@ -301,9 +301,9 @@ export function Sidebar({
                       onSelectWorkspaceMode('library');
                       onSelectGenre(isActive ? null : genre.name);
                     }}
-                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff] ${
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors mac-ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997d5] ${
                       isActive
-                        ? 'bg-[#0a84ff]/18 text-white font-medium'
+                        ? 'bg-[#2997d5]/18 text-white font-medium'
                         : 'text-white/65 hover:bg-white/[0.05] hover:text-white'
                     }`}
                   >
@@ -326,7 +326,7 @@ export function Sidebar({
           onClick={onOpenHtmlImport}
           className="flex w-full items-center justify-center gap-2 rounded-lg bg-white/[0.07] border border-white/[0.08] px-3 py-2 text-[12.5px] font-medium text-white/90 hover:bg-white/[0.11] transition-colors whitespace-nowrap"
         >
-          <FolderInput className="h-4 w-4 text-[#0a84ff] shrink-0" />
+          <FolderInput className="h-4 w-4 text-[#2997d5] shrink-0" />
           <span>ورود پوشه HTML</span>
         </button>
 
@@ -336,7 +336,7 @@ export function Sidebar({
           className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-[12.5px] text-white/85 hover:bg-white/[0.09] transition-colors whitespace-nowrap"
         >
           <span className="flex items-center gap-2 min-w-0">
-            <Settings className="h-3.5 w-3.5 text-[#0a84ff] shrink-0" />
+            <Settings className="h-3.5 w-3.5 text-[#2997d5] shrink-0" />
             <span className="truncate">تنظیمات و آموزش سایت‌ها</span>
           </span>
           {siteProfilesCount > 0 ? (

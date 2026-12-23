@@ -61,7 +61,7 @@ export function SeasonEpisodesEditor({
   };
 
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-[#16181f] p-3 space-y-2.5">
+    <div className="rounded-xl border border-white/[0.08] bg-[#191f2a] p-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-[11.5px] font-medium text-white/75">
@@ -85,14 +85,14 @@ export function SeasonEpisodesEditor({
               value={list.length || ''}
               onChange={(e) => handleSeasonCountInput(e.target.value)}
               placeholder="0"
-              className="font-mono-num w-14 rounded-md border border-white/[0.1] bg-[#111318] px-2 py-1 text-center text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+              className="font-mono-num w-14 rounded-md border border-white/[0.1] bg-[#191f2a] px-2 py-1 text-center text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
             />
           </div>
 
           <button
             type="button"
             onClick={handleAddSeason}
-            className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-1 text-[11px] font-medium text-white/85 hover:bg-[#0a84ff] hover:border-[#0a84ff] hover:text-white transition-colors"
+            className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-1 text-[11px] font-medium text-white/85 hover:bg-[#2997d5] hover:border-[#2997d5] hover:text-white transition-colors"
           >
             <Plus className="h-3 w-3" />
             <span>افزودن فصل</span>
@@ -105,7 +105,7 @@ export function SeasonEpisodesEditor({
           {list.map((season, idx) => (
             <div
               key={season.seasonNumber}
-              className="group flex items-center justify-between gap-1.5 rounded-lg border border-white/[0.08] bg-[#111318] px-2.5 py-1.5"
+              className="group flex items-center justify-between gap-1.5 rounded-lg border border-white/[0.08] bg-[#191f2a] px-2.5 py-1.5"
             >
               <span className="text-[11.5px] font-medium text-white/75 shrink-0">
                 فصل {season.seasonNumber}
@@ -120,7 +120,7 @@ export function SeasonEpisodesEditor({
                   onChange={(e) => handleEpisodeChange(idx, e.target.value)}
                   placeholder="0"
                   aria-label={`تعداد قسمت فصل ${season.seasonNumber}`}
-                  className="font-mono-num w-12 rounded border border-white/[0.08] bg-[#181a21] px-1.5 py-0.5 text-center text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+                  className="font-mono-num w-12 rounded border border-white/[0.08] bg-[#181a21] px-1.5 py-0.5 text-center text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
                 />
                 <span className="text-[10.5px] text-white/40 shrink-0">قسمت</span>
                 <button

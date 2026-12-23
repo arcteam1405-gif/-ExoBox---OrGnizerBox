@@ -28,15 +28,15 @@ export function CatalogSearchResults({
   if (!query.trim()) return null;
 
   return (
-    <section className="border-b border-white/[0.06] bg-[#0e1014] px-5 py-3">
+    <section className="border-b border-white/[0.06] bg-[#11151e] px-5 py-3">
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-[12px] text-white/70">
-          <Search className="h-3.5 w-3.5 text-[#0a84ff]" />
+          <Search className="h-3.5 w-3.5 text-[#2997d5]" />
           <span>
             کاتالوگ فیلم‌۲مدیا و زردفیلم برای «{query.trim()}»
           </span>
           {loading ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0a84ff]" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2997d5]" />
           ) : (
             <span className="font-mono-num text-white/40">({items.length} نتیجه)</span>
           )}
@@ -60,7 +60,7 @@ export function CatalogSearchResults({
             <div
               key={item.id}
               title={item.overview || item.title}
-              className="w-28 shrink-0 overflow-hidden rounded-lg border border-white/[0.07] bg-[#171920]"
+              className="w-28 shrink-0 overflow-hidden rounded-lg border border-white/[0.07] bg-[#191f2a]"
             >
               <div className="relative aspect-[2/3] w-full bg-black/40">
                 {item.posterPath ? (

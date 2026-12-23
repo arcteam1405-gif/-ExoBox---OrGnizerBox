@@ -448,7 +448,7 @@ export function SettingsModal({
                 <PanelRightOpen className="h-4 w-4" />
               </button>
             ) : null}
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#0a84ff]/18 text-[#0a84ff]">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#2997d5]/18 text-[#2997d5]">
               <Settings className="h-4 w-4" />
             </div>
             <div className="min-w-0">
@@ -484,7 +484,7 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={handleAddNewProfile}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#0a84ff]/20 px-2 py-1 text-[11px] font-medium text-[#60b0ff] hover:bg-[#0a84ff] hover:text-white transition-colors"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#2997d5]/20 px-2 py-1 text-[11px] font-medium text-[#60b0ff] hover:bg-[#2997d5] hover:text-white transition-colors"
                   >
                     <Plus className="h-3 w-3" />
                     <span>جدید</span>
@@ -520,7 +520,7 @@ export function SettingsModal({
                       }}
                       className={`group flex items-center justify-between rounded-xl px-3 py-2.5 cursor-pointer transition-colors border ${
                         isActive
-                          ? 'border-[#0a84ff]/50 bg-[#0a84ff]/15 text-white'
+                          ? 'border-[#2997d5]/50 bg-[#2997d5]/15 text-white'
                           : 'border-transparent hover:bg-white/[0.04] text-white/75'
                       }`}
                     >
@@ -555,7 +555,7 @@ export function SettingsModal({
             <div className="rounded-xl border border-white/[0.08] bg-[#151820] p-4 shrink-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0a84ff]/18 text-[#0a84ff]">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#2997d5]/18 text-[#2997d5]">
                     <KeyRound className="h-3.5 w-3.5" />
                   </span>
                   <div>
@@ -595,13 +595,13 @@ export function SettingsModal({
                     }
                   }}
                   placeholder={tmdbHasKey ? 'کلید جدید را وارد کنید...' : 'TMDB API Key (v3)'}
-                  className="font-latin min-w-[220px] flex-1 rounded-lg border border-white/[0.1] bg-[#101217] px-3 py-1.5 text-[12.5px] text-white placeholder:text-white/30 focus:border-[#0a84ff] focus:outline-none"
+                  className="font-latin min-w-[220px] flex-1 rounded-lg border border-white/[0.1] bg-[#101217] px-3 py-1.5 text-[12.5px] text-white placeholder:text-white/30 focus:border-[#2997d5] focus:outline-none"
                 />
                 <button
                   type="button"
                   disabled={tmdbSaving || !tmdbKeyInput.trim()}
                   onClick={() => void handleSaveTmdbKey()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] disabled:opacity-40"
                 >
                   {tmdbSaving ? 'در حال ذخیره...' : 'ذخیره کلید'}
                 </button>
@@ -660,7 +660,7 @@ export function SettingsModal({
                   disabled={!isBackgroundModeSupported() || autostartBusy}
                   onClick={() => void handleToggleAutostart()}
                   className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40 ${
-                    autostartOn ? 'bg-[#0a84ff]' : 'bg-white/15'
+                    autostartOn ? 'bg-[#2997d5]' : 'bg-white/15'
                   }`}
                 >
                   <span
@@ -721,7 +721,7 @@ export function SettingsModal({
                       </span>
                     ) : null}
                   </div>
-                  <span className="inline-flex items-center gap-1 text-[11px] text-[#0a84ff] shrink-0">
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[#2997d5] shrink-0">
                     <span>{siteInfoCollapsed ? 'ویرایش مشخصات سایت' : 'جمع کردن'}</span>
                     {siteInfoCollapsed ? (
                       <ChevronDown className="h-3.5 w-3.5" />
@@ -742,7 +742,7 @@ export function SettingsModal({
                           setDraftProfile({ ...draftProfile, name: e.target.value })
                         }
                         placeholder="مثلاً: ZarFilm یا Film2Movie"
-                        className="w-full rounded-lg border border-white/[0.1] bg-[#101217] px-3 py-1.5 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#101217] px-3 py-1.5 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
 
@@ -758,7 +758,7 @@ export function SettingsModal({
                           setDraftProfile({ ...draftProfile, urlSignature: e.target.value })
                         }
                         placeholder="zarfilm.com, zarfilm"
-                        className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#101217] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#101217] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
 
@@ -777,7 +777,7 @@ export function SettingsModal({
                           })
                         }
                         placeholder="poster, cover, banner"
-                        className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#101217] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#101217] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -801,11 +801,11 @@ export function SettingsModal({
                 }}
                 className={`flex flex-col items-center justify-center rounded-2xl border border-dashed px-6 py-10 text-center transition-colors ${
                   isDraggingSample
-                    ? 'border-[#0a84ff] bg-[#0a84ff]/10'
+                    ? 'border-[#2997d5] bg-[#2997d5]/10'
                     : 'border-white/[0.15] bg-[#151820]'
                 }`}
               >
-                <UploadCloud className="h-9 w-9 text-[#0a84ff]" />
+                <UploadCloud className="h-9 w-9 text-[#2997d5]" />
                 <h3 className="mt-3 text-[14px] font-semibold text-white">
                   یک پوشه یا فایل HTML نمونه از این سایت را اینجا رها کنید
                 </h3>
@@ -817,7 +817,7 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={() => sampleFolderRef.current?.click()}
-                    className="inline-flex items-center gap-2 rounded-lg bg-[#0a84ff] px-4 py-2 text-[12.5px] font-medium text-white hover:bg-[#2492ff]"
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#2997d5] px-4 py-2 text-[12.5px] font-medium text-white hover:bg-[#3aa8e4]"
                   >
                     <FolderInput className="h-4 w-4" />
                     <span>انتخاب پوشه نمونه سایت</span>
@@ -838,7 +838,7 @@ export function SettingsModal({
                 <div className="rounded-xl border border-white/[0.08] bg-[#151820] px-3.5 py-2.5 space-y-2 shrink-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[12px] text-white">
-                      <Crosshair className="h-3.5 w-3.5 text-[#0a84ff]" />
+                      <Crosshair className="h-3.5 w-3.5 text-[#2997d5]" />
                       <span>
                         فیلد فعال:{' '}
                         <strong className="text-[#60b0ff]">
@@ -876,7 +876,7 @@ export function SettingsModal({
                           onClick={() => setActiveField(f.key)}
                           className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors border ${
                             isCurr
-                              ? 'border-[#0a84ff] bg-[#0a84ff] text-white'
+                              ? 'border-[#2997d5] bg-[#2997d5] text-white'
                               : hasVal
                               ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
                               : 'border-white/[0.09] bg-[#101217] text-white/70 hover:text-white'
@@ -920,7 +920,7 @@ export function SettingsModal({
                         >
                           {outputPanelCollapsed ? (
                             <>
-                              <PanelLeftOpen className="h-3.5 w-3.5 text-[#0a84ff]" />
+                              <PanelLeftOpen className="h-3.5 w-3.5 text-[#2997d5]" />
                               <span>خروجی الگو</span>
                             </>
                           ) : (
@@ -937,7 +937,7 @@ export function SettingsModal({
                           title={previewExpanded ? 'بازگشت به نمای عادی' : 'بزرگ‌نمایی حداکثری پیش‌نمایش'}
                           className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
                             previewExpanded
-                              ? 'bg-[#0a84ff] text-white'
+                              ? 'bg-[#2997d5] text-white'
                               : 'border border-white/[0.1] bg-white/[0.05] text-white/85 hover:bg-white/[0.12]'
                           }`}
                         >
@@ -948,7 +948,7 @@ export function SettingsModal({
                             </>
                           ) : (
                             <>
-                              <Maximize2 className="h-3.5 w-3.5 text-[#0a84ff]" />
+                              <Maximize2 className="h-3.5 w-3.5 text-[#2997d5]" />
                               <span>نمای بزرگ</span>
                             </>
                           )}
@@ -1078,12 +1078,12 @@ export function SettingsModal({
                 className="flex w-full items-center justify-between px-4 py-3 text-[12.5px] font-medium text-white/85 hover:bg-white/[0.03]"
               >
                 <span className="inline-flex items-center gap-2">
-                  <Code2 className="h-4 w-4 text-[#0a84ff]" />
+                  <Code2 className="h-4 w-4 text-[#2997d5]" />
                   <span>
                     مشاهده و ویرایش دستی سلکتورها و کلمات تشخیص نوع اثر ({taughtCount} فیلد تنظیم‌شده)
                   </span>
                 </span>
-                <span className="text-[11.5px] text-[#0a84ff]">
+                <span className="text-[11.5px] text-[#2997d5]">
                   {showAdvancedSelectors ? 'بستن' : 'نمایش'}
                 </span>
               </button>
@@ -1110,7 +1110,7 @@ export function SettingsModal({
                             })
                           }
                           placeholder="CSS selector..."
-                          className="font-latin w-full rounded-lg border border-white/[0.09] bg-[#101217] px-2.5 py-1.5 text-[11.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                          className="font-latin w-full rounded-lg border border-white/[0.09] bg-[#101217] px-2.5 py-1.5 text-[11.5px] text-white focus:border-[#2997d5] focus:outline-none"
                         />
                       </div>
                     ))}
@@ -1133,7 +1133,7 @@ export function SettingsModal({
                             },
                           })
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#101217] px-2.5 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="w-full rounded-lg border border-white/[0.09] bg-[#101217] px-2.5 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -1152,7 +1152,7 @@ export function SettingsModal({
                             },
                           })
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#101217] px-2.5 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="w-full rounded-lg border border-white/[0.09] bg-[#101217] px-2.5 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -1171,7 +1171,7 @@ export function SettingsModal({
                             },
                           })
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-[#101217] px-2.5 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="w-full rounded-lg border border-white/[0.09] bg-[#101217] px-2.5 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1205,7 +1205,7 @@ export function SettingsModal({
             <button
               type="button"
               onClick={handleSaveCurrentProfile}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-4 py-2 text-[12.5px] font-medium text-white hover:bg-[#2492ff] transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-4 py-2 text-[12.5px] font-medium text-white hover:bg-[#3aa8e4] transition-colors"
             >
               <Check className="h-4 w-4" />
               <span>ذخیره الگوی این وب‌سایت</span>

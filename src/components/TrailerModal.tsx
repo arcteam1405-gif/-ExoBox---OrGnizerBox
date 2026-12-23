@@ -65,7 +65,7 @@ export function TrailerModal({ item, onClose }: TrailerModalProps) {
                 href={parsed.originalUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-2 rounded-lg bg-[#0a84ff] px-4 py-2 text-sm font-medium text-white"
+                className="inline-flex items-center gap-2 rounded-lg bg-[#2997d5] px-4 py-2 text-sm font-medium text-white"
               >
                 <ExternalLink className="h-4 w-4" />
                 <span>مشاهده تریلر در پنجره جدید</span>

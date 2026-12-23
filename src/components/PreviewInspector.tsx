@@ -117,7 +117,7 @@ export function PreviewInspector({
 
   if (!item || !draft) {
     return (
-      <aside className="hidden lg:flex h-full w-[400px] shrink-0 flex-col border-r border-white/[0.08] bg-[#111318]/90">
+      <aside className="hidden lg:flex h-full w-[400px] shrink-0 flex-col border-r border-white/[0.08] bg-[#191f2a]/90">
         <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
           <span className="text-[12.5px] font-medium text-white/55">پیش‌نمایش</span>
           {onCollapse ? (
@@ -268,7 +268,7 @@ export function PreviewInspector({
 
   return (
     <>
-      <aside className="flex h-full w-full lg:w-[400px] xl:w-[420px] shrink-0 flex-col border-r border-white/[0.08] bg-[#111318]/95 backdrop-blur-xl">
+      <aside className="flex h-full w-full shrink-0 flex-col border-r border-white/[0.08] bg-[#191f2a]">
         {/* Inspector Top Bar */}
         <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3">
           <div className="flex items-center gap-1.5">
@@ -276,7 +276,7 @@ export function PreviewInspector({
               <button
                 type="button"
                 onClick={onCloseMobile}
-                className="lg:hidden rounded-lg p-1.5 text-white/60 hover:bg-white/[0.08] hover:text-white"
+                className="rounded-lg p-1.5 text-white/60 hover:bg-white/[0.08] hover:text-white"
                 aria-label="بستن پیش‌نمایش"
               >
                 <X className="h-4 w-4" />
@@ -303,7 +303,7 @@ export function PreviewInspector({
                 title="باز کردن در میز مرتب‌سازی ۳ بخشی"
                 className="flex items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.05] px-2.5 py-1.5 text-[12px] text-white/85 hover:bg-white/[0.1] transition-colors whitespace-nowrap"
               >
-                <SlidersHorizontal className="h-3.5 w-3.5 text-[#0a84ff]" />
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#2997d5]" />
                 <span>مرتب‌سازی</span>
               </button>
             ) : null}
@@ -314,7 +314,7 @@ export function PreviewInspector({
               title="جستجو و تکمیل اطلاعات از TMDB"
               className="flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.05] px-2.5 py-1.5 text-[12px] font-medium text-white/85 hover:bg-white/[0.1] transition-colors whitespace-nowrap"
             >
-              <RefreshCw className="h-3.5 w-3.5 text-[#0a84ff]" />
+              <RefreshCw className="h-3.5 w-3.5 text-[#2997d5]" />
               <span>TMDB</span>
             </button>
 
@@ -322,7 +322,7 @@ export function PreviewInspector({
               <button
                 type="button"
                 onClick={handleSaveEdit}
-                className="flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] transition-colors whitespace-nowrap"
+                className="flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] transition-colors whitespace-nowrap"
               >
                 <Save className="h-3.5 w-3.5" />
                 <span>ذخیره</span>
@@ -384,7 +384,7 @@ export function PreviewInspector({
                       onChange={(e) => setDraft({ ...draft, posterUrl: e.target.value })}
                       placeholder="https://... یا آپلود فایل"
                       dir="ltr"
-                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-1.5 text-[12.5px] text-white placeholder:text-white/30 focus:border-[#0a84ff] focus:outline-none"
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-1.5 text-[12.5px] text-white placeholder:text-white/30 focus:border-[#2997d5] focus:outline-none"
                     />
                   </div>
                   <button
@@ -392,7 +392,7 @@ export function PreviewInspector({
                     onClick={() => posterInputRef.current?.click()}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-[12px] text-white/80 hover:bg-white/[0.08]"
                   >
-                    <ImagePlus className="h-3.5 w-3.5 text-[#0a84ff]" />
+                    <ImagePlus className="h-3.5 w-3.5 text-[#2997d5]" />
                     <span>انتخاب فایل پوستر از سیستم</span>
                   </button>
                 </div>
@@ -405,7 +405,7 @@ export function PreviewInspector({
                     type="text"
                     value={draft.title}
                     onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
                 </div>
                 <div className="col-span-2">
@@ -415,7 +415,7 @@ export function PreviewInspector({
                     dir="ltr"
                     value={draft.originalTitle || ''}
                     onChange={(e) => setDraft({ ...draft, originalTitle: e.target.value })}
-                    className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -433,7 +433,7 @@ export function PreviewInspector({
                             : undefined,
                       });
                     }}
-                    className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                   >
                     <option value="movie">فیلم</option>
                     <option value="series">سریال</option>
@@ -460,7 +460,7 @@ export function PreviewInspector({
                           episodesCount: fmt === 'series' ? draft.episodesCount ?? null : null,
                         });
                       }}
-                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                     >
                       <option value="movie">انیمیشن سینمایی</option>
                       <option value="series">انیمیشن سریالی</option>
@@ -479,7 +479,7 @@ export function PreviewInspector({
                         year: e.target.value ? Number(e.target.value) : null,
                       })
                     }
-                    className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -494,7 +494,7 @@ export function PreviewInspector({
                     onChange={(e) =>
                       setDraft({ ...draft, rating: Number(e.target.value) || 0 })
                     }
-                    className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -509,7 +509,7 @@ export function PreviewInspector({
                         runtime: e.target.value ? Number(e.target.value) : null,
                       })
                     }
-                    className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
                 </div>
               </div>
@@ -543,7 +543,7 @@ export function PreviewInspector({
                   value={draft.director}
                   onChange={(e) => setDraft({ ...draft, director: e.target.value })}
                   placeholder="مثلاً: کریستوفر نولان"
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                 />
               </div>
 
@@ -556,7 +556,7 @@ export function PreviewInspector({
                   value={genresText}
                   onChange={(e) => setGenresText(e.target.value)}
                   placeholder="درام، علمی-تخیلی، معمایی"
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                 />
               </div>
 
@@ -569,7 +569,7 @@ export function PreviewInspector({
                   value={countriesText}
                   onChange={(e) => setCountriesText(e.target.value)}
                   placeholder="آمریکا، بریتانیا، فرانسه"
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                 />
               </div>
 
@@ -583,7 +583,7 @@ export function PreviewInspector({
                   value={draft.trailerUrl}
                   onChange={(e) => setDraft({ ...draft, trailerUrl: e.target.value })}
                   placeholder="https://www.youtube.com/watch?v=..."
-                  className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                  className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                 />
               </div>
 
@@ -596,7 +596,7 @@ export function PreviewInspector({
                     value={newActorName}
                     onChange={(e) => setNewActorName(e.target.value)}
                     placeholder="نام بازیگر"
-                    className="flex-1 rounded-lg border border-white/[0.1] bg-[#181a20] px-2.5 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="flex-1 rounded-lg border border-white/[0.1] bg-[#181a20] px-2.5 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
                   <input
                     type="text"
@@ -609,7 +609,7 @@ export function PreviewInspector({
                       }
                     }}
                     placeholder="نقش (اختیاری)"
-                    className="w-28 rounded-lg border border-white/[0.1] bg-[#181a20] px-2.5 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                    className="w-28 rounded-lg border border-white/[0.1] bg-[#181a20] px-2.5 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -622,7 +622,7 @@ export function PreviewInspector({
                 </div>
 
                 {draft.cast.length > 0 ? (
-                  <div className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.08] bg-[#16181e]">
+                  <div className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.08] bg-[#191f2a]">
                     {draft.cast.map((actor, idx) => (
                       <div
                         key={`${actor.name}-${idx}`}
@@ -673,7 +673,7 @@ export function PreviewInspector({
                   rows={3}
                   value={draft.overview}
                   onChange={(e) => setDraft({ ...draft, overview: e.target.value })}
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[12.5px] leading-relaxed text-white focus:border-[#0a84ff] focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[12.5px] leading-relaxed text-white focus:border-[#2997d5] focus:outline-none"
                 />
               </div>
 
@@ -684,7 +684,7 @@ export function PreviewInspector({
                   dir="ltr"
                   value={draft.folderName || ''}
                   onChange={(e) => setDraft({ ...draft, folderName: e.target.value })}
-                  className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                  className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                 />
               </div>
 
@@ -695,7 +695,7 @@ export function PreviewInspector({
                   value={draft.notes || ''}
                   onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
                   placeholder="مثلاً: زیرنویس فارسی هماهنگ شده"
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                 />
               </div>
 
@@ -710,7 +710,7 @@ export function PreviewInspector({
                 <button
                   type="button"
                   onClick={handleSaveEdit}
-                  className="rounded-lg bg-[#0a84ff] px-4 py-2 text-[12.5px] font-medium text-white hover:bg-[#2492ff]"
+                  className="rounded-lg bg-[#2997d5] px-4 py-2 text-[12.5px] font-medium text-white hover:bg-[#3aa8e4]"
                 >
                   ذخیره تغییرات
                 </button>
@@ -724,7 +724,7 @@ export function PreviewInspector({
                 <button
                   type="button"
                   onClick={() => setPosterLightbox(true)}
-                  className="group relative aspect-[3/4] w-32 shrink-0 overflow-hidden rounded-xl border border-white/[0.1] bg-[#181a20] shadow-lg shadow-black/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff]"
+                  className="group relative aspect-[3/4] w-32 shrink-0 overflow-hidden rounded-xl border border-white/[0.1] bg-[#181a20] shadow-lg shadow-black/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997d5]"
                   title="بزرگ‌نمایی پوستر"
                 >
                   <PosterImage
@@ -836,7 +836,7 @@ export function PreviewInspector({
                     <button
                       type="button"
                       onClick={() => posterInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 text-[11.5px] text-white/50 hover:text-[#0a84ff] transition-colors"
+                      className="inline-flex items-center gap-1.5 text-[11.5px] text-white/50 hover:text-[#2997d5] transition-colors"
                     >
                       <ImagePlus className="h-3.5 w-3.5" />
                       <span>تغییر سریع پوستر از فایل</span>
@@ -864,7 +864,7 @@ export function PreviewInspector({
                           <button
                             type="button"
                             onClick={() => onFilterByGenre(genre)}
-                            className="text-white/85 hover:text-[#0a84ff] transition-colors"
+                            className="text-white/85 hover:text-[#2997d5] transition-colors"
                           >
                             {genre}
                           </button>
@@ -911,7 +911,7 @@ export function PreviewInspector({
                       setCountriesText((item.countries || []).join('، '));
                       setIsEditing(true);
                     }}
-                    className="inline-flex items-center gap-1 text-[11.5px] text-[#0a84ff] hover:underline"
+                    className="inline-flex items-center gap-1 text-[11.5px] text-[#2997d5] hover:underline"
                   >
                     <Plus className="h-3 w-3" />
                     <span>ویرایش بازیگران</span>
@@ -926,7 +926,7 @@ export function PreviewInspector({
                           <button
                             type="button"
                             onClick={() => onSelectActor(actor.name)}
-                            className="block max-w-full truncate text-right text-[12.5px] font-medium text-white/90 hover:text-[#0a84ff] transition-colors"
+                            className="block max-w-full truncate text-right text-[12.5px] font-medium text-white/90 hover:text-[#2997d5] transition-colors"
                           >
                             {actor.name}
                           </button>
@@ -957,7 +957,7 @@ export function PreviewInspector({
                       <button
                         type="button"
                         onClick={() => setShowInlineTrailer((v) => !v)}
-                        className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#0a84ff] hover:underline"
+                        className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#2997d5] hover:underline"
                       >
                         <Play className="h-3 w-3 fill-current" />
                         <span>{showInlineTrailer ? 'بستن پیش‌نمایش' : 'پخش پیش‌نمایش'}</span>
@@ -987,7 +987,7 @@ export function PreviewInspector({
                       }
                     }}
                     placeholder="لینک یوتیوب یا آدرس تریلر..."
-                    className="font-latin flex-1 rounded-lg border border-white/[0.09] bg-[#181a20] px-3 py-1.5 text-[12px] text-white placeholder:text-white/30 focus:border-[#0a84ff] focus:outline-none"
+                    className="font-latin flex-1 rounded-lg border border-white/[0.09] bg-[#181a20] px-3 py-1.5 text-[12px] text-white placeholder:text-white/30 focus:border-[#2997d5] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -1015,7 +1015,7 @@ export function PreviewInspector({
                           href={parsedTrailer.originalUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
                           <span>باز کردن تریلر</span>
@@ -1035,10 +1035,10 @@ export function PreviewInspector({
                   <button
                     type="button"
                     onClick={() => setShowInlineTrailer(true)}
-                    className="flex w-full items-center justify-between rounded-xl border border-white/[0.08] bg-[#16181f] px-3.5 py-2.5 text-right hover:border-white/[0.16] hover:bg-[#1b1e26] transition-colors"
+                    className="flex w-full items-center justify-between rounded-xl border border-white/[0.08] bg-[#191f2a] px-3.5 py-2.5 text-right hover:border-white/[0.16] hover:bg-[#202938] transition-colors"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0a84ff]/18 text-[#0a84ff]">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2997d5]/18 text-[#2997d5]">
                         <Play className="h-4 w-4 fill-current" />
                       </span>
                       <div className="min-w-0">
@@ -1058,7 +1058,7 @@ export function PreviewInspector({
                     type="button"
                     disabled={assetSaving}
                     onClick={() => void handleSaveMovieAssets()}
-                    className="w-full rounded-lg border border-[#0a84ff]/40 bg-[#0a84ff]/15 px-3 py-2 text-[12px] font-medium text-white hover:bg-[#0a84ff]/25 disabled:opacity-50"
+                    className="w-full rounded-lg border border-[#2997d5]/40 bg-[#2997d5]/15 px-3 py-2 text-[12px] font-medium text-white hover:bg-[#2997d5]/25 disabled:opacity-50"
                   >
                     {assetSaving
                       ? 'در حال ذخیره پوستر و تریلر...'
@@ -1092,7 +1092,7 @@ export function PreviewInspector({
                 </div>
 
                 {item.folderName ? (
-                  <div className="rounded-lg border border-white/[0.06] bg-[#16181e] px-3 py-2">
+                  <div className="rounded-lg border border-white/[0.06] bg-[#191f2a] px-3 py-2">
                     <p className="text-[10.5px] text-white/40 mb-0.5">پوشه فعلی</p>
                     <p className="font-latin text-[12px] text-white/75 truncate" dir="ltr">
                       {item.folderName}
@@ -1100,7 +1100,7 @@ export function PreviewInspector({
                   </div>
                 ) : null}
 
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#16181e] px-3 py-2">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#191f2a] px-3 py-2">
                   <div className="min-w-0">
                     <p className="text-[10.5px] text-white/40 mb-0.5">نام استاندارد پیشنهادی پوشه</p>
                     <p className="font-latin text-[12px] text-white/85 truncate" dir="ltr">
@@ -1122,9 +1122,9 @@ export function PreviewInspector({
                 </div>
 
                 {item.mediaFiles?.primaryFileName ? (
-                  <div className="rounded-lg border border-white/[0.06] bg-[#16181e] px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="rounded-lg border border-white/[0.06] bg-[#191f2a] px-3 py-2 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <FileVideo className="h-3.5 w-3.5 text-[#0a84ff] shrink-0" />
+                      <FileVideo className="h-3.5 w-3.5 text-[#2997d5] shrink-0" />
                       <span className="truncate text-[12px] text-white/80">
                         {item.mediaFiles.primaryFileName}
                       </span>
@@ -1141,10 +1141,10 @@ export function PreviewInspector({
                   (() => {
                     const routing = computeRoutingPlan(item, drives);
                     return (
-                      <div className="rounded-lg border border-white/[0.06] bg-[#16181e] px-3 py-2 space-y-1">
+                      <div className="rounded-lg border border-white/[0.06] bg-[#191f2a] px-3 py-2 space-y-1">
                         <div className="flex items-center justify-between gap-2 text-[10.5px] text-white/45">
                           <span className="inline-flex items-center gap-1">
-                            <HardDrive className="h-3 w-3 text-[#0a84ff]" />
+                            <HardDrive className="h-3 w-3 text-[#2997d5]" />
                             <span>{routing.drive?.name || 'مسیر هارد'}</span>
                           </span>
                           <span>

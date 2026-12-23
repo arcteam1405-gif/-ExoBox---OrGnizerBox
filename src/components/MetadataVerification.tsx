@@ -432,11 +432,11 @@ export function MetadataVerification({
     : 0;
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col bg-[#0b0c0f]">
+    <div className="flex flex-1 min-h-0 flex-col bg-[#11151e]">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#151820] px-4 py-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <BadgeCheck className="h-4 w-4 text-[#0a84ff] shrink-0" />
+            <BadgeCheck className="h-4 w-4 text-[#2997d5] shrink-0" />
             <h2 className="text-[13.5px] font-semibold text-white truncate">
               اعتبارسنجی متادیتا با TMDB
             </h2>
@@ -462,7 +462,7 @@ export function MetadataVerification({
               type="button"
               onClick={() => void runAll()}
               disabled={library.length === 0 || tmdbConfigured === false}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] disabled:opacity-45"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] disabled:opacity-45"
             >
               <Wand2 className="h-3.5 w-3.5" />
               <span>اعتبارسنجی همه ({library.length})</span>
@@ -482,7 +482,7 @@ export function MetadataVerification({
           </div>
           <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
             <div
-              className="h-full bg-[#0a84ff] transition-all"
+              className="h-full bg-[#2997d5] transition-all"
               style={{ width: `${progressPercent}%` }}
             />
           </div>
@@ -535,7 +535,7 @@ export function MetadataVerification({
               onClick={() => setFilter(entry.id)}
               className={`rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
                 filter === entry.id
-                  ? 'bg-[#282c36] text-white'
+                  ? 'bg-[#263144] text-white'
                   : 'text-white/55 hover:text-white'
               }`}
             >
@@ -605,7 +605,7 @@ export function MetadataVerification({
                       <button
                         type="button"
                         onClick={() => void handleApply(item)}
-                        className="inline-flex items-center gap-1 rounded-md bg-[#0a84ff] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#2492ff]"
+                        className="inline-flex items-center gap-1 rounded-md bg-[#2997d5] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#3aa8e4]"
                       >
                         <CheckCircle2 className="h-3 w-3" />
                         <span>اعمال اطلاعات TMDB</span>
@@ -628,7 +628,7 @@ export function MetadataVerification({
                 </div>
 
                 {result?.message && result.checks.length === 0 ? (
-                  <p className="rounded-lg border border-white/[0.06] bg-[#16181f] px-3 py-2 text-[11.5px] text-white/65">
+                  <p className="rounded-lg border border-white/[0.06] bg-[#191f2a] px-3 py-2 text-[11.5px] text-white/65">
                     {result.message}
                   </p>
                 ) : null}
@@ -636,7 +636,7 @@ export function MetadataVerification({
                 {result && issues.length > 0 ? (
                   <div className="overflow-hidden rounded-lg border border-white/[0.06]">
                     <table className="w-full text-[11.5px]">
-                      <thead className="bg-[#16181f] text-white/45">
+                      <thead className="bg-[#191f2a] text-white/45">
                         <tr>
                           <th className="px-3 py-1.5 text-right font-medium">فیلد</th>
                           <th className="px-3 py-1.5 text-right font-medium">

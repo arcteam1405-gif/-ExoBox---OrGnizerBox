@@ -117,11 +117,14 @@ export type SortField =
 export type SortDirection = 'asc' | 'desc';
 export type ViewMode = 'grid' | 'list';
 export type WorkspaceMode =
+  | 'dashboard'
   | 'library'
   | 'incomplete'
   | 'add'
   | 'actors'
   | 'drives'
+  | 'queue'
+  | 'history'
   | 'verify'
   | 'inbox'
   | 'f2m';

@@ -1,0 +1,366 @@
+import { useState } from 'react';
+import {
+  ArrowDownUp,
+  LayoutGrid,
+  List,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Star,
+  X,
+} from 'lucide-react';
+import type { MediaType, SortDirection, SortField, StorageDrive, ViewMode } from '../types/media';
+import type { LibrarySection } from './layout/navigation';
+
+export interface LibraryFilters {
+  country: string;
+  yearFrom: string;
+  yearTo: string;
+  minRating: string;
+  driveId: string;
+  genre: string;
+  archiveStatus: 'all' | 'complete' | 'incomplete';
+}
+
+export const EMPTY_LIBRARY_FILTERS: LibraryFilters = {
+  country: '',
+  yearFrom: '',
+  yearTo: '',
+  minRating: '',
+  driveId: '',
+  genre: '',
+  archiveStatus: 'all',
+};
+
+export type PosterSize = 'sm' | 'md' | 'lg';
+
+interface LibraryToolbarProps {
+  section: LibrarySection;
+  searchQuery: string;
+  sortField: SortField;
+  sortDirection: SortDirection;
+  viewMode: ViewMode;
+  posterSize: PosterSize;
+  filters: LibraryFilters;
+  genres: Array<{ name: string; count: number }>;
+  countries: string[];
+  drives: StorageDrive[];
+  resultCount: number;
+  totalCount: number;
+  hasActiveFilters: boolean;
+  onSectionChange: (section: LibrarySection) => void;
+  onSearchChange: (query: string) => void;
+  onSortFieldChange: (field: SortField) => void;
+  onToggleSortDirection: () => void;
+  onViewModeChange: (mode: ViewMode) => void;
+  onPosterSizeChange: (size: PosterSize) => void;
+  onFiltersChange: (filters: LibraryFilters) => void;
+  onClearFilters: () => void;
+}
+
+const SECTIONS: Array<{ id: LibrarySection; label: string }> = [
+  { id: 'all', label: 'همه' },
+  { id: 'movie', label: 'فیلم‌ها' },
+  { id: 'series', label: 'سریال‌ها' },
+  { id: 'animation', label: 'انیمیشن و مستند' },
+  { id: 'favorites', label: 'علاقه‌مندی‌ها' },
+];
+
+export function LibraryToolbar({
+  section,
+  searchQuery,
+  sortField,
+  sortDirection,
+  viewMode,
+  posterSize,
+  filters,
+  genres,
+  countries,
+  drives,
+  resultCount,
+  totalCount,
+  hasActiveFilters,
+  onSectionChange,
+  onSearchChange,
+  onSortFieldChange,
+  onToggleSortDirection,
+  onViewModeChange,
+  onPosterSizeChange,
+  onFiltersChange,
+  onClearFilters,
+}: LibraryToolbarProps) {
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  const updateFilter = <K extends keyof LibraryFilters>(key: K, value: LibraryFilters[K]) => {
+    onFiltersChange({ ...filters, [key]: value });
+  };
+
+  const advancedCount = [
+    filters.country,
+    filters.yearFrom,
+    filters.yearTo,
+    filters.minRating,
+    filters.driveId,
+    filters.genre,
+    filters.archiveStatus !== 'all' ? filters.archiveStatus : '',
+  ].filter(Boolean).length;
+
+  return (
+    <div className="shrink-0 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
+      <div className="mx-auto max-w-[1700px] px-5 pt-4 lg:px-7">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="text-[19px] font-semibold tracking-tight">کتابخانه</h1>
+            <p className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+              {resultCount.toLocaleString('fa-IR')} عنوان از {totalCount.toLocaleString('fa-IR')} مورد
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
+              <input
+                value={searchQuery}
+                onChange={(event) => onSearchChange(event.target.value)}
+                placeholder="جست‌وجو در کتابخانه..."
+                className="exo-input h-9 w-full pr-9 pl-8"
+                aria-label="جست‌وجو در کتابخانه"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => onSearchChange('')}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label="پاک کردن جست‌وجو"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => setAdvancedOpen((value) => !value)}
+              className="exo-btn h-9"
+              style={advancedOpen || advancedCount > 0 ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              فیلتر پیشرفته
+              {advancedCount > 0 ? (
+                <span className="font-mono-num rounded px-1 text-[10px]" style={{ background: 'var(--accent-soft)' }}>
+                  {advancedCount}
+                </span>
+              ) : null}
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1">
+            {SECTIONS.map((entry) => {
+              const active = section === entry.id;
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  onClick={() => onSectionChange(entry.id)}
+                  className="rounded-md px-2.5 py-1.5 text-[12px] font-medium transition-colors"
+                  style={
+                    active
+                      ? { background: 'var(--accent-soft)', color: '#8fd0f4' }
+                      : { color: 'var(--text-secondary)' }
+                  }
+                >
+                  {entry.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              value={sortField}
+              onChange={(event) => onSortFieldChange(event.target.value as SortField)}
+              className="exo-input h-8 px-2 text-[11.5px]"
+              aria-label="مرتب‌سازی"
+            >
+              <option value="custom">ترتیب دلخواه</option>
+              <option value="title">نام اثر</option>
+              <option value="year">سال انتشار</option>
+              <option value="rating">امتیاز</option>
+              <option value="createdAt">تاریخ افزودن</option>
+              <option value="director">کارگردان</option>
+              <option value="country">کشور</option>
+            </select>
+            <button type="button" onClick={onToggleSortDirection} className="exo-btn h-8 px-2.5 py-0 text-[11.5px]" title={sortDirection === 'asc' ? 'صعودی' : 'نزولی'}>
+              <ArrowDownUp className="h-3.5 w-3.5" />
+              {sortDirection === 'asc' ? 'صعودی' : 'نزولی'}
+            </button>
+            <div className="flex h-8 items-center rounded-md border p-0.5" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
+              <button
+                type="button"
+                onClick={() => onViewModeChange('grid')}
+                className="flex h-7 items-center gap-1 rounded px-2 text-[11px]"
+                style={viewMode === 'grid' ? { background: 'var(--elevated)', color: 'var(--text)' } : { color: 'var(--text-muted)' }}
+                title="نمای شبکه‌ای"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                شبکه
+              </button>
+              <button
+                type="button"
+                onClick={() => onViewModeChange('list')}
+                className="flex h-7 items-center gap-1 rounded px-2 text-[11px]"
+                style={viewMode === 'list' ? { background: 'var(--elevated)', color: 'var(--text)' } : { color: 'var(--text-muted)' }}
+                title="نمای فهرستی"
+              >
+                <List className="h-3.5 w-3.5" />
+                فهرست
+              </button>
+            </div>
+            {viewMode === 'grid' ? (
+              <div className="flex h-8 items-center gap-1 rounded-md border px-2" style={{ borderColor: 'var(--border)' }}>
+                <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>پوستر</span>
+                {(['sm', 'md', 'lg'] as const).map((size) => (
+                  <button
+                    key={size}
+                    type="button"
+                    onClick={() => onPosterSizeChange(size)}
+                    className="h-2.5 w-2.5 rounded-full border"
+                    title={size === 'sm' ? 'کوچک' : size === 'md' ? 'متوسط' : 'بزرگ'}
+                    style={{
+                      borderColor: posterSize === size ? 'var(--accent)' : 'var(--border-strong)',
+                      background: posterSize === size ? 'var(--accent)' : 'transparent',
+                    }}
+                    aria-label={`اندازه پوستر ${size}`}
+                  />
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        {advancedOpen ? (
+          <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-lg border p-3 md:grid-cols-3 xl:grid-cols-6" style={{ borderColor: 'var(--border)', background: 'var(--bg)' }}>
+            <label className="flex flex-col gap-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+              کشور
+              <select value={filters.country} onChange={(event) => updateFilter('country', event.target.value)} className="exo-input h-8 px-2 text-[11.5px]">
+                <option value="">همه کشورها</option>
+                {countries.map((country) => (
+                  <option key={country} value={country}>{country}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+              ژانر
+              <select
+                value={filters.genre}
+                onChange={(event) => updateFilter('genre', event.target.value)}
+                className="exo-input h-8 px-2 text-[11.5px]"
+              >
+                <option value="">همه ژانرها</option>
+                {genres.map((genre) => (
+                  <option key={genre.name} value={genre.name}>{genre.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+              سال از
+              <input
+                inputMode="numeric"
+                value={filters.yearFrom}
+                onChange={(event) => updateFilter('yearFrom', event.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
+                placeholder="مثلاً 2000"
+                className="exo-input font-latin h-8 px-2 text-[11.5px]"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+              سال تا
+              <input
+                inputMode="numeric"
+                value={filters.yearTo}
+                onChange={(event) => updateFilter('yearTo', event.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
+                placeholder="مثلاً 2026"
+                className="exo-input font-latin h-8 px-2 text-[11.5px]"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+              حداقل امتیاز
+              <input
+                inputMode="decimal"
+                value={filters.minRating}
+                onChange={(event) => updateFilter('minRating', event.target.value.replace(/[^0-9.]/g, '').slice(0, 4))}
+                placeholder="مثلاً 7"
+                className="exo-input font-latin h-8 px-2 text-[11.5px]"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+              هارد
+              <select value={filters.driveId} onChange={(event) => updateFilter('driveId', event.target.value)} className="exo-input h-8 px-2 text-[11.5px]">
+                <option value="">همه هاردها</option>
+                {drives.map((drive) => (
+                  <option key={drive.id} value={drive.id}>{drive.name || drive.rootLabel}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+              وضعیت آرشیو
+              <select
+                value={filters.archiveStatus}
+                onChange={(event) => updateFilter('archiveStatus', event.target.value as LibraryFilters['archiveStatus'])}
+                className="exo-input h-8 px-2 text-[11.5px]"
+              >
+                <option value="all">همه</option>
+                <option value="complete">کامل</option>
+                <option value="incomplete">ناقص / نیازمند بازبینی</option>
+              </select>
+            </label>
+            <div className="col-span-2 flex items-center justify-end md:col-span-3 xl:col-span-6">
+              <button type="button" onClick={onClearFilters} className="exo-btn h-8 py-0 text-[11px]">
+                <RotateCcw className="h-3 w-3" />
+                پاک کردن فیلترها
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {hasActiveFilters ? (
+          <div className="flex flex-wrap items-center gap-1.5 pb-3 pt-2">
+            <span className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>فیلترهای فعال:</span>
+            {filters.country ? (
+              <button type="button" onClick={() => updateFilter('country', '')} className="exo-badge">
+                کشور: {filters.country} <X className="h-3 w-3" />
+              </button>
+            ) : null}
+            {filters.yearFrom || filters.yearTo ? (
+              <button type="button" onClick={() => onFiltersChange({ ...filters, yearFrom: '', yearTo: '' })} className="exo-badge">
+                سال: {filters.yearFrom || '...'} تا {filters.yearTo || '...'} <X className="h-3 w-3" />
+              </button>
+            ) : null}
+            {filters.minRating ? (
+              <button type="button" onClick={() => updateFilter('minRating', '')} className="exo-badge">
+                <Star className="h-3 w-3" /> امتیاز ≥ {filters.minRating} <X className="h-3 w-3" />
+              </button>
+            ) : null}
+            {filters.genre ? (
+              <button type="button" onClick={() => updateFilter('genre', '')} className="exo-badge">
+                ژانر: {filters.genre} <X className="h-3 w-3" />
+              </button>
+            ) : null}
+            {filters.driveId ? (
+              <button type="button" onClick={() => updateFilter('driveId', '')} className="exo-badge">
+                هارد انتخاب‌شده <X className="h-3 w-3" />
+              </button>
+            ) : null}
+            {filters.archiveStatus !== 'all' ? (
+              <button type="button" onClick={() => updateFilter('archiveStatus', 'all')} className="exo-badge">
+                {filters.archiveStatus === 'complete' ? 'کامل' : 'ناقص'} <X className="h-3 w-3" />
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="pb-3" />
+        )}
+      </div>
+    </div>
+  );
+}

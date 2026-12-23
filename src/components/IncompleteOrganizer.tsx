@@ -789,18 +789,18 @@ export function IncompleteOrganizer({
   const leftColSpan = leftPaneCollapsed ? 'lg:col-span-1' : 'lg:col-span-6';
 
   return (
-    <div className="flex flex-1 flex-col min-h-0 bg-[#0b0c0f]">
+    <div className="flex flex-1 flex-col min-h-0 bg-[#11151e]">
       {/* Queue Strip Header (in Incomplete mode) OR Add Mode Strip */}
       {mode === 'incomplete' ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#0e1014] px-5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#11151e] px-5 py-2.5">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex items-center gap-1 rounded-lg bg-[#16181f] p-0.5 border border-white/[0.07] shrink-0">
+            <div className="flex items-center gap-1 rounded-lg bg-[#191f2a] p-0.5 border border-white/[0.07] shrink-0">
               <button
                 type="button"
                 onClick={() => setQueueFilter('incomplete')}
                 className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
                   queueFilter === 'incomplete'
-                    ? 'bg-[#282c36] text-white'
+                    ? 'bg-[#263144] text-white'
                     : 'text-white/50 hover:text-white/85'
                 }`}
               >
@@ -811,7 +811,7 @@ export function IncompleteOrganizer({
                 onClick={() => setQueueFilter('all')}
                 className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
                   queueFilter === 'all'
-                    ? 'bg-[#282c36] text-white'
+                    ? 'bg-[#263144] text-white'
                     : 'text-white/50 hover:text-white/85'
                 }`}
               >
@@ -830,7 +830,7 @@ export function IncompleteOrganizer({
                     onClick={() => onSelect(qItem.id)}
                     className={`inline-flex items-center gap-2 rounded-lg px-2.5 py-1 text-[12px] transition-colors whitespace-nowrap shrink-0 border ${
                       isCurr
-                        ? 'border-[#0a84ff]/70 bg-[#0a84ff]/18 text-white font-medium'
+                        ? 'border-[#2997d5]/70 bg-[#2997d5]/18 text-white font-medium'
                         : 'border-white/[0.07] bg-[#15171d] text-white/60 hover:text-white hover:border-white/[0.15]'
                     }`}
                   >
@@ -854,7 +854,7 @@ export function IncompleteOrganizer({
               onClick={() => onSwitchMode('add')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[12px] text-white/85 hover:bg-white/[0.1] whitespace-nowrap"
             >
-              <Plus className="h-3.5 w-3.5 text-[#0a84ff]" />
+              <Plus className="h-3.5 w-3.5 text-[#2997d5]" />
               <span>عنوان جدید</span>
             </button>
 
@@ -867,7 +867,7 @@ export function IncompleteOrganizer({
                   )
                 }
                 title="فصل هدف برای اعمال قسمت‌های اسکن‌شده"
-                className="rounded-lg border border-white/[0.1] bg-[#16181f] px-2 py-1 text-[11.5px] text-white/85 focus:border-[#0a84ff] focus:outline-none"
+                className="rounded-lg border border-white/[0.1] bg-[#191f2a] px-2 py-1 text-[11.5px] text-white/85 focus:border-[#2997d5] focus:outline-none"
               >
                 <option value="all">همه فصل‌ها</option>
                 {seasonOptions.map((number) => (
@@ -887,7 +887,7 @@ export function IncompleteOrganizer({
                   ? 'ثبت تغییرات و رفتن به مورد بعدی'
                   : 'تغییری برای ثبت وجود ندارد'
               }
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1 text-[12px] font-medium text-white hover:bg-[#2492ff] disabled:opacity-40 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1 text-[12px] font-medium text-white hover:bg-[#3aa8e4] disabled:opacity-40 whitespace-nowrap"
             >
               <Check className="h-3.5 w-3.5" />
               <span>ثبت{draftDirty ? ' تغییرات' : ''}</span>
@@ -899,7 +899,7 @@ export function IncompleteOrganizer({
                   type="button"
                   onClick={() => handleStepQueue('prev')}
                   title="مورد قبلی"
-                  className="rounded-lg border border-white/[0.09] bg-[#16181f] p-1.5 text-white/70 hover:text-white hover:bg-white/[0.08]"
+                  className="rounded-lg border border-white/[0.09] bg-[#191f2a] p-1.5 text-white/70 hover:text-white hover:bg-white/[0.08]"
                 >
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
@@ -907,7 +907,7 @@ export function IncompleteOrganizer({
                   type="button"
                   onClick={() => handleStepQueue('next')}
                   title="مورد بعدی"
-                  className="rounded-lg border border-white/[0.09] bg-[#16181f] px-2.5 py-1 text-[12px] text-white/85 hover:bg-white/[0.08] inline-flex items-center gap-1 whitespace-nowrap"
+                  className="rounded-lg border border-white/[0.09] bg-[#191f2a] px-2.5 py-1 text-[12px] text-white/85 hover:bg-white/[0.08] inline-flex items-center gap-1 whitespace-nowrap"
                 >
                   <span>بعدی</span>
                   <ArrowLeft className="h-3.5 w-3.5" />
@@ -918,7 +918,7 @@ export function IncompleteOrganizer({
         </div>
       ) : (
         /* Add Mode Action Strip */
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#0e1014] px-5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#11151e] px-5 py-2.5">
           <div className="flex items-center gap-3">
             <span className="text-[12.5px] text-white/65">
               اطلاعات را دستی وارد کنید یا از جستجوی هوشمند و آپلود HTML در سمت راست پایین کمک بگیرید.
@@ -937,13 +937,13 @@ export function IncompleteOrganizer({
               onClick={() => handleSaveNewItem(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[12px] font-medium text-white/85 hover:bg-white/[0.1] whitespace-nowrap"
             >
-              <Plus className="h-3.5 w-3.5 text-[#0a84ff]" />
+              <Plus className="h-3.5 w-3.5 text-[#2997d5]" />
               <span>ثبت و افزودن بعدی</span>
             </button>
             <button
               type="button"
               onClick={() => handleSaveNewItem(false)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] whitespace-nowrap"
             >
               <Check className="h-3.5 w-3.5" />
               <span>ثبت در آرشیو</span>
@@ -963,7 +963,7 @@ export function IncompleteOrganizer({
             <button
               type="button"
               onClick={() => onSwitchMode('add')}
-              className="rounded-lg bg-[#0a84ff] px-4 py-2 text-[12.5px] font-medium text-white hover:bg-[#2492ff]"
+              className="rounded-lg bg-[#2997d5] px-4 py-2 text-[12.5px] font-medium text-white hover:bg-[#3aa8e4]"
             >
               افزودن عنوان جدید
             </button>
@@ -1020,7 +1020,7 @@ export function IncompleteOrganizer({
                     onClick={() => setPreviewTrailerActive((v) => !v)}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
                       previewTrailerActive
-                        ? 'bg-[#0a84ff] text-white'
+                        ? 'bg-[#2997d5] text-white'
                         : 'border border-white/[0.1] bg-white/[0.05] text-white/85 hover:bg-white/[0.1]'
                     }`}
                   >
@@ -1252,11 +1252,11 @@ export function IncompleteOrganizer({
                       }}
                       className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
                         bottomTab === 'smart'
-                          ? 'bg-[#282c36] text-white'
+                          ? 'bg-[#263144] text-white'
                           : 'text-white/50 hover:text-white/85'
                       }`}
                     >
-                      <Sparkles className="h-3.5 w-3.5 text-[#0a84ff]" />
+                      <Sparkles className="h-3.5 w-3.5 text-[#2997d5]" />
                       <span>پیدا کردن هوشمند</span>
                     </button>
                     <button
@@ -1267,11 +1267,11 @@ export function IncompleteOrganizer({
                       }}
                       className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
                         bottomTab === 'media'
-                          ? 'bg-[#282c36] text-white'
+                          ? 'bg-[#263144] text-white'
                           : 'text-white/50 hover:text-white/85'
                       }`}
                     >
-                      <FileVideo className="h-3.5 w-3.5 text-[#0a84ff]" />
+                      <FileVideo className="h-3.5 w-3.5 text-[#2997d5]" />
                       <span>فایل و پوشه ویدیو</span>
                     </button>
                     <button
@@ -1282,11 +1282,11 @@ export function IncompleteOrganizer({
                       }}
                       className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
                         bottomTab === 'html'
-                          ? 'bg-[#282c36] text-white'
+                          ? 'bg-[#263144] text-white'
                           : 'text-white/50 hover:text-white/85'
                       }`}
                     >
-                      <FileCode2 className="h-3.5 w-3.5 text-[#0a84ff]" />
+                      <FileCode2 className="h-3.5 w-3.5 text-[#2997d5]" />
                       <span>آپلود HTML صفحه</span>
                     </button>
                     <button
@@ -1297,11 +1297,11 @@ export function IncompleteOrganizer({
                       }}
                       className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
                         bottomTab === 'folder'
-                          ? 'bg-[#282c36] text-white'
+                          ? 'bg-[#263144] text-white'
                           : 'text-white/50 hover:text-white/85'
                       }`}
                     >
-                      <Wand2 className="h-3.5 w-3.5 text-[#0a84ff]" />
+                      <Wand2 className="h-3.5 w-3.5 text-[#2997d5]" />
                       <span>نام پوشه</span>
                     </button>
                   </div>
@@ -1313,7 +1313,7 @@ export function IncompleteOrganizer({
                       type="checkbox"
                       checked={tmdbFillOnlyMissing}
                       onChange={(e) => setTmdbFillOnlyMissing(e.target.checked)}
-                      className="rounded border-white/20 bg-transparent accent-[#0a84ff]"
+                      className="rounded border-white/20 bg-transparent accent-[#2997d5]"
                     />
                     <span>فقط موارد خالی</span>
                   </label>
@@ -1341,7 +1341,7 @@ export function IncompleteOrganizer({
                             value={tmdbQuery}
                             onChange={(e) => setTmdbQuery(e.target.value)}
                             placeholder="نام فیلم یا سریال برای پیدا کردن هوشمند..."
-                            className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] py-1.5 pr-8 pl-2.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                            className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] py-1.5 pr-8 pl-2.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                           />
                         </div>
                         <select
@@ -1349,7 +1349,7 @@ export function IncompleteOrganizer({
                           onChange={(e) =>
                             setTmdbType(e.target.value as 'multi' | 'movie' | 'tv')
                           }
-                          className="rounded-lg border border-white/[0.1] bg-[#181a21] px-2.5 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+                          className="rounded-lg border border-white/[0.1] bg-[#181a21] px-2.5 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
                         >
                           <option value="multi">همه</option>
                           <option value="movie">فیلم</option>
@@ -1358,7 +1358,7 @@ export function IncompleteOrganizer({
                         <button
                           type="submit"
                           disabled={tmdbLoading || !tmdbQuery.trim()}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] disabled:opacity-45 whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] disabled:opacity-45 whitespace-nowrap"
                         >
                           {tmdbLoading ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1374,7 +1374,7 @@ export function IncompleteOrganizer({
                       ) : null}
 
                       {tmdbResults.length > 0 ? (
-                        <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-[#16181f]">
+                        <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.08] bg-[#191f2a]">
                           {tmdbResults.slice(0, 8).map((res) => {
                             const busy = tmdbApplyingId === res.tmdbId;
                             return (
@@ -1409,7 +1409,7 @@ export function IncompleteOrganizer({
                                   type="button"
                                   disabled={busy}
                                   onClick={() => handleApplyTmdbResult(res)}
-                                  className="shrink-0 rounded-lg bg-[#0a84ff]/20 border border-[#0a84ff]/40 px-2.5 py-1 text-[11.5px] font-medium text-[#60b0ff] hover:bg-[#0a84ff] hover:text-white transition-colors whitespace-nowrap"
+                                  className="shrink-0 rounded-lg bg-[#2997d5]/20 border border-[#2997d5]/40 px-2.5 py-1 text-[11.5px] font-medium text-[#60b0ff] hover:bg-[#2997d5] hover:text-white transition-colors whitespace-nowrap"
                                 >
                                   {busy ? (
                                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1444,11 +1444,11 @@ export function IncompleteOrganizer({
                           }}
                           className={`flex flex-col items-center justify-center rounded-xl border border-dashed p-5 text-center transition-colors ${
                             mediaDragging
-                              ? 'border-[#0a84ff] bg-[#0a84ff]/10'
-                              : 'border-white/[0.14] bg-[#16181f]'
+                              ? 'border-[#2997d5] bg-[#2997d5]/10'
+                              : 'border-white/[0.14] bg-[#191f2a]'
                           }`}
                         >
-                          <FileVideo className="h-6 w-6 text-[#0a84ff]" />
+                          <FileVideo className="h-6 w-6 text-[#2997d5]" />
                           <p className="mt-2 text-[12.5px] font-medium text-white">
                             فایل ویدیوی فیلم یا پوشه اصلی سریال را انتخاب یا رها کنید
                           </p>
@@ -1459,7 +1459,7 @@ export function IncompleteOrganizer({
                             <button
                               type="button"
                               onClick={() => videoFileRef.current?.click()}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff]"
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4]"
                             >
                               <FileVideo className="h-3.5 w-3.5" />
                               <span>انتخاب فایل فیلم</span>
@@ -1469,13 +1469,13 @@ export function IncompleteOrganizer({
                               onClick={() => videoFolderRef.current?.click()}
                               className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[12px] text-white/85 hover:bg-white/[0.1]"
                             >
-                              <FolderInput className="h-3.5 w-3.5 text-[#0a84ff]" />
+                              <FolderInput className="h-3.5 w-3.5 text-[#2997d5]" />
                               <span>انتخاب پوشه سریال (زیرپوشه = فصل)</span>
                             </button>
                           </div>
                         </div>
                       ) : (
-                        <div className="rounded-xl border border-white/[0.1] bg-[#16181f] p-3.5 space-y-2.5">
+                        <div className="rounded-xl border border-white/[0.1] bg-[#191f2a] p-3.5 space-y-2.5">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <p className="truncate text-[13px] font-semibold text-white">
@@ -1506,7 +1506,7 @@ export function IncompleteOrganizer({
                               {scannedVideo.seasons.map((s) => (
                                 <span
                                   key={s.seasonNumber}
-                                  className="rounded-md border border-white/[0.08] bg-[#111318] px-2 py-0.5 font-mono-num"
+                                  className="rounded-md border border-white/[0.08] bg-[#191f2a] px-2 py-0.5 font-mono-num"
                                 >
                                   {s.folderName ? `${s.folderName} -> ` : ''}فصل {s.seasonNumber}:{' '}
                                   {s.episodeCount} قسمت
@@ -1519,7 +1519,7 @@ export function IncompleteOrganizer({
                             <button
                               type="button"
                               onClick={handleApplyScannedMedia}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff]"
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4]"
                             >
                               <Check className="h-3.5 w-3.5" />
                               <span>اعمال فایل / فصل‌ها روی این عنوان</span>
@@ -1528,9 +1528,9 @@ export function IncompleteOrganizer({
                               <button
                                 type="button"
                                 onClick={() => void handleNativeScan()}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#0a84ff]/40 bg-[#0a84ff]/15 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#0a84ff]/25"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#2997d5]/40 bg-[#2997d5]/15 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2997d5]/25"
                               >
-                                <FolderInput className="h-3.5 w-3.5 text-[#0a84ff]" />
+                                <FolderInput className="h-3.5 w-3.5 text-[#2997d5]" />
                                 <span>انتخاب با دیالوگ ویندوز</span>
                               </button>
                             ) : null}
@@ -1566,7 +1566,7 @@ export function IncompleteOrganizer({
                     </div>
                   ) : bottomTab === 'html' ? (
                     <div className="space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#16181f] px-3 py-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#191f2a] px-3 py-2">
                         <select
                           value={selectedHtmlProfileId}
                           onChange={(e) => {
@@ -1576,7 +1576,7 @@ export function IncompleteOrganizer({
                               handleParseLocalHtml(lastHtmlFiles, nextId);
                             }
                           }}
-                          className="flex-1 min-w-[160px] rounded-md border border-white/[0.09] bg-[#111318] px-2.5 py-1 text-[11.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                          className="flex-1 min-w-[160px] rounded-md border border-white/[0.09] bg-[#191f2a] px-2.5 py-1 text-[11.5px] text-white focus:border-[#2997d5] focus:outline-none"
                         >
                           <option value="auto">
                             تشخیص خودکار سایت ({siteProfiles.length} الگو)
@@ -1592,7 +1592,7 @@ export function IncompleteOrganizer({
                           onClick={onOpenSettings}
                           className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[11.5px] text-white/80 hover:bg-white/[0.1] whitespace-nowrap"
                         >
-                          <Settings className="h-3 w-3 text-[#0a84ff]" />
+                          <Settings className="h-3 w-3 text-[#2997d5]" />
                           <span>آموزش سایت</span>
                         </button>
                       </div>
@@ -1612,14 +1612,14 @@ export function IncompleteOrganizer({
                           }}
                           className={`flex flex-col items-center justify-center rounded-xl border border-dashed p-5 text-center transition-colors ${
                             htmlDragging
-                              ? 'border-[#0a84ff] bg-[#0a84ff]/10'
-                              : 'border-white/[0.14] bg-[#16181f]'
+                              ? 'border-[#2997d5] bg-[#2997d5]/10'
+                              : 'border-white/[0.14] bg-[#191f2a]'
                           }`}
                         >
                           {htmlParsing ? (
-                            <Loader2 className="h-6 w-6 animate-spin text-[#0a84ff]" />
+                            <Loader2 className="h-6 w-6 animate-spin text-[#2997d5]" />
                           ) : (
-                            <UploadCloud className="h-6 w-6 text-[#0a84ff]" />
+                            <UploadCloud className="h-6 w-6 text-[#2997d5]" />
                           )}
                           <p className="mt-2 text-[12.5px] font-medium text-white">
                             فایل HTML یا پوشه دانلودشده صفحه همین فیلم را اینجا رها کنید
@@ -1628,7 +1628,7 @@ export function IncompleteOrganizer({
                             <button
                               type="button"
                               onClick={() => htmlFileRef.current?.click()}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff]"
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4]"
                             >
                               <FileCode2 className="h-3.5 w-3.5" />
                               <span>انتخاب فایل HTML</span>
@@ -1644,7 +1644,7 @@ export function IncompleteOrganizer({
                           </div>
                         </div>
                       ) : (
-                        <div className="rounded-xl border border-white/[0.1] bg-[#16181f] p-3.5 space-y-3">
+                        <div className="rounded-xl border border-white/[0.1] bg-[#191f2a] p-3.5 space-y-3">
                           <div className="flex items-start gap-3">
                             <div className="h-16 w-12 shrink-0 overflow-hidden rounded-md border border-white/[0.08]">
                               <PosterImage
@@ -1674,7 +1674,7 @@ export function IncompleteOrganizer({
                               </div>
                               <p className="mt-0.5 text-[11.5px] text-white/55 truncate">
                                 {parsedCandidate.matchedProfileName ? (
-                                  <span className="text-[#0a84ff]">
+                                  <span className="text-[#2997d5]">
                                     {parsedCandidate.matchedProfileName} ·{' '}
                                   </span>
                                 ) : null}
@@ -1712,7 +1712,7 @@ export function IncompleteOrganizer({
                             <button
                               type="button"
                               onClick={() => handleApplyParsedHtml(true)}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff]"
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4]"
                             >
                               <Check className="h-3.5 w-3.5" />
                               <span>تکمیل موارد خالی از HTML</span>
@@ -1765,11 +1765,11 @@ export function IncompleteOrganizer({
                           value={rawFolderInput}
                           onChange={(e) => setRawFolderInput(e.target.value)}
                           placeholder="Dune.Part.Two.2024.1080p.WEB-DL.x264"
-                          className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+                          className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
                         />
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#16181f] px-3 py-2">
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#191f2a] px-3 py-2">
                         <div className="min-w-0">
                           <p className="text-[11px] text-white/40">تشخیص هوشمند عنوان و سال:</p>
                           <p className="font-latin text-[12.5px] font-medium text-white truncate" dir="ltr">
@@ -1790,13 +1790,13 @@ export function IncompleteOrganizer({
                             });
                             setTmdbQuery(cleanedFolderPreview.title);
                           }}
-                          className="shrink-0 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-[#2492ff]"
+                          className="shrink-0 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-[#3aa8e4]"
                         >
                           اعمال نام و سال
                         </button>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#16181f] px-3 py-2">
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#191f2a] px-3 py-2">
                         <div className="min-w-0">
                           <p className="text-[11px] text-white/40">نام استاندارد برای پوشه نهایی:</p>
                           <p className="font-latin text-[12px] text-white/85 truncate" dir="ltr">
@@ -1873,7 +1873,7 @@ export function IncompleteOrganizer({
                     <button
                       type="button"
                       onClick={() => handleStepQueue('next')}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] whitespace-nowrap"
                     >
                       <span>مورد بعدی</span>
                       <ArrowLeft className="h-3.5 w-3.5" />
@@ -1882,7 +1882,7 @@ export function IncompleteOrganizer({
                     <button
                       type="button"
                       onClick={() => handleSaveNewItem(false)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] whitespace-nowrap"
                     >
                       <Check className="h-3.5 w-3.5" />
                       <span>ثبت در آرشیو</span>
@@ -1929,7 +1929,7 @@ export function IncompleteOrganizer({
                           value={activeItem.notes || ''}
                           onChange={(e) => handlePatch({ notes: e.target.value })}
                           placeholder="کیفیت فایل، زیرنویس..."
-                          className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                          className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                         />
                       </div>
                     </div>
@@ -1974,7 +1974,7 @@ export function IncompleteOrganizer({
                                 }
                                 className={`rounded-md py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap ${
                                   currentFmt === opt.id
-                                    ? 'bg-[#0a84ff] text-white'
+                                    ? 'bg-[#2997d5] text-white'
                                     : 'text-white/55 hover:text-white'
                                 }`}
                               >
@@ -2019,7 +2019,7 @@ export function IncompleteOrganizer({
                         value={activeItem.title}
                         onChange={(e) => handlePatch({ title: e.target.value })}
                         placeholder="نام فیلم یا سریال..."
-                        className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -2030,7 +2030,7 @@ export function IncompleteOrganizer({
                         value={activeItem.originalTitle || ''}
                         onChange={(e) => handlePatch({ originalTitle: e.target.value })}
                         placeholder="Original Title"
-                        className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -2049,7 +2049,7 @@ export function IncompleteOrganizer({
                           })
                         }
                         placeholder="2024"
-                        className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -2065,7 +2065,7 @@ export function IncompleteOrganizer({
                           handlePatch({ rating: Number(e.target.value) || 0 })
                         }
                         placeholder="8.5"
-                        className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
                     <div>
@@ -2080,7 +2080,7 @@ export function IncompleteOrganizer({
                           })
                         }
                         placeholder="120"
-                        className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -2094,7 +2094,7 @@ export function IncompleteOrganizer({
                         value={activeItem.director}
                         onChange={(e) => handlePatch({ director: e.target.value })}
                         placeholder="نام کارگردان..."
-                        className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                       />
                     </div>
 
@@ -2107,7 +2107,7 @@ export function IncompleteOrganizer({
                           value={activeItem.posterUrl}
                           onChange={(e) => handlePatch({ posterUrl: e.target.value })}
                           placeholder="https://..."
-                          className="font-latin flex-1 rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                          className="font-latin flex-1 rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                         />
                         <button
                           type="button"
@@ -2115,7 +2115,7 @@ export function IncompleteOrganizer({
                           title="آپلود تصویر پوستر از سیستم"
                           className="shrink-0 rounded-lg border border-white/[0.1] bg-white/[0.06] p-2 text-white/85 hover:bg-white/[0.12]"
                         >
-                          <ImagePlus className="h-4 w-4 text-[#0a84ff]" />
+                          <ImagePlus className="h-4 w-4 text-[#2997d5]" />
                         </button>
                       </div>
                     </div>
@@ -2134,7 +2134,7 @@ export function IncompleteOrganizer({
                             setTopRightCollapsed(false);
                             setPreviewTrailerActive(true);
                           }}
-                          className="text-[11.5px] text-[#0a84ff] hover:underline"
+                          className="text-[11.5px] text-[#2997d5] hover:underline"
                         >
                           پخش در پیش‌نمایش
                         </button>
@@ -2146,7 +2146,7 @@ export function IncompleteOrganizer({
                       value={activeItem.trailerUrl}
                       onChange={(e) => handlePatch({ trailerUrl: e.target.value })}
                       placeholder="https://www.youtube.com/watch?v=..."
-                      className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                      className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                     />
                   </div>
 
@@ -2160,7 +2160,7 @@ export function IncompleteOrganizer({
                       value={genresInput}
                       onChange={(e) => handleGenresTextChange(e.target.value)}
                       placeholder="درام، علمی-تخیلی، معمایی"
-                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                     />
                     {availableGenres.length > 0 ? (
                       <div className="flex flex-wrap gap-1.5">
@@ -2173,8 +2173,8 @@ export function IncompleteOrganizer({
                               onClick={() => handleToggleQuickGenre(g)}
                               className={`rounded-md px-2 py-0.5 text-[11.5px] transition-colors border ${
                                 active
-                                  ? 'border-[#0a84ff]/60 bg-[#0a84ff]/20 text-white'
-                                  : 'border-white/[0.08] bg-[#171920] text-white/55 hover:text-white'
+                                  ? 'border-[#2997d5]/60 bg-[#2997d5]/20 text-white'
+                                  : 'border-white/[0.08] bg-[#191f2a] text-white/55 hover:text-white'
                               }`}
                             >
                               {g}
@@ -2195,7 +2195,7 @@ export function IncompleteOrganizer({
                       value={countriesInput}
                       onChange={(e) => handleCountriesTextChange(e.target.value)}
                       placeholder="آمریکا، بریتانیا، فرانسه"
-                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#0a84ff] focus:outline-none"
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                     />
                     {availableCountries.length > 0 ? (
                       <div className="flex flex-wrap gap-1.5">
@@ -2208,8 +2208,8 @@ export function IncompleteOrganizer({
                               onClick={() => handleToggleQuickCountry(country)}
                               className={`rounded-md px-2 py-0.5 text-[11.5px] transition-colors border ${
                                 active
-                                  ? 'border-[#0a84ff]/60 bg-[#0a84ff]/20 text-white'
-                                  : 'border-white/[0.08] bg-[#171920] text-white/55 hover:text-white'
+                                  ? 'border-[#2997d5]/60 bg-[#2997d5]/20 text-white'
+                                  : 'border-white/[0.08] bg-[#191f2a] text-white/55 hover:text-white'
                               }`}
                             >
                               {country}
@@ -2229,7 +2229,7 @@ export function IncompleteOrganizer({
                       <button
                         type="button"
                         onClick={() => setShowBulkCast((v) => !v)}
-                        className="text-[11.5px] text-[#0a84ff] hover:underline"
+                        className="text-[11.5px] text-[#2997d5] hover:underline"
                       >
                         {showBulkCast ? 'بستن ورود گروهی' : 'ورود گروهی با ویرگول'}
                       </button>
@@ -2242,12 +2242,12 @@ export function IncompleteOrganizer({
                           value={bulkCastInput}
                           onChange={(e) => setBulkCastInput(e.target.value)}
                           placeholder="نام بازیگران را با ویرگول جدا کنید..."
-                          className="flex-1 rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                          className="flex-1 rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                         />
                         <button
                           type="button"
                           onClick={handleApplyBulkCast}
-                          className="rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white"
+                          className="rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white"
                         >
                           افزودن
                         </button>
@@ -2266,7 +2266,7 @@ export function IncompleteOrganizer({
                             }
                           }}
                           placeholder="نام بازیگر"
-                          className="flex-1 rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                          className="flex-1 rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                         />
                         <datalist id="known-actors-datalist">
                           {actors.map((a) => (
@@ -2284,7 +2284,7 @@ export function IncompleteOrganizer({
                             }
                           }}
                           placeholder="نقش (اختیاری)"
-                          className="w-32 rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                          className="w-32 rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-1.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                         />
                         <button
                           type="button"
@@ -2298,7 +2298,7 @@ export function IncompleteOrganizer({
                     )}
 
                     {activeItem.cast.length > 0 ? (
-                      <div className="max-h-40 overflow-y-auto divide-y divide-white/[0.06] rounded-lg border border-white/[0.08] bg-[#16181f]">
+                      <div className="max-h-40 overflow-y-auto divide-y divide-white/[0.06] rounded-lg border border-white/[0.08] bg-[#191f2a]">
                         {activeItem.cast.map((actor, idx) => (
                           <div
                             key={`${actor.name}-${idx}`}
@@ -2355,7 +2355,7 @@ export function IncompleteOrganizer({
                       value={activeItem.overview}
                       onChange={(e) => handlePatch({ overview: e.target.value })}
                       placeholder="خلاصه داستان فیلم یا سریال..."
-                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[12.5px] leading-relaxed text-white focus:border-[#0a84ff] focus:outline-none"
+                      className="w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[12.5px] leading-relaxed text-white focus:border-[#2997d5] focus:outline-none"
                     />
                   </div>
 
@@ -2367,7 +2367,7 @@ export function IncompleteOrganizer({
                       value={activeItem.folderName || ''}
                       onChange={(e) => handlePatch({ folderName: e.target.value })}
                       placeholder="Movie.Name.2024.1080p"
-                      className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+                      className="font-latin w-full rounded-lg border border-white/[0.1] bg-[#181a21] px-3 py-2 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
                     />
                   </div>
 
@@ -2381,10 +2381,10 @@ export function IncompleteOrganizer({
                         : false;
 
                       return (
-                        <div className="rounded-xl border border-white/[0.08] bg-[#16181f] p-3.5 space-y-2.5">
+                        <div className="rounded-xl border border-white/[0.08] bg-[#191f2a] p-3.5 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
-                              <HardDrive className="h-4 w-4 text-[#0a84ff]" />
+                              <HardDrive className="h-4 w-4 text-[#2997d5]" />
                               <span className="text-[12px] font-semibold text-white">
                                 مسیریابی هوشمند روی هاردها
                               </span>
@@ -2408,7 +2408,7 @@ export function IncompleteOrganizer({
                                   targetFolderPath: nextPlan.fullDisplayPath,
                                 });
                               }}
-                              className="flex-1 min-w-[180px] rounded-lg border border-white/[0.1] bg-[#111318] px-2.5 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+                              className="flex-1 min-w-[180px] rounded-lg border border-white/[0.1] bg-[#191f2a] px-2.5 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
                             >
                               <option value="">
                                 انتخاب خودکار ({plan.drive?.name || 'پیش‌فرض'})
@@ -2429,7 +2429,7 @@ export function IncompleteOrganizer({
                             </button>
                           </div>
 
-                          <div className="rounded-lg border border-white/[0.06] bg-[#111318] px-3 py-2 space-y-0.5">
+                          <div className="rounded-lg border border-white/[0.06] bg-[#191f2a] px-3 py-2 space-y-0.5">
                             <p className="text-[10.5px] text-white/40">{plan.reason}</p>
                             <p className="font-latin text-[11.5px] text-white/85 truncate" dir="ltr">
                               {plan.fullDisplayPath}
@@ -2529,7 +2529,7 @@ export function IncompleteOrganizer({
                                       });
                                     }
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-[#0a84ff] px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-[#2492ff] disabled:opacity-50"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-[#2997d5] px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-[#3aa8e4] disabled:opacity-50"
                                 >
                                   {driveMoving ? (
                                     <Loader2 className="h-3 w-3 animate-spin" />

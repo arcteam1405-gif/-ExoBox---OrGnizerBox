@@ -58,7 +58,7 @@ function EmptyState({
 }) {
   return (
     <div className="flex max-w-md flex-col items-center justify-center gap-3 px-6 py-10 text-center">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#15171c] text-white/40">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#191f2a] text-white/40">
         {icon}
       </div>
       <div>
@@ -67,7 +67,7 @@ function EmptyState({
       </div>
       {path ? (
         <p
-          className="font-latin w-full break-all rounded-lg border border-white/[0.07] bg-[#13151a] px-3 py-2 text-[11px] text-white/45"
+          className="font-latin w-full break-all rounded-lg border border-white/[0.07] bg-[#191f2a] px-3 py-2 text-[11px] text-white/45"
           dir="ltr"
         >
           {path}
@@ -245,7 +245,7 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
           href={remoteTrailer.originalUrl}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff]"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4]"
         >
           <ExternalLink className="h-3.5 w-3.5" />
           باز کردن تریلر
@@ -272,12 +272,12 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
       aria-modal="true"
       aria-label={`نمایش تمام‌صفحه ${item.title}`}
     >
-      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-white/[0.08] bg-[#0e1014]/95 px-4 py-3 backdrop-blur-md sm:px-5">
+      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-white/[0.08] bg-[#11151e]/95 px-4 py-3 backdrop-blur-md sm:px-5">
         <button
           type="button"
           onClick={onBack}
           autoFocus
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1.5 text-[12px] font-medium text-white/85 transition-colors hover:bg-white/[0.09] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0a84ff]/50"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1.5 text-[12px] font-medium text-white/85 transition-colors hover:bg-white/[0.09] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2997d5]/50"
         >
           <ArrowRight className="h-3.5 w-3.5" />
           <span>بازگشت</span>
@@ -306,7 +306,7 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
         <div
           role="tablist"
           aria-label="انتخاب منبع پخش"
-          className="flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.08] bg-[#15171c] p-0.5"
+          className="flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.08] bg-[#191f2a] p-0.5"
         >
           <button
             type="button"
@@ -315,7 +315,7 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
             onClick={() => setMode('movie')}
             className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors ${
               mode === 'movie'
-                ? 'bg-[#282c36] text-white shadow-sm'
+                ? 'bg-[#263144] text-white shadow-sm'
                 : 'text-white/50 hover:text-white/85'
             }`}
           >
@@ -335,7 +335,7 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
             onClick={() => setMode('trailer')}
             className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors ${
               mode === 'trailer'
-                ? 'bg-[#282c36] text-white shadow-sm'
+                ? 'bg-[#263144] text-white shadow-sm'
                 : 'text-white/50 hover:text-white/85'
             }`}
           >
@@ -366,7 +366,7 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
           >
             {loading ? (
               <div className="flex flex-col items-center gap-2 text-white/45">
-                <Loader2 className="h-6 w-6 animate-spin text-[#0a84ff]" />
+                <Loader2 className="h-6 w-6 animate-spin text-[#2997d5]" />
                 <p className="text-[12.5px]">در حال بررسی فایل‌های فیلم...</p>
               </div>
             ) : loadError ? (
@@ -382,7 +382,7 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
             )}
           </div>
 
-          <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-[#0e1014] px-4 py-2 text-[11px] text-white/35">
+          <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-[#11151e] px-4 py-2 text-[11px] text-white/35">
             <span className="inline-flex items-center gap-1.5">
               <ArrowRight className="h-3 w-3 rotate-180" />
               <span>Esc برای بازگشت</span>
@@ -396,7 +396,7 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
         </section>
 
         <aside className="hidden w-[300px] shrink-0 overflow-y-auto border-r border-white/[0.08] bg-[#0f1116] p-5 xl:block">
-          <div className="mx-auto aspect-[3/4] w-[168px] overflow-hidden rounded-xl border border-white/[0.08] bg-[#15171c]">
+          <div className="mx-auto aspect-[3/4] w-[168px] overflow-hidden rounded-xl border border-white/[0.08] bg-[#191f2a]">
             <PosterImage
               src={item.posterUrl}
               title={item.title}
@@ -475,7 +475,7 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
           </div>
           {sources?.folderPath ? (
             <p
-              className="font-latin mt-1.5 break-all rounded-lg border border-white/[0.06] bg-[#13151a] px-2.5 py-2 text-[10.5px] text-white/40"
+              className="font-latin mt-1.5 break-all rounded-lg border border-white/[0.06] bg-[#191f2a] px-2.5 py-2 text-[10.5px] text-white/40"
               dir="ltr"
             >
               {sources.folderPath}

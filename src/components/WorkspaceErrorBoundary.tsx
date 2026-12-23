@@ -40,7 +40,7 @@ export class WorkspaceErrorBoundary extends Component<
           <button
             type="button"
             onClick={() => this.setState({ error: null })}
-            className="rounded-lg bg-[#0a84ff] px-4 py-2 text-[12.5px] font-medium text-white hover:bg-[#2492ff]"
+            className="rounded-lg bg-[#2997d5] px-4 py-2 text-[12.5px] font-medium text-white hover:bg-[#3aa8e4]"
           >
             تلاش دوباره
           </button>

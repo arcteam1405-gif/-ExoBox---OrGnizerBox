@@ -11,6 +11,7 @@ import {
   Play,
   Send,
   Shapes,
+  Star,
   Trash2,
   Tv,
 } from 'lucide-react';
@@ -23,6 +24,9 @@ interface MediaGridProps {
   selectedId: string | null;
   viewMode: ViewMode;
   sortField: SortField;
+  posterSize?: 'sm' | 'md' | 'lg';
+  favoriteIds?: Set<string>;
+  onToggleFavorite?: (id: string) => void;
   onSelect: (id: string) => void;
   onMoveItem: (id: string, direction: 'up' | 'down') => void;
   onOpenHtmlImport: () => void;
@@ -41,6 +45,9 @@ export function MediaGrid({
   selectedId,
   viewMode,
   sortField,
+  posterSize = 'md',
+  favoriteIds,
+  onToggleFavorite,
   onSelect,
   onMoveItem,
   onOpenHtmlImport,
@@ -96,7 +103,7 @@ export function MediaGrid({
       ref={menuRef}
       dir="rtl"
       style={{ top: menu.y, left: menu.x }}
-      className="fixed z-50 w-48 overflow-hidden rounded-xl border border-white/[0.12] bg-[#1a1d24] py-1 shadow-2xl shadow-black/60"
+      className="fixed z-50 w-48 overflow-hidden rounded-xl border border-white/[0.12] bg-[#202938] py-1 shadow-2xl shadow-black/60"
       role="menu"
     >
       <p className="truncate px-3 py-1.5 text-[11px] text-white/40">{menu.item.title}</p>
@@ -193,26 +200,18 @@ export function MediaGrid({
   if (items.length === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
-        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#15171c] text-white/40">
-          <FolderOpen className="h-6 w-6" />
+        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-lg border" style={{ borderColor: 'var(--border)', background: 'var(--surface)', color: 'var(--text-muted)' }}>
+          <FolderOpen className="h-5 w-5" />
         </div>
-        <h3 className="text-base font-semibold text-white">موردی در این بخش پیدا نشد</h3>
-        <p className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-white/50">
-          می‌توانید پوشه دانلودشده HTML فیلم یا سریال را مستقیماً اینجا بکشید و رها کنید، یا از طریق TMDB عنوان جدید بیفزایید.
+        <h3 className="text-[14px] font-semibold" style={{ color: 'var(--text)' }}>موردی در این بخش پیدا نشد</h3>
+        <p className="mt-1.5 max-w-sm text-[12px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          می‌توانید پوشه دانلودشده HTML فیلم یا سریال را مستقیماً اینجا بکشید و رها کنید، فیلترها را تغییر دهید، یا از طریق TMDB عنوان جدید بیفزایید.
         </p>
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={onOpenHtmlImport}
-            className="rounded-lg bg-[#0a84ff] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#2492ff] transition-colors whitespace-nowrap"
-          >
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          <button type="button" onClick={onOpenHtmlImport} className="exo-btn exo-btn-primary">
             وارد کردن پوشه HTML
           </button>
-          <button
-            type="button"
-            onClick={onOpenTmdb}
-            className="rounded-lg border border-white/[0.1] bg-white/[0.05] px-4 py-2 text-[13px] font-medium text-white/85 hover:bg-white/[0.09] transition-colors whitespace-nowrap"
-          >
+          <button type="button" onClick={onOpenTmdb} className="exo-btn">
             جستجو در TMDB
           </button>
         </div>
@@ -225,7 +224,7 @@ export function MediaGrid({
     return (
       <>
       <div className="flex-1 overflow-y-auto px-5 py-4">
-        <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#13151a]">
+        <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#191f2a]">
           <table className="w-full text-right border-collapse">
             <thead>
               <tr className="border-b border-white/[0.07] text-[11.5px] font-medium text-white/45">
@@ -247,7 +246,7 @@ export function MediaGrid({
                     onClick={() => onSelect(item.id)}
                     onContextMenu={(event) => openContextMenu(item, event)}
                     className={`group cursor-pointer transition-colors duration-150 ${
-                      isSelected ? 'bg-[#0a84ff]/16' : 'hover:bg-white/[0.04]'
+                      isSelected ? 'bg-[#2997d5]/16' : 'hover:bg-white/[0.04]'
                     }`}
                   >
                     {canReorder ? (
@@ -280,7 +279,7 @@ export function MediaGrid({
                     ) : null}
                     <td className="px-4 py-2">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md border border-white/[0.08] bg-[#1a1d24]">
+                        <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md border border-white/[0.08] bg-[#202938]">
                           <PosterImage
                             src={item.posterUrl}
                             title={item.title}
@@ -348,10 +347,19 @@ export function MediaGrid({
 
   return (
     <>
-    <div className="flex-1 overflow-y-auto px-5 py-5">
-      <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+    <div className="exo-scroll flex-1 overflow-y-auto px-5 py-5 lg:px-7">
+      <div
+        className={`grid gap-4 ${
+          posterSize === 'sm'
+            ? 'grid-cols-3 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7'
+            : posterSize === 'lg'
+            ? 'grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
+            : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6'
+        }`}
+      >
         {items.map((item, idx) => {
           const isSelected = item.id === selectedId;
+          const isFavorite = favoriteIds?.has(item.id) ?? false;
           return (
             <div
               key={item.id}
@@ -365,17 +373,16 @@ export function MediaGrid({
                   onSelect(item.id);
                 }
               }}
-              className={`group relative flex flex-col text-right transition-transform duration-200 mac-ease focus-visible:outline-none ${
-                isSelected ? 'scale-[1.01]' : ''
-              }`}
+              className="group relative flex cursor-pointer flex-col text-right focus-visible:outline-none"
             >
-              {/* Poster Frame */}
+              {/* Poster Frame — fixed aspect ratio for every card */}
               <div
-                className={`relative aspect-[3/4] w-full overflow-hidden rounded-xl border transition-all duration-200 mac-ease bg-[#15171c] ${
-                  isSelected
-                    ? 'border-[#0a84ff] ring-2 ring-[#0a84ff]/35 shadow-lg shadow-black/40'
-                    : 'border-white/[0.08] group-hover:border-white/[0.18]'
-                }`}
+                className="relative aspect-[2/3] w-full overflow-hidden rounded-md border transition-colors duration-150"
+                style={{
+                  background: 'var(--surface)',
+                  borderColor: isSelected ? 'var(--accent)' : 'var(--border)',
+                  boxShadow: isSelected ? '0 0 0 1px var(--accent)' : undefined,
+                }}
               >
                 <PosterImage
                   src={item.posterUrl}
@@ -387,17 +394,27 @@ export function MediaGrid({
                 />
 
                 {/* Subtle bottom scrim only for quick trailer hover affordance */}
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
 
-                {/* Full-screen playback affordance (click passes through to the card) */}
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white shadow-lg backdrop-blur-md">
-                    <Play className="h-5 w-5 fill-current" />
-                  </span>
-                </div>
+                {onToggleFavorite ? (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onToggleFavorite(item.id);
+                    }}
+                    title={isFavorite ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
+                    aria-label={isFavorite ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
+                    className={`absolute right-2 top-2 rounded-md p-1.5 backdrop-blur-sm transition-opacity ${
+                      isFavorite ? 'bg-black/70 opacity-100' : 'bg-black/55 opacity-0 group-hover:opacity-100'
+                    }`}
+                  >
+                    <Star className="h-3.5 w-3.5" style={{ color: isFavorite ? 'var(--warning)' : '#fff', fill: isFavorite ? 'var(--warning)' : 'transparent' }} />
+                  </button>
+                ) : null}
 
                 {/* Hover Quick Actions */}
-                <div className="absolute inset-x-2.5 bottom-2.5 flex items-center justify-between opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                <div className="absolute inset-x-2 bottom-2 flex items-center justify-between opacity-0 transition-opacity duration-150 group-hover:opacity-100">
                   {item.trailerUrl ? (
                     <button
                       type="button"
@@ -405,7 +422,7 @@ export function MediaGrid({
                         e.stopPropagation();
                         onQuickPlayTrailer(item);
                       }}
-                      className="flex items-center gap-1.5 rounded-lg bg-black/75 backdrop-blur-md border border-white/15 px-2.5 py-1.5 text-[11.5px] font-medium text-white hover:bg-[#0a84ff] hover:border-[#0a84ff] transition-colors"
+                      className="flex items-center gap-1.5 rounded-md bg-black/75 px-2 py-1 text-[10.5px] font-medium text-white backdrop-blur-md hover:bg-[#2997d5]"
                     >
                       <Play className="h-3 w-3 fill-current" />
                       <span>تریلر</span>
@@ -416,7 +433,7 @@ export function MediaGrid({
 
                   {sortField === 'custom' ? (
                     <div
-                      className="flex items-center gap-1 rounded-lg bg-black/75 backdrop-blur-md border border-white/15 p-0.5"
+                      className="flex items-center gap-0.5 rounded-md border border-white/15 bg-black/75 p-0.5 backdrop-blur-md"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
@@ -442,27 +459,27 @@ export function MediaGrid({
                 </div>
               </div>
 
-              {/* Clean Unboxed Metadata Beneath Poster (Zero-Pill Discipline) */}
-              <div className="mt-2.5 space-y-0.5 px-0.5">
+              {/* Calm metadata under the poster: title, year, rating, type and genre */}
+              <div className="mt-2 space-y-0.5 px-0.5">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="truncate text-[13.5px] font-semibold text-white/95 group-hover:text-white">
+                  <h3 className="truncate text-[12.5px] font-medium" style={{ color: 'var(--text)' }} title={item.title}>
                     {item.title}
                   </h3>
                   {isItemIncomplete(item) ? (
-                    <span className="text-[11px] font-medium text-amber-300/85 shrink-0">
+                    <span className="shrink-0 text-[10px] font-medium" style={{ color: 'var(--warning)' }}>
                       ناقص
                     </span>
                   ) : null}
                 </div>
 
-                <div className="flex items-center gap-1.5 text-[12px] text-white/50 truncate">
-                  <span className="inline-flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-1.5 truncate text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="inline-flex shrink-0 items-center gap-1">
                     {item.mediaType === 'series' ? (
-                      <Tv className="h-3 w-3 text-white/40" />
+                      <Tv className="h-3 w-3" style={{ color: 'var(--text-muted)' }} />
                     ) : item.mediaType === 'animation' ? (
-                      <Shapes className="h-3 w-3 text-white/40" />
+                      <Shapes className="h-3 w-3" style={{ color: 'var(--text-muted)' }} />
                     ) : (
-                      <Film className="h-3 w-3 text-white/40" />
+                      <Film className="h-3 w-3" style={{ color: 'var(--text-muted)' }} />
                     )}
                     {item.mediaType === 'series'
                       ? 'سریال'
@@ -481,7 +498,7 @@ export function MediaGrid({
                   {item.rating > 0 ? (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="font-mono-num text-amber-300/85">
+                      <span className="font-mono-num" style={{ color: 'var(--warning)' }}>
                         {item.rating.toFixed(1)}
                       </span>
                     </>
@@ -489,7 +506,7 @@ export function MediaGrid({
                 </div>
 
                 {item.genres.length > 0 ? (
-                  <p className="truncate text-[11.5px] text-white/38">
+                  <p className="truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
                     {item.genres.slice(0, 2).join(' · ')}
                   </p>
                 ) : null}

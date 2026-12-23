@@ -29,12 +29,19 @@ import { MediaGrid } from './components/MediaGrid';
 import { MetadataVerification } from './components/MetadataVerification';
 import { MovieTheater } from './components/MovieTheater';
 import { NetworkToolsModal } from './components/NetworkToolsModal';
-import { PreviewInspector } from './components/PreviewInspector';
 import { SettingsModal } from './components/SettingsModal';
-import { Sidebar } from './components/Sidebar';
+import { Dashboard } from './components/Dashboard';
+import { LibraryToolbar, EMPTY_LIBRARY_FILTERS, type LibraryFilters, type PosterSize } from './components/LibraryToolbar';
+import { MovieDetailsDrawer } from './components/MovieDetailsDrawer';
+import { TransferHistory } from './components/TransferHistory';
+import { AppSidebar } from './components/layout/AppSidebar';
+import { AppHeader } from './components/layout/AppHeader';
+import { GlobalSearch } from './components/layout/GlobalSearch';
+import { LIBRARY_SECTION_LABELS, WORKSPACE_LABELS, type LibrarySection, type NavTarget } from './components/layout/navigation';
 import { TmdbModal } from './components/TmdbModal';
 import { TrailerModal } from './components/TrailerModal';
 import { WorkspaceErrorBoundary } from './components/WorkspaceErrorBoundary';
+import { TransferQueuePanel } from './components/TransferQueuePanel';
 import { STARTER_LIBRARY } from './data/starterLibrary';
 import type {
   ActorProfile,
@@ -128,8 +135,23 @@ export default function App() {
     return initial[0]?.id ?? null;
   });
 
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('library');
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('dashboard');
   const [activeFilter, setActiveFilter] = useState<SidebarFilter>('all');
+  const [favoriteOnly, setFavoriteOnly] = useState(false);
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem('exobox_favorites_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return new Set<string>(Array.isArray(parsed) ? parsed.filter((value) => typeof value === 'string') : []);
+    } catch {
+      return new Set<string>();
+    }
+  });
+  const [libraryFilters, setLibraryFilters] = useState<LibraryFilters>(EMPTY_LIBRARY_FILTERS);
+  const [posterSize, setPosterSize] = useState<PosterSize>('md');
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [transferJobs, setTransferJobs] = useState<TransferJobView[]>([]);
   const [animationSubFilter, setAnimationSubFilter] = useState<'all' | 'movie' | 'series'>('all');
   const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
   const [selectedActorFilter, setSelectedActorFilter] = useState<string | null>(null);
@@ -141,13 +163,11 @@ export default function App() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
 
-  // Collapsible desktop panels
+  // Collapsible desktop sidebar
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [previewCollapsed, setPreviewCollapsed] = useState(false);
 
   const [tmdbConfigured, setTmdbConfigured] = useState<boolean | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
 
   // Actors, Hard Drives, Modals & Drag-and-drop state
   const [actors, setActors] = useState<ActorProfile[]>(() =>
@@ -198,6 +218,43 @@ export default function App() {
   useEffect(() => {
     setActors((prev) => buildActorsFromLibrary(prev, library));
   }, [library]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('exobox_favorites_v1', JSON.stringify(Array.from(favoriteIds)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [favoriteIds]);
+
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let cancelled = false;
+    const loadJobs = () => {
+      void listTransferJobs()
+        .then((rows) => {
+          if (!cancelled) setTransferJobs(rows);
+        })
+        .catch(() => undefined);
+    };
+    loadJobs();
+    const timer = window.setInterval(loadJobs, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setGlobalSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     if (isDesktop()) return;
@@ -428,7 +485,13 @@ export default function App() {
     const q = searchQuery.trim().toLowerCase();
     const actorFilterKey = selectedActorFilter ? normalizeActorKey(selectedActorFilter) : null;
 
+    const activeGenre = libraryFilters.genre || selectedGenre;
+    const yearFrom = libraryFilters.yearFrom ? Number(libraryFilters.yearFrom) : null;
+    const yearTo = libraryFilters.yearTo ? Number(libraryFilters.yearTo) : null;
+    const minRating = libraryFilters.minRating ? Number(libraryFilters.minRating) : null;
+
     const filtered = library.filter((item) => {
+      if (favoriteOnly && !favoriteIds.has(item.id)) return false;
       if (actorFilterKey) {
         const hasActor = item.cast.some(
           (c) => normalizeActorKey(c.name) === actorFilterKey
@@ -436,11 +499,20 @@ export default function App() {
         if (!hasActor) return false;
       }
 
-      if (selectedGenre && !item.genres.includes(selectedGenre)) {
+      if (activeGenre && !item.genres.includes(activeGenre)) {
         return false;
       }
+      if (libraryFilters.country && !(item.countries || []).includes(libraryFilters.country)) {
+        return false;
+      }
+      if (yearFrom !== null && (!item.year || item.year < yearFrom)) return false;
+      if (yearTo !== null && (!item.year || item.year > yearTo)) return false;
+      if (minRating !== null && item.rating < minRating) return false;
+      if (libraryFilters.driveId && item.driveId !== libraryFilters.driveId) return false;
+      if (libraryFilters.archiveStatus === 'complete' && isItemIncomplete(item)) return false;
+      if (libraryFilters.archiveStatus === 'incomplete' && !isItemIncomplete(item)) return false;
 
-      if (!selectedGenre && !actorFilterKey) {
+      if (!activeGenre && !actorFilterKey) {
         if (activeFilter === 'movie' && item.mediaType !== 'movie') return false;
         if (activeFilter === 'series' && item.mediaType !== 'series') return false;
         if (activeFilter === 'animation') {
@@ -503,11 +575,14 @@ export default function App() {
     searchQuery,
     sortField,
     sortDirection,
+    favoriteOnly,
+    favoriteIds,
+    libraryFilters,
   ]);
 
   const selectedItem = useMemo(
-    () => library.find((item) => item.id === selectedId) ?? filteredItems[0] ?? null,
-    [library, selectedId, filteredItems]
+    () => library.find((item) => item.id === selectedId) ?? null,
+    [library, selectedId]
   );
 
   const theaterItem = useMemo(
@@ -518,8 +593,54 @@ export default function App() {
   const handleSelect = (id: string) => {
     setSelectedId(id);
     setTheaterMode('movie');
-    setTheaterOpenId(id);
-    setMobilePreviewOpen(false);
+    setTheaterOpenId(null);
+    setDetailsOpen(true);
+  };
+
+  const handleToggleFavorite = (id: string) => {
+    setFavoriteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleNavigate = (target: NavTarget) => {
+    setMobileSidebarOpen(false);
+    setGlobalSearchOpen(false);
+    if (target.type === 'extensions') {
+      setNetworkToolsOpen(true);
+      return;
+    }
+    setDetailsOpen(false);
+    if (target.type === 'library') {
+      setWorkspaceMode('library');
+      setSelectedActorFilter(null);
+      setSelectedGenre(null);
+      setLibraryFilters((prev) => ({ ...prev, genre: '' }));
+      if (target.section === 'favorites') {
+        setFavoriteOnly(true);
+        setActiveFilter('all');
+      } else {
+        setFavoriteOnly(false);
+        setActiveFilter(target.section === 'all' ? 'all' : target.section);
+        setAnimationSubFilter('all');
+      }
+      return;
+    }
+    if (target.mode !== 'library') {
+      setFavoriteOnly(false);
+      setActiveFilter('all');
+    }
+    setWorkspaceMode(target.mode);
+  };
+
+  const refreshTransferJobs = () => {
+    if (!isDesktop()) return;
+    void listTransferJobs()
+      .then((rows) => setTransferJobs(rows))
+      .catch(() => undefined);
   };
 
   /** پخش سریع تریلر از کارت پوستر، مستقیماً در نمای تمام‌صفحه و روی تب تریلر. */
@@ -527,7 +648,7 @@ export default function App() {
     setSelectedId(item.id);
     setTheaterMode('trailer');
     setTheaterOpenId(item.id);
-    setMobilePreviewOpen(false);
+    setDetailsOpen(false);
   };
 
   /** پخش کامل فیلم/سریال از منوی راست‌کلیک کارت. */
@@ -535,14 +656,14 @@ export default function App() {
     setSelectedId(item.id);
     setTheaterMode('movie');
     setTheaterOpenId(item.id);
-    setMobilePreviewOpen(false);
+    setDetailsOpen(false);
   };
 
   /** ویرایش متادیتا در میز مرتب‌سازی. */
   const handleEditItemFromMenu = (item: MediaItem) => {
     setSelectedId(item.id);
     setWorkspaceMode('incomplete');
-    setMobilePreviewOpen(false);
+    setDetailsOpen(false);
   };
 
   /** باز کردن پوشه واقعی اثر در Explorer؛ اول پوشه مقصد، بعد مسیر مبدأ. */
@@ -731,7 +852,7 @@ export default function App() {
       }
       return next;
     });
-    setMobilePreviewOpen(false);
+    setDetailsOpen(false);
   };
 
   const handleMoveItem = (id: string, direction: 'up' | 'down') => {
@@ -822,9 +943,48 @@ export default function App() {
       ? 'کامل‌شده‌ها'
       : 'نیازمند تکمیل';
 
+  const activeNavKey =
+    workspaceMode === 'library'
+      ? favoriteOnly
+        ? 'library:favorites'
+        : activeFilter === 'movie'
+        ? 'library:movie'
+        : activeFilter === 'series'
+        ? 'library:series'
+        : activeFilter === 'animation'
+        ? 'library:animation'
+        : 'library:all'
+      : workspaceMode;
+
+  const activeLibrarySection: LibrarySection = favoriteOnly
+    ? 'favorites'
+    : activeFilter === 'movie' || activeFilter === 'series' || activeFilter === 'animation'
+    ? activeFilter
+    : 'all';
+
+  const breadcrumb: Array<{ label: string; onClick?: () => void }> =
+    workspaceMode === 'library'
+      ? [
+          { label: 'کتابخانه', onClick: () => handleNavigate({ type: 'library', section: 'all' }) },
+          { label: LIBRARY_SECTION_LABELS[activeLibrarySection] },
+          ...(selectedActorFilter ? [{ label: `بازیگر: ${selectedActorFilter}` }] : []),
+          ...(selectedGenre || libraryFilters.genre ? [{ label: `ژانر: ${selectedGenre || libraryFilters.genre}` }] : []),
+        ]
+      : [{ label: WORKSPACE_LABELS[workspaceMode] }];
+
+  const activeTransfers = transferJobs.filter((job) =>
+    ['running', 'queued', 'paused', 'finalizing'].includes(job.state)
+  ).length;
+
+  const hasActiveLibraryFilters =
+    Boolean(libraryFilters.country || libraryFilters.genre || libraryFilters.yearFrom || libraryFilters.yearTo || libraryFilters.minRating || libraryFilters.driveId) ||
+    libraryFilters.archiveStatus !== 'all' ||
+    Boolean(selectedGenre || selectedActorFilter);
+
   return (
     <div
-      className="relative flex h-screen w-screen overflow-hidden bg-[#0b0c0f] text-[#f3f4f6]"
+      className="relative flex h-screen w-screen overflow-hidden"
+      style={{ background: 'var(--bg)', color: 'var(--text)' }}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -850,275 +1010,85 @@ export default function App() {
         }
       }}
     >
-      {/* Desktop Sidebar (Collapsible) */}
-      {!sidebarCollapsed ? (
-        <div className="hidden md:block h-full">
-          <Sidebar
-            workspaceMode={workspaceMode}
-            activeFilter={activeFilter}
-            selectedGenre={selectedGenre}
-            genres={genres}
-            counts={counts}
-            siteProfilesCount={siteProfiles.length}
-            actorsCount={actors.length}
-            drivesCount={drives.length}
-            onSelectWorkspaceMode={setWorkspaceMode}
-            onSelectFilter={(f) => {
-              setSelectedActorFilter(null);
-              setAnimationSubFilter('all');
-              setActiveFilter(f);
-            }}
-            onSelectGenre={(g) => {
-              setSelectedActorFilter(null);
-              setSelectedGenre(g);
-            }}
-            onOpenHtmlImport={() => {
-              setDroppedFilesQueue(null);
-              setHtmlModalOpen(true);
-            }}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onExportLibrary={handleExportLibrary}
-            onCollapse={() => setSidebarCollapsed(true)}
-            tmdbConfigured={tmdbConfigured}
-          />
-        </div>
-      ) : null}
+      {/* Single RTL primary sidebar */}
+      <div className="hidden h-full md:block">
+        <AppSidebar
+          collapsed={sidebarCollapsed}
+          activeKey={activeNavKey}
+          counts={{
+            all: counts.all,
+            movie: counts.movie,
+            series: counts.series,
+            animation: counts.animation,
+            favorites: favoriteIds.size,
+            incomplete: counts.incomplete,
+          }}
+          actorsCount={actors.length}
+          drivesCount={drives.length}
+          activeJobs={activeTransfers}
+          tmdbConfigured={tmdbConfigured}
+          onNavigate={handleNavigate}
+          onToggleCollapse={() => setSidebarCollapsed((value) => !value)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      </div>
 
-      {/* Mobile Sidebar Drawer */}
+      {/* Mobile sidebar drawer */}
       {mobileSidebarOpen ? (
         <div
-          className="fixed inset-0 z-40 flex md:hidden bg-black/70 backdrop-blur-sm"
+          className="fixed inset-0 z-40 flex bg-black/70 backdrop-blur-sm md:hidden"
           onClick={() => setMobileSidebarOpen(false)}
         >
-          <div className="h-full" onClick={(e) => e.stopPropagation()}>
-            <Sidebar
-              workspaceMode={workspaceMode}
-              activeFilter={activeFilter}
-              selectedGenre={selectedGenre}
-              genres={genres}
-              counts={counts}
-              siteProfilesCount={siteProfiles.length}
+          <div className="h-full" onClick={(event) => event.stopPropagation()}>
+            <AppSidebar
+              collapsed={false}
+              activeKey={activeNavKey}
+              counts={{
+                all: counts.all,
+                movie: counts.movie,
+                series: counts.series,
+                animation: counts.animation,
+                favorites: favoriteIds.size,
+                incomplete: counts.incomplete,
+              }}
               actorsCount={actors.length}
               drivesCount={drives.length}
-              onSelectWorkspaceMode={(m) => {
-                setWorkspaceMode(m);
+              activeJobs={activeTransfers}
+              tmdbConfigured={tmdbConfigured}
+              onNavigate={(target) => {
+                handleNavigate(target);
                 setMobileSidebarOpen(false);
               }}
-              onSelectFilter={(f) => {
-                setSelectedActorFilter(null);
-                setAnimationSubFilter('all');
-                setActiveFilter(f);
-                setMobileSidebarOpen(false);
-              }}
-              onSelectGenre={(g) => {
-                setSelectedActorFilter(null);
-                setSelectedGenre(g);
-                setMobileSidebarOpen(false);
-              }}
-              onOpenHtmlImport={() => {
-                setMobileSidebarOpen(false);
-                setDroppedFilesQueue(null);
-                setHtmlModalOpen(true);
-              }}
+              onToggleCollapse={() => setMobileSidebarOpen(false)}
               onOpenSettings={() => {
                 setMobileSidebarOpen(false);
                 setSettingsOpen(true);
               }}
-              onExportLibrary={handleExportLibrary}
-              tmdbConfigured={tmdbConfigured}
             />
           </div>
         </div>
       ) : null}
 
       {/* Center Workspace */}
-      <main className="flex flex-1 flex-col min-w-0 bg-[#0b0c0f]">
-        {/* Minimal macOS Top Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#101216]/90 backdrop-blur-xl px-5 py-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileSidebarOpen(true)}
-              className="md:hidden rounded-lg p-1.5 text-white/70 hover:bg-white/[0.08]"
-              aria-label="منو"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-
-            {sidebarCollapsed ? (
-              <button
-                type="button"
-                onClick={() => setSidebarCollapsed(false)}
-                title="باز کردن نوار کناری"
-                className="hidden md:inline-flex rounded-lg p-1.5 text-white/60 hover:bg-white/[0.08] hover:text-white transition-colors"
-              >
-                <PanelRightOpen className="h-4 w-4" />
-              </button>
-            ) : null}
-
-            <div className="flex items-baseline gap-2.5 min-w-0">
-              <h1 className="truncate text-[15.5px] font-semibold tracking-tight text-white">
-                {sectionHeading}
-              </h1>
-              {workspaceMode === 'library' ? (
-                <span className="font-mono-num text-[12px] text-white/40 shrink-0">
-                  {filteredItems.length} عنوان
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Minimal Workspace Mode Switcher */}
-            <div className="flex items-center gap-0.5 rounded-lg bg-[#171920] p-0.5 border border-white/[0.08]">
-              <button
-                type="button"
-                onClick={() => setWorkspaceMode('library')}
-                className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
-                  workspaceMode === 'library'
-                    ? 'bg-[#282c36] text-white'
-                    : 'text-white/55 hover:text-white'
-                }`}
-              >
-                آرشیو
-              </button>
-              <button
-                type="button"
-                onClick={() => setWorkspaceMode('incomplete')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
-                  workspaceMode === 'incomplete'
-                    ? 'bg-[#0a84ff] text-white'
-                    : 'text-white/65 hover:text-white'
-                }`}
-              >
-                <SlidersHorizontal className="h-3 w-3" />
-                <span>ناقص‌ها</span>
-                <span className="font-mono-num text-[11px] opacity-80">
-                  ({counts.incomplete})
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setWorkspaceMode('add')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
-                  workspaceMode === 'add'
-                    ? 'bg-[#0a84ff] text-white'
-                    : 'text-white/65 hover:text-white'
-                }`}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>افزودن</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setWorkspaceMode('actors')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
-                  workspaceMode === 'actors'
-                    ? 'bg-[#0a84ff] text-white'
-                    : 'text-white/65 hover:text-white'
-                }`}
-              >
-                <Users className="h-3.5 w-3.5" />
-                <span>بازیگران</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setWorkspaceMode('drives')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
-                  workspaceMode === 'drives'
-                    ? 'bg-[#0a84ff] text-white'
-                    : 'text-white/65 hover:text-white'
-                }`}
-              >
-                <HardDrive className="h-3.5 w-3.5" />
-                <span>هاردها</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setWorkspaceMode('verify')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
-                  workspaceMode === 'verify'
-                    ? 'bg-[#0a84ff] text-white'
-                    : 'text-white/65 hover:text-white'
-                }`}
-              >
-                <BadgeCheck className="h-3.5 w-3.5" />
-                <span>اعتبارسنجی</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setNetworkToolsOpen(true)}
-                className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium text-white/65 hover:text-white whitespace-nowrap"
-              >
-                <Globe2 className="h-3.5 w-3.5" />
-                <span>شبکه و افزونه</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setWorkspaceMode('inbox');
-                  setInboxNotice(null);
-                }}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors whitespace-nowrap ${
-                  workspaceMode === 'inbox'
-                    ? 'bg-[#0a84ff] text-white'
-                    : 'text-white/65 hover:text-white'
-                }`}
-              >
-                <Inbox className="h-3.5 w-3.5" />
-                <span>پوشه خام</span>
-              </button>
-            </div>
-
-            {workspaceMode === 'library' ? (
-              <>
-                <div className="relative w-44 sm:w-56">
-                  <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/40" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="جستجو..."
-                    className="w-full rounded-lg border border-white/[0.09] bg-[#171920] py-1.5 pr-8 pl-7 text-[12.5px] text-white placeholder:text-white/35 focus:border-[#0a84ff] focus:outline-none"
-                  />
-                  {searchQuery ? (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      className="absolute left-2 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
-                      aria-label="پاک کردن جستجو"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  ) : null}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDroppedFilesQueue(null);
-                    setHtmlModalOpen(true);
-                  }}
-                  className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[12px] font-medium text-white/85 hover:bg-white/[0.1] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <FolderInput className="h-3.5 w-3.5 text-[#0a84ff]" />
-                  <span>پوشه HTML</span>
-                </button>
-
-                {previewCollapsed ? (
-                  <button
-                    type="button"
-                    onClick={() => setPreviewCollapsed(false)}
-                    title="باز کردن پنل پیش‌نمایش"
-                    className="hidden lg:inline-flex rounded-lg border border-white/[0.09] bg-white/[0.05] p-1.5 text-white/70 hover:bg-white/[0.1] hover:text-white transition-colors"
-                  >
-                    <PanelLeftOpen className="h-4 w-4" />
-                  </button>
-                ) : null}
-              </>
-            ) : null}
-          </div>
-        </header>
+      {/* Center workspace */}
+      <main className="flex min-w-0 flex-1 flex-col" style={{ background: 'var(--bg)' }}>
+        <AppHeader
+          breadcrumb={breadcrumb}
+          jobs={transferJobs}
+          incompleteCount={counts.incomplete}
+          notice={inboxNotice}
+          onOpenSidebar={() => setMobileSidebarOpen(true)}
+          onOpenSearch={() => setGlobalSearchOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onAddTitle={() => handleNavigate({ type: 'workspace', mode: 'add' })}
+          onImportHtml={() => {
+            setDroppedFilesQueue(null);
+            setHtmlModalOpen(true);
+          }}
+          onOpenExtensions={() => setNetworkToolsOpen(true)}
+          onOpenQueue={() => handleNavigate({ type: 'workspace', mode: 'queue' })}
+          onOpenIncomplete={() => handleNavigate({ type: 'workspace', mode: 'incomplete' })}
+        />
 
         {inboxNotice ? (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-5 py-2 text-[12px] text-amber-100">
@@ -1136,7 +1106,38 @@ export default function App() {
           </div>
         ) : null}
 
-        {workspaceMode === 'f2m' ? (
+        {workspaceMode === 'dashboard' ? (
+          <Dashboard
+            library={library}
+            drives={drives}
+            actors={actors}
+            jobs={transferJobs}
+            notice={inboxNotice}
+            onNavigate={handleNavigate}
+            onSelectMedia={(item) => handleSelect(item.id)}
+            onOpenHtmlImport={() => {
+              setDroppedFilesQueue(null);
+              setHtmlModalOpen(true);
+            }}
+            onRefreshJobs={refreshTransferJobs}
+          />
+        ) : workspaceMode === 'queue' ? (
+          <div className="exo-scroll min-h-0 flex-1 overflow-y-auto" style={{ background: 'var(--bg)' }}>
+            <div className="mx-auto max-w-[1300px] px-5 py-5 lg:px-7">
+              <div className="mb-4">
+                <h1 className="text-[19px] font-semibold">صف انتقال</h1>
+                <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                  وضعیت لحظه‌ای کارهای واقعی موتور انتقال
+                </p>
+              </div>
+              <div className="overflow-hidden rounded-lg border" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+                <TransferQueuePanel refreshSignal={transferJobs.length} onJobCompleted={refreshTransferJobs} />
+              </div>
+            </div>
+          </div>
+        ) : workspaceMode === 'history' ? (
+          <TransferHistory />
+        ) : workspaceMode === 'f2m' ? (
           <WorkspaceErrorBoundary title="کاتالوگ فیلم‌۲مدیا و زردفیلم">
             <Film2MediaWorkspace initialQuery={catalogInitialQuery} />
           </WorkspaceErrorBoundary>
@@ -1218,109 +1219,36 @@ export default function App() {
           />
         ) : (
           <>
-            {/* Minimal Sorting & View Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] bg-[#0e1014] px-5 py-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11.5px] text-white/45">مرتب‌سازی:</span>
-                <select
-                  value={sortField}
-                  onChange={(e) => {
-                    const next = e.target.value as SortField;
-                    setSortField(next);
-                    if (next === 'rating' || next === 'year' || next === 'createdAt') {
-                      setSortDirection('desc');
-                    } else {
-                      setSortDirection('asc');
-                    }
-                  }}
-                  className="rounded-md border border-white/[0.08] bg-[#16181f] px-2.5 py-1 text-[12px] text-white/90 focus:border-[#0a84ff] focus:outline-none"
-                >
-                  <option value="custom">ترتیب دلخواه (دستی)</option>
-                  <option value="rating">امتیاز</option>
-                  <option value="year">سال انتشار</option>
-                  <option value="title">نام اثر</option>
-                  <option value="director">کارگردان</option>
-                  <option value="country">کشور</option>
-                  <option value="createdAt">تاریخ افزودن</option>
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() => setSortDirection((d) => (d === 'asc' ? 'desc' : 'asc'))}
-                  title={sortDirection === 'asc' ? 'صعودی' : 'نزولی'}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#16181f] px-2 py-1 text-[11.5px] text-white/70 hover:text-white transition-colors whitespace-nowrap"
-                >
-                  <ArrowDownUp className="h-3 w-3" />
-                  <span>{sortDirection === 'asc' ? 'صعودی' : 'نزولی'}</span>
-                </button>
-
-                {activeFilter === 'animation' && !selectedGenre && !selectedActorFilter ? (
-                  <div className="flex items-center gap-0.5 rounded-lg bg-[#16181f] p-0.5 border border-white/[0.07]">
-                    {(
-                      [
-                        { id: 'all', label: 'همه انیمیشن‌ها' },
-                        { id: 'movie', label: 'انیمیشن سینمایی' },
-                        { id: 'series', label: 'انیمیشن سریالی' },
-                      ] as const
-                    ).map((sub) => (
-                      <button
-                        key={sub.id}
-                        type="button"
-                        onClick={() => setAnimationSubFilter(sub.id)}
-                        className={`rounded-md px-2 py-0.5 text-[11.5px] transition-colors whitespace-nowrap ${
-                          animationSubFilter === sub.id
-                            ? 'bg-[#0a84ff] text-white font-medium'
-                            : 'text-white/55 hover:text-white'
-                        }`}
-                      >
-                        {sub.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-
-                {selectedActorFilter ? (
-                  <div className="inline-flex items-center gap-1.5 rounded-md border border-[#0a84ff]/40 bg-[#0a84ff]/15 px-2.5 py-0.5 text-[11.5px] text-white">
-                    <span>بازیگر: {selectedActorFilter}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedActorFilter(null)}
-                      className="text-white/70 hover:text-white"
-                      aria-label="حذف فیلتر بازیگر"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="flex items-center gap-1 rounded-lg bg-[#16181f] p-0.5 border border-white/[0.07]">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('grid')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                    viewMode === 'grid'
-                      ? 'bg-[#282c36] text-white shadow-sm'
-                      : 'text-white/50 hover:text-white/85'
-                  }`}
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                  <span>پوستر</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('list')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                    viewMode === 'list'
-                      ? 'bg-[#282c36] text-white shadow-sm'
-                      : 'text-white/50 hover:text-white/85'
-                  }`}
-                >
-                  <List className="h-3.5 w-3.5" />
-                  <span>فهرست</span>
-                </button>
-              </div>
-            </div>
+            <LibraryToolbar
+              section={activeLibrarySection}
+              searchQuery={searchQuery}
+              sortField={sortField}
+              sortDirection={sortDirection}
+              viewMode={viewMode}
+              posterSize={posterSize}
+              filters={libraryFilters}
+              genres={genres}
+              countries={availableCountries}
+              drives={drives}
+              resultCount={filteredItems.length}
+              totalCount={library.length}
+              hasActiveFilters={hasActiveLibraryFilters}
+              onSectionChange={(section) => handleNavigate({ type: 'library', section })}
+              onSearchChange={setSearchQuery}
+              onSortFieldChange={(next) => {
+                setSortField(next);
+                setSortDirection(next === 'rating' || next === 'year' || next === 'createdAt' ? 'desc' : 'asc');
+              }}
+              onToggleSortDirection={() => setSortDirection((value) => (value === 'asc' ? 'desc' : 'asc'))}
+              onViewModeChange={setViewMode}
+              onPosterSizeChange={setPosterSize}
+              onFiltersChange={setLibraryFilters}
+              onClearFilters={() => {
+                setLibraryFilters(EMPTY_LIBRARY_FILTERS);
+                setSelectedGenre(null);
+                setSelectedActorFilter(null);
+              }}
+            />
 
             <CatalogSearchResults
               query={searchQuery}
@@ -1337,6 +1265,9 @@ export default function App() {
               selectedId={selectedItem?.id ?? null}
               viewMode={viewMode}
               sortField={sortField}
+              posterSize={posterSize}
+              favoriteIds={favoriteIds}
+              onToggleFavorite={handleToggleFavorite}
               onSelect={handleSelect}
               onMoveItem={handleMoveItem}
               onOpenHtmlImport={() => {
@@ -1356,67 +1287,66 @@ export default function App() {
         )}
       </main>
 
-      {/* Desktop Collapsible Preview Inspector (Library mode) */}
-      {workspaceMode === 'library' && !previewCollapsed ? (
-        <div className="hidden lg:block h-full">
-          <PreviewInspector
-            item={selectedItem}
-            drives={drives}
-            onUpdate={handleUpdateItem}
-            onDelete={handleDeleteItem}
-            onSyncTmdb={(item) => setTmdbModalState({ open: true, target: item })}
-            onOpenTrailerModal={(item) => setTrailerModalItem(item)}
-            onFilterByGenre={(genre) => setSelectedGenre(genre)}
-            onSelectActor={(actorName) => {
-              setSelectedActorFilter(actorName);
-              setSelectedGenre(null);
-            }}
-            onOpenInOrganizer={(item) => {
-              setSelectedId(item.id);
-              setWorkspaceMode('incomplete');
-            }}
-            onCollapse={() => setPreviewCollapsed(true)}
-          />
-        </div>
+      {/* Movie details inspector opens only on selection; the library stays full width. */}
+      {workspaceMode === 'library' && detailsOpen && selectedItem ? (
+        <MovieDetailsDrawer
+          item={selectedItem}
+          drives={drives}
+          onUpdate={handleUpdateItem}
+          onDelete={handleDeleteItem}
+          onSyncTmdb={(item) => setTmdbModalState({ open: true, target: item })}
+          onOpenTrailerModal={(item) => setTrailerModalItem(item)}
+          onFilterByGenre={(genre) => {
+            setLibraryFilters((prev) => ({ ...prev, genre }));
+            setSelectedGenre(null);
+          }}
+          onSelectActor={(actorName) => {
+            setSelectedActorFilter(actorName);
+            setSelectedGenre(null);
+          }}
+          onOpenInOrganizer={(item) => {
+            setSelectedId(item.id);
+            setWorkspaceMode('incomplete');
+          }}
+          onClose={() => setDetailsOpen(false)}
+        />
       ) : null}
 
-      {/* Mobile Preview Sheet (Library mode) */}
-      {workspaceMode === 'library' && mobilePreviewOpen && selectedItem ? (
-        <div
-          className="fixed inset-0 z-40 flex lg:hidden justify-end bg-black/75 backdrop-blur-sm"
-          onClick={() => setMobilePreviewOpen(false)}
-        >
-          <div className="h-full w-full max-w-md" onClick={(e) => e.stopPropagation()}>
-            <PreviewInspector
-              item={selectedItem}
-              drives={drives}
-              onUpdate={handleUpdateItem}
-              onDelete={handleDeleteItem}
-              onSyncTmdb={(item) => setTmdbModalState({ open: true, target: item })}
-              onOpenTrailerModal={(item) => setTrailerModalItem(item)}
-              onFilterByGenre={(genre) => {
-                setSelectedGenre(genre);
-                setMobilePreviewOpen(false);
-              }}
-              onSelectActor={(actorName) => {
-                setSelectedActorFilter(actorName);
-                setSelectedGenre(null);
-                setMobilePreviewOpen(false);
-              }}
-              onOpenInOrganizer={(item) => {
-                setSelectedId(item.id);
-                setWorkspaceMode('incomplete');
-                setMobilePreviewOpen(false);
-              }}
-              onCloseMobile={() => setMobilePreviewOpen(false)}
-            />
-          </div>
-        </div>
-      ) : null}
+      <GlobalSearch
+        open={globalSearchOpen}
+        library={library}
+        actors={actors}
+        drives={drives}
+        jobs={transferJobs}
+        onClose={() => setGlobalSearchOpen(false)}
+        onSelectMedia={(item) => {
+          setSelectedId(item.id);
+          setWorkspaceMode('library');
+          setDetailsOpen(true);
+        }}
+        onFilterActor={(name) => {
+          setSelectedActorFilter(name);
+          setSelectedGenre(null);
+          setActiveFilter('all');
+          setFavoriteOnly(false);
+          setWorkspaceMode('library');
+        }}
+        onFilterGenre={(name) => {
+          setLibraryFilters((prev) => ({ ...prev, genre: name }));
+          setSelectedGenre(null);
+          setWorkspaceMode('library');
+        }}
+        onNavigate={(target) => {
+          if (target === 'incomplete') handleNavigate({ type: 'workspace', mode: 'incomplete' });
+          else if (target === 'drives') handleNavigate({ type: 'workspace', mode: 'drives' });
+          else if (target === 'queue') handleNavigate({ type: 'workspace', mode: 'queue' });
+          else handleNavigate({ type: 'workspace', mode: 'inbox' });
+        }}
+      />
 
       {/* Library action toast */}
       {actionNotice ? (
-        <div className="pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-white/[0.12] bg-[#1b1e26] px-4 py-2 text-[12.5px] text-white shadow-2xl">
+        <div className="pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-white/[0.12] bg-[#202938] px-4 py-2 text-[12.5px] text-white shadow-2xl">
           {actionNotice}
         </div>
       ) : null}
@@ -1424,8 +1354,8 @@ export default function App() {
       {/* Global Window Drag-and-Drop Overlay */}
       {isWindowDragging ? (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-6">
-          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#0a84ff] bg-[#13161d]/95 px-12 py-10 text-center shadow-2xl">
-            <UploadCloud className="h-11 w-11 text-[#0a84ff]" />
+          <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#2997d5] bg-[#202938]/95 px-12 py-10 text-center shadow-2xl">
+            <UploadCloud className="h-11 w-11 text-[#2997d5]" />
             <p className="mt-3 text-base font-semibold text-white">
               پوشه فیلم یا فایل HTML را رها کنید
             </p>

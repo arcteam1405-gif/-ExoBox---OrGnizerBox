@@ -184,7 +184,7 @@ export function TmdbModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0a84ff]/18 text-[#0a84ff]">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#2997d5]/18 text-[#2997d5]">
               <Sparkles className="h-4.5 w-4.5" />
             </div>
             <div>
@@ -234,14 +234,14 @@ export function TmdbModal({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="نام فیلم یا سریال (فارسی یا انگلیسی)..."
-                className="w-full rounded-xl border border-white/[0.1] bg-[#181a20] py-2.5 pr-9 pl-3 text-[13px] text-white placeholder:text-white/35 focus:border-[#0a84ff] focus:outline-none"
+                className="w-full rounded-xl border border-white/[0.1] bg-[#181a20] py-2.5 pr-9 pl-3 text-[13px] text-white placeholder:text-white/35 focus:border-[#2997d5] focus:outline-none"
               />
             </div>
 
             <select
               value={searchType}
               onChange={(e) => setSearchType(e.target.value as 'multi' | 'movie' | 'tv')}
-              className="rounded-xl border border-white/[0.1] bg-[#181a20] px-3 py-2.5 text-[12.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+              className="rounded-xl border border-white/[0.1] bg-[#181a20] px-3 py-2.5 text-[12.5px] text-white focus:border-[#2997d5] focus:outline-none"
             >
               <option value="multi">همه</option>
               <option value="movie">فیلم</option>
@@ -254,13 +254,13 @@ export function TmdbModal({
               value={year}
               onChange={(e) => setYear(e.target.value)}
               placeholder="سال"
-              className="font-mono-num w-20 rounded-xl border border-white/[0.1] bg-[#181a20] px-3 py-2.5 text-center text-[12.5px] text-white placeholder:text-white/35 focus:border-[#0a84ff] focus:outline-none"
+              className="font-mono-num w-20 rounded-xl border border-white/[0.1] bg-[#181a20] px-3 py-2.5 text-center text-[12.5px] text-white placeholder:text-white/35 focus:border-[#2997d5] focus:outline-none"
             />
 
             <button
               type="submit"
               disabled={isSearching || !query.trim()}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#0a84ff] px-4 py-2.5 text-[13px] font-medium text-white hover:bg-[#2492ff] disabled:opacity-45 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#2997d5] px-4 py-2.5 text-[13px] font-medium text-white hover:bg-[#3aa8e4] disabled:opacity-45 transition-colors whitespace-nowrap"
             >
               {isSearching ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -278,7 +278,7 @@ export function TmdbModal({
           ) : null}
 
           {results.length > 0 ? (
-            <div className="divide-y divide-white/[0.07] rounded-xl border border-white/[0.08] bg-[#16181f]">
+            <div className="divide-y divide-white/[0.07] rounded-xl border border-white/[0.08] bg-[#191f2a]">
               {results.map((res) => {
                 const isImporting = importingId === res.tmdbId;
                 return (
@@ -351,7 +351,7 @@ export function TmdbModal({
                       type="button"
                       disabled={isImporting}
                       onClick={() => handleSelectResult(res)}
-                      className="shrink-0 rounded-lg bg-[#0a84ff] px-3.5 py-2 text-[12px] font-medium text-white hover:bg-[#2492ff] disabled:opacity-50 transition-colors whitespace-nowrap"
+                      className="shrink-0 rounded-lg bg-[#2997d5] px-3.5 py-2 text-[12px] font-medium text-white hover:bg-[#3aa8e4] disabled:opacity-50 transition-colors whitespace-nowrap"
                     >
                       {isImporting ? (
                         <Loader2 className="h-4 w-4 animate-spin" />

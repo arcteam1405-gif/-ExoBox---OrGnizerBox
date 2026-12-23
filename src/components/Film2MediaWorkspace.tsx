@@ -633,7 +633,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
           onClick={() => setTab('browse')}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium ${
             tab === 'browse'
-              ? 'bg-[#0a84ff] text-white'
+              ? 'bg-[#2997d5] text-white'
               : 'border border-white/[0.1] bg-white/[0.04] text-white/70 hover:bg-white/[0.08]'
           }`}
         >
@@ -645,7 +645,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
           onClick={() => setTab('catalog')}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium ${
             tab === 'catalog'
-              ? 'bg-[#0a84ff] text-white'
+              ? 'bg-[#2997d5] text-white'
               : 'border border-white/[0.1] bg-white/[0.04] text-white/70 hover:bg-white/[0.08]'
           }`}
         >
@@ -670,10 +670,10 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
       </div>
 
       {tab === 'browse' ? (
-        <section className="rounded-xl border border-white/[0.08] bg-[#13151a] p-4">
+        <section className="rounded-xl border border-white/[0.08] bg-[#191f2a] p-4">
           <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-[14px] font-semibold text-white">
-              <Search className="h-4 w-4 text-[#0a84ff]" />
+              <Search className="h-4 w-4 text-[#2997d5]" />
               جستجو و مرور کاتالوگ فیلم‌۲مدیا و زردفیلم
             </h2>
             <p className="mt-1 text-[11.5px] leading-6 text-white/55">
@@ -693,7 +693,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
                 }}
                 autoFocus
                 placeholder="نام فیلم یا سریال، بازیگر، ژانر..."
-                className="w-full rounded-lg border border-white/[0.1] bg-[#171920] py-2 pr-9 pl-3 text-[13px] text-white placeholder:text-white/35 focus:border-[#0a84ff] focus:outline-none"
+                className="w-full rounded-lg border border-white/[0.1] bg-[#191f2a] py-2 pr-9 pl-3 text-[13px] text-white placeholder:text-white/35 focus:border-[#2997d5] focus:outline-none"
               />
             </div>
             <select
@@ -702,7 +702,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
                 setSiteFilter(event.target.value as 'all' | 'f2m' | 'zard' | 'zarfilm' | 'hexdl');
                 setBrowseLimit(60);
               }}
-              className="rounded-lg border border-white/[0.09] bg-[#171920] px-2 py-2 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+              className="rounded-lg border border-white/[0.09] bg-[#191f2a] px-2 py-2 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
             >
               <option value="all">همه سایت‌ها</option>
               <option value="f2m">فیلم‌۲مدیا</option>
@@ -716,7 +716,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
                 setKindFilter(event.target.value as 'all' | 'movie' | 'series');
                 setBrowseLimit(60);
               }}
-              className="rounded-lg border border-white/[0.09] bg-[#171920] px-2 py-2 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+              className="rounded-lg border border-white/[0.09] bg-[#191f2a] px-2 py-2 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
             >
               <option value="all">همه انواع</option>
               <option value="movie">فیلم</option>
@@ -728,7 +728,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
                 setSort(event.target.value as 'newest' | 'year' | 'rating' | 'title');
                 setBrowseLimit(60);
               }}
-              className="rounded-lg border border-white/[0.09] bg-[#171920] px-2 py-2 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+              className="rounded-lg border border-white/[0.09] bg-[#191f2a] px-2 py-2 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
             >
               <option value="newest">جدیدترین</option>
               <option value="year">سال (نزولی)</option>
@@ -739,7 +739,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
 
           <div className="mt-3 flex items-center gap-2 text-[11.5px] text-white/50">
             {browseLoading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0a84ff]" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2997d5]" />
             ) : null}
             <span>
               {query.trim() ? `نتیجه‌های «${query.trim()}»` : 'تازه‌ترین آثار کاتالوگ'}:{' '}
@@ -803,7 +803,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
                     }
                   }}
                   title="باز کردن اطلاعات کامل"
-                  className="cursor-pointer overflow-hidden rounded-lg border border-white/[0.07] bg-[#171920] transition hover:border-[#0a84ff]/60 hover:bg-[#1b1e27]"
+                  className="cursor-pointer overflow-hidden rounded-lg border border-white/[0.07] bg-[#191f2a] transition hover:border-[#2997d5]/60 hover:bg-[#1b1e27]"
                 >
                   <div className="relative aspect-[2/3] w-full bg-black/40">
                     <CatalogImage path={item.posterPath} url={item.posterUrl} alt={item.title} />
@@ -811,7 +811,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
                       {siteLabel(item.site)}
                     </span>
                     {item.trailerPath ? (
-                      <span className="absolute top-1.5 left-1.5 rounded bg-[#0a84ff]/80 px-1.5 py-0.5 text-[10px] text-white">
+                      <span className="absolute top-1.5 left-1.5 rounded bg-[#2997d5]/80 px-1.5 py-0.5 text-[10px] text-white">
                         تریلر
                       </span>
                     ) : null}
@@ -883,11 +883,11 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
       {tab === 'catalog' ? (
         <>
       {/* کارت وضعیت */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#13151a] p-4">
+      <section className="rounded-xl border border-white/[0.08] bg-[#191f2a] p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-[14px] font-semibold text-white">
-              <CloudDownload className="h-4 w-4 text-[#0a84ff]" />
+              <CloudDownload className="h-4 w-4 text-[#2997d5]" />
               ایندکس کامل کاتالوگ فیلم‌۲مدیا و زردفیلم
             </h2>
             <p className="mt-1 text-[12px] leading-6 text-white/55">
@@ -911,7 +911,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
                 type="button"
                 onClick={() => void handleUpdate()}
                 disabled={busy || status?.available === false || catalog?.available === false}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-[#0a84ff]/85 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-[#2997d5]/85 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {busy || running ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1005,8 +1005,8 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
                   key={item.key}
                   className={`rounded-lg border px-3 py-2 text-[11.5px] ${
                     item.active
-                      ? 'border-[#0a84ff]/50 bg-[#0a84ff]/[0.08]'
-                      : 'border-white/[0.07] bg-[#171920]'
+                      ? 'border-[#2997d5]/50 bg-[#2997d5]/[0.08]'
+                      : 'border-white/[0.07] bg-[#191f2a]'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1040,14 +1040,14 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
         ) : null}
 
         {/* پراکسی اختصاصی زرفیلم */}
-        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.07] bg-[#171920] px-3 py-2 text-[11.5px] text-white/65">
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.07] bg-[#191f2a] px-3 py-2 text-[11.5px] text-white/65">
           <span className="font-medium text-white/85">پراکسی اختصاصی زرفیلم</span>
           <label className="inline-flex items-center gap-1.5">
             <input
               type="checkbox"
               checked={zarfilmProxyEnabled}
               onChange={(event) => setZarfilmProxyEnabled(event.target.checked)}
-              className="accent-[#0a84ff]"
+              className="accent-[#2997d5]"
             />
             فعال با پروکسی داخلی برنامه
           </label>
@@ -1056,7 +1056,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
             value={zarfilmProxyUrl}
             onChange={(event) => setZarfilmProxyUrl(event.target.value)}
             placeholder="http://127.0.0.1:port (اختیاری)"
-            className="min-w-44 flex-1 rounded border border-white/[0.09] bg-[#0b0c0f] px-2 py-1 font-mono text-[10.5px] text-white placeholder:text-white/30"
+            className="min-w-44 flex-1 rounded border border-white/[0.09] bg-[#11151e] px-2 py-1 font-mono text-[10.5px] text-white placeholder:text-white/30"
           />
           <button
             type="button"
@@ -1072,7 +1072,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
         </div>
 
         {catalog?.running ? (
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-[#0a84ff]/25 bg-[#0a84ff]/[0.07] px-3 py-2 text-[11.5px] text-white/65">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-[#2997d5]/25 bg-[#2997d5]/[0.07] px-3 py-2 text-[11.5px] text-white/65">
             <span className="inline-flex items-center gap-1 text-[#8ec5ff]">
               <Loader2 className="h-3 w-3 animate-spin" /> در حال ایندکس
             </span>
@@ -1084,7 +1084,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
         ) : null}
 
         {status?.lastRun ? (
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-white/[0.07] bg-[#171920] px-3 py-2 text-[11.5px] text-white/55">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-white/[0.07] bg-[#191f2a] px-3 py-2 text-[11.5px] text-white/55">
             <span>آخرین اجرا: <b className="font-mono-num text-white/85">{formatTime(status.lastRun.startedAt)}</b></span>
             <span>پردازش‌شده: <b className="font-mono-num text-white/85">{status.lastRun.processed}</b></span>
             <span>تکراری ردشده: <b className="font-mono-num text-white/85">{status.lastRun.skipped}</b></span>
@@ -1123,11 +1123,11 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
       </section>
 
       {/* ذخیره‌سازی و ترمیم آرشیو */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#13151a] p-4">
+      <section className="rounded-xl border border-white/[0.08] bg-[#191f2a] p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="flex items-center gap-2 text-[13px] font-semibold text-white">
-              <FolderOpen className="h-4 w-4 text-[#0a84ff]" />
+              <FolderOpen className="h-4 w-4 text-[#2997d5]" />
               مسیر ذخیره‌سازی و سلامت آرشیو (قابل جابه‌جایی)
             </h3>
             <p className="mt-1 text-[11.5px] leading-6 text-white/55">
@@ -1203,9 +1203,9 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
       </section>
 
       {/* تطبیق سریع لینک */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#13151a] p-4">
+      <section className="rounded-xl border border-white/[0.08] bg-[#191f2a] p-4">
         <h3 className="flex items-center gap-2 text-[13px] font-semibold text-white">
-          <Link2 className="h-4 w-4 text-[#0a84ff]" />
+          <Link2 className="h-4 w-4 text-[#2997d5]" />
           پیدا کردن آنی اثر از روی لینک یا نام فایل
         </h3>
         <p className="mt-1 text-[11.5px] leading-6 text-white/55">
@@ -1221,7 +1221,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
             }}
             dir="ltr"
             placeholder="https://... یا Movie.Name.720p.Farsi.Dubbed.mkv"
-            className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#171920] px-3 py-2 font-mono text-[11.5px] text-white placeholder:text-white/30 focus:border-[#0a84ff] focus:outline-none"
+            className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#191f2a] px-3 py-2 font-mono text-[11.5px] text-white placeholder:text-white/30 focus:border-[#2997d5] focus:outline-none"
           />
           <button
             type="button"
@@ -1235,7 +1235,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
             type="button"
             onClick={() => void handleImportUrl()}
             disabled={importBusy || (!importUrl.trim() && !lookupUrl.trim())}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-2 text-[12px] font-medium text-white hover:bg-[#0a84ff]/85 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-2 text-[12px] font-medium text-white hover:bg-[#2997d5]/85 disabled:opacity-50"
           >
             {importBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
             استخراج از لینک
@@ -1250,7 +1250,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
             }}
             dir="ltr"
             placeholder="لینک صفحه زرفیلم / هکس‌دانلود برای استخراج و ذخیره در کاتالوگ"
-            className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#171920] px-3 py-2 font-mono text-[11.5px] text-white placeholder:text-white/30 focus:border-[#0a84ff] focus:outline-none"
+            className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#191f2a] px-3 py-2 font-mono text-[11.5px] text-white placeholder:text-white/30 focus:border-[#2997d5] focus:outline-none"
           />
         </div>
         {importBusy ? (
@@ -1284,8 +1284,8 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
                       key={key}
                       className={`flex cursor-pointer flex-wrap items-center gap-2 rounded border px-2 py-1.5 text-[11px] ${
                         selectedLinkKey === key
-                          ? 'border-[#0a84ff]/60 bg-[#0a84ff]/10'
-                          : 'border-white/[0.07] bg-[#171920]'
+                          ? 'border-[#2997d5]/60 bg-[#2997d5]/10'
+                          : 'border-white/[0.07] bg-[#191f2a]'
                       }`}
                     >
                       <input
@@ -1293,7 +1293,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
                         name="import-link"
                         checked={selectedLinkKey === key}
                         onChange={() => setSelectedLinkKey(key)}
-                        className="accent-[#0a84ff]"
+                        className="accent-[#2997d5]"
                       />
                       <span className="font-mono-num text-white/90">{link.quality}p</span>
                       <span>{link.label || link.audio || 'نسخه'}</span>
@@ -1326,7 +1326,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
           </div>
         ) : null}
         {downloadQueue.length > 0 ? (
-          <div className="mt-3 rounded-lg border border-white/[0.07] bg-[#171920] px-3 py-2 text-[11px] text-white/60">
+          <div className="mt-3 rounded-lg border border-white/[0.07] bg-[#191f2a] px-3 py-2 text-[11px] text-white/60">
             <p className="font-medium text-white/80">صف دانلود ({downloadQueue.length}) — دانلود کامل فقط با اقدام کاربر</p>
             <ul className="mt-1 space-y-0.5">
               {downloadQueue.slice(-5).reverse().map((item) => (
@@ -1374,11 +1374,11 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
       </section>
 
       {/* بازیگران و عوامل */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#13151a] p-4">
+      <section className="rounded-xl border border-white/[0.08] bg-[#191f2a] p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="flex items-center gap-2 text-[13px] font-semibold text-white">
-              <Users className="h-4 w-4 text-[#0a84ff]" />
+              <Users className="h-4 w-4 text-[#2997d5]" />
               ادغام دستی بازیگران و عوامل تکرارشده
             </h3>
             <p className="mt-1 text-[11.5px] leading-6 text-white/55">
@@ -1392,12 +1392,12 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
             value={peopleQuery}
             onChange={(event) => setPeopleQuery(event.target.value)}
             placeholder="جستجوی نام بازیگر/کارگردان..."
-            className="w-56 rounded-lg border border-white/[0.09] bg-[#171920] px-3 py-1.5 text-[12px] text-white placeholder:text-white/35 focus:border-[#0a84ff] focus:outline-none"
+            className="w-56 rounded-lg border border-white/[0.09] bg-[#191f2a] px-3 py-1.5 text-[12px] text-white placeholder:text-white/35 focus:border-[#2997d5] focus:outline-none"
           />
           <select
             value={keepPersonId}
             onChange={(event) => setKeepPersonId(event.target.value)}
-            className="max-w-56 rounded-lg border border-white/[0.09] bg-[#171920] px-2 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+            className="max-w-56 rounded-lg border border-white/[0.09] bg-[#191f2a] px-2 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
           >
             <option value="">رکورد اصلی (نگه داشته می‌شود)</option>
             {people.map((person) => (
@@ -1409,7 +1409,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
           <select
             value={mergePersonId}
             onChange={(event) => setMergePersonId(event.target.value)}
-            className="max-w-56 rounded-lg border border-white/[0.09] bg-[#171920] px-2 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+            className="max-w-56 rounded-lg border border-white/[0.09] bg-[#191f2a] px-2 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
           >
             <option value="">رکورد تکراری (ادغام می‌شود)</option>
             {people.map((person) => (
@@ -1436,11 +1436,11 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
       </section>
 
       {/* افزونه‌های اسکرپر */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#13151a] p-4">
+      <section className="rounded-xl border border-white/[0.08] bg-[#191f2a] p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="flex items-center gap-2 text-[13px] font-semibold text-white">
-              <Puzzle className="h-4 w-4 text-[#0a84ff]" />
+              <Puzzle className="h-4 w-4 text-[#2997d5]" />
               افزونه‌های اسکرپر (افزودن دستی سایت جدید)
             </h3>
             <p className="mt-1 text-[11.5px] leading-6 text-white/55">
@@ -1488,7 +1488,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
             {plugins.plugins.map((plugin) => (
               <div
                 key={plugin.file}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#171920] px-3 py-2"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#191f2a] px-3 py-2"
               >
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-2 text-[12px] font-medium text-white/90">
@@ -1565,7 +1565,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
               dir="ltr"
               autoFocus
               placeholder="کد ۵ رقمی"
-              className="w-32 rounded-lg border border-white/[0.12] bg-[#171920] px-3 py-2 text-center font-mono-num text-[14px] tracking-widest text-white placeholder:text-[11px] placeholder:text-white/35 focus:border-[#0a84ff] focus:outline-none"
+              className="w-32 rounded-lg border border-white/[0.12] bg-[#191f2a] px-3 py-2 text-center font-mono-num text-[14px] tracking-widest text-white placeholder:text-[11px] placeholder:text-white/35 focus:border-[#2997d5] focus:outline-none"
             />
             <button
               type="button"
@@ -1580,10 +1580,10 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
       ) : null}
 
       {/* گزارش زنده */}
-      <section className="rounded-xl border border-white/[0.08] bg-[#13151a]">
+      <section className="rounded-xl border border-white/[0.08] bg-[#191f2a]">
         <header className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
           <h3 className="flex items-center gap-2 text-[12.5px] font-medium text-white/80">
-            <Terminal className="h-3.5 w-3.5 text-[#0a84ff]" />
+            <Terminal className="h-3.5 w-3.5 text-[#2997d5]" />
             گزارش اجرا
             {running ? (
               <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
@@ -1611,7 +1611,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
       </section>
         </>
       ) : (
-        <section className="rounded-xl border border-white/[0.08] bg-[#13151a] p-4">
+        <section className="rounded-xl border border-white/[0.08] bg-[#191f2a] p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <h3 className="flex items-center gap-2 text-[13px] font-semibold text-white">
@@ -1666,7 +1666,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
             <select
               value={errorStage}
               onChange={(event) => setErrorStage(event.target.value)}
-              className="rounded-lg border border-white/[0.09] bg-[#171920] px-2 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+              className="rounded-lg border border-white/[0.09] bg-[#191f2a] px-2 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
             >
               <option value="">همه مراحل</option>
               <option value="fetch">دریافت صفحه</option>
@@ -1678,7 +1678,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
             <select
               value={errorKind}
               onChange={(event) => setErrorKind(event.target.value)}
-              className="rounded-lg border border-white/[0.09] bg-[#171920] px-2 py-1.5 text-[12px] text-white focus:border-[#0a84ff] focus:outline-none"
+              className="rounded-lg border border-white/[0.09] bg-[#191f2a] px-2 py-1.5 text-[12px] text-white focus:border-[#2997d5] focus:outline-none"
             >
               <option value="">همه انواع</option>
               <option value="temporary">موقت</option>
@@ -1715,7 +1715,7 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
               {errorsState.items.map((item) => (
                 <article
                   key={item.id}
-                  className="rounded-lg border border-white/[0.07] bg-[#171920] px-3 py-2"
+                  className="rounded-lg border border-white/[0.07] bg-[#191f2a] px-3 py-2"
                 >
                   <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
                     <span
@@ -1797,7 +1797,7 @@ function CatalogDetailModal({
     >
       <div
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#111318] shadow-2xl"
+        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#191f2a] shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-2.5">
           <p className="text-[13px] font-semibold text-white">
@@ -1816,7 +1816,7 @@ function CatalogDetailModal({
         <div className="overflow-y-auto">
           {loading ? (
             <div className="flex items-center justify-center gap-2 px-4 py-16 text-[13px] text-white/60">
-              <Loader2 className="h-4 w-4 animate-spin text-[#0a84ff]" /> در حال خواندن اطلاعات اثر...
+              <Loader2 className="h-4 w-4 animate-spin text-[#2997d5]" /> در حال خواندن اطلاعات اثر...
             </div>
           ) : error ? (
             <p className="m-4 flex items-start gap-1.5 rounded-lg border border-rose-400/30 bg-rose-400/10 px-3 py-2 text-[12px] text-rose-100">
@@ -1829,7 +1829,7 @@ function CatalogDetailModal({
                 {backdrop ? (
                   <img src={backdrop} alt={detail.title} className="h-full w-full object-cover opacity-70" />
                 ) : null}
-                <div className="absolute inset-0 bg-gradient-to-t from-[#111318] via-[#111318]/50 to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#191f2a] via-[#191f2a]/50 to-transparent" />
                 <div className="absolute right-4 bottom-3 left-4 flex items-end gap-3">
                   <div className="hidden w-24 shrink-0 overflow-hidden rounded-lg border border-white/15 bg-black/40 shadow-lg sm:block">
                     <div className="aspect-[2/3] w-full">
@@ -1844,7 +1844,7 @@ function CatalogDetailModal({
                       </p>
                     ) : null}
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10.5px]">
-                      <span className="rounded bg-[#0a84ff]/80 px-1.5 py-0.5 text-white">
+                      <span className="rounded bg-[#2997d5]/80 px-1.5 py-0.5 text-white">
                         {siteLabel(detail.site)}
                       </span>
                       {detail.year ? (
@@ -1914,7 +1914,7 @@ function CatalogDetailModal({
                       <button
                         type="button"
                         onClick={() => void openExternalUrl(detail.sourceUrl)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#0a84ff]/40 bg-[#0a84ff]/15 px-3 py-1.5 text-[11.5px] text-[#a8d4ff] hover:bg-[#0a84ff]/25"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#2997d5]/40 bg-[#2997d5]/15 px-3 py-1.5 text-[11.5px] text-[#a8d4ff] hover:bg-[#2997d5]/25"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
                         باز کردن صفحه منبع در مرورگر
@@ -1950,7 +1950,7 @@ function DetailRow({
   const clean = Array.from(new Set(values.map((value) => value.trim()).filter(Boolean)));
   if (clean.length === 0) return null;
   return (
-    <div className={`rounded-lg border border-white/[0.07] bg-[#171920] px-3 py-2 ${wide ? 'sm:col-span-2' : ''}`}>
+    <div className={`rounded-lg border border-white/[0.07] bg-[#191f2a] px-3 py-2 ${wide ? 'sm:col-span-2' : ''}`}>
       <p className="text-[11px] text-white/40">{label}</p>
       <p className="mt-0.5 text-[12px] leading-6 text-white/80">{clean.join('، ')}</p>
     </div>
@@ -2002,7 +2002,7 @@ function SourceStatus({
   errors: number;
 }) {
   return (
-    <div className="rounded-lg border border-white/[0.07] bg-[#171920] px-3 py-2">
+    <div className="rounded-lg border border-white/[0.07] bg-[#191f2a] px-3 py-2">
       <p className="text-[11.5px] font-medium text-white/80">{title}</p>
       <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-white/50">
         <span>کامل: <b className="font-mono-num text-emerald-300/90">{complete}</b></span>
@@ -2015,7 +2015,7 @@ function SourceStatus({
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-white/[0.07] bg-[#171920] px-3 py-2">
+    <div className="rounded-lg border border-white/[0.07] bg-[#191f2a] px-3 py-2">
       <p className="text-[11px] text-white/40">{label}</p>
       <p className="font-mono-num mt-0.5 text-[13px] text-white">{value}</p>
     </div>
@@ -2040,11 +2040,11 @@ function QueueCard({
   return (
     <div
       className={`rounded-lg border px-3 py-2 ${
-        active ? 'border-[#0a84ff]/50 bg-[#0a84ff]/[0.08]' : 'border-white/[0.07] bg-[#171920]'
+        active ? 'border-[#2997d5]/50 bg-[#2997d5]/[0.08]' : 'border-white/[0.07] bg-[#191f2a]'
       }`}
     >
       <p className="flex items-center gap-1.5 text-[12px] font-medium text-white/85">
-        <Layers className="h-3.5 w-3.5 text-[#0a84ff]" />
+        <Layers className="h-3.5 w-3.5 text-[#2997d5]" />
         {title}
         {active ? <span className="text-[10.5px] text-[#8ec5ff]">در حال پردازش</span> : null}
       </p>

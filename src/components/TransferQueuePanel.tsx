@@ -195,9 +195,9 @@ export function TransferQueuePanel({ refreshSignal, onJobCompleted }: TransferQu
 
   return (
     <div className="border-b border-white/[0.08] bg-[#0e1015]">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#13161d]">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#202938]">
         <div className="flex items-center gap-2 min-w-0">
-          <RefreshCw className="h-4 w-4 text-[#0a84ff] shrink-0" />
+          <RefreshCw className="h-4 w-4 text-[#2997d5] shrink-0" />
           <h3 className="text-[12.5px] font-semibold text-white truncate">
             صف واقعی انتقال ({jobs.length})
           </h3>
@@ -214,7 +214,7 @@ export function TransferQueuePanel({ refreshSignal, onJobCompleted }: TransferQu
                 await startTransferQueue();
               })
             }
-            className="inline-flex items-center gap-1 rounded-md bg-[#0a84ff] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#2492ff]"
+            className="inline-flex items-center gap-1 rounded-md bg-[#2997d5] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#3aa8e4]"
             title="شروع/ادامه صف"
           >
             <Play className="h-3 w-3 fill-current" />
@@ -315,7 +315,7 @@ export function TransferQueuePanel({ refreshSignal, onJobCompleted }: TransferQu
                       <button
                         type="button" disabled={isBusy}
                         onClick={() => runAction(job.id, () => resumeTransferJob(job.id), 'ادامه کار در صف قرار گرفت')}
-                        className="inline-flex items-center gap-1 rounded-md bg-[#0a84ff] px-2 py-0.5 text-[10.5px] text-white hover:bg-[#2492ff] disabled:opacity-40"
+                        className="inline-flex items-center gap-1 rounded-md bg-[#2997d5] px-2 py-0.5 text-[10.5px] text-white hover:bg-[#3aa8e4] disabled:opacity-40"
                       ><Play className="h-3 w-3" />Resume</button>
                     ) : null}
                     {active ? (
@@ -351,7 +351,7 @@ export function TransferQueuePanel({ refreshSignal, onJobCompleted }: TransferQu
                         <button
                           type="button" disabled={isBusy}
                           onClick={() => runAction(job.id, () => retryTransferJob(job.id), 'تلاش مجدد در صف قرار گرفت')}
-                          className="inline-flex items-center gap-1 rounded-md bg-[#0a84ff] px-2 py-0.5 text-[10.5px] text-white hover:bg-[#2492ff] disabled:opacity-40"
+                          className="inline-flex items-center gap-1 rounded-md bg-[#2997d5] px-2 py-0.5 text-[10.5px] text-white hover:bg-[#3aa8e4] disabled:opacity-40"
                         ><RotateCcw className="h-3 w-3" />Retry</button>
                         {job.filesFailed > 0 ? (
                           <button
@@ -385,7 +385,7 @@ export function TransferQueuePanel({ refreshSignal, onJobCompleted }: TransferQu
 
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                   <div
-                    className={`h-full transition-all ${job.state === 'failed' ? 'bg-rose-500' : 'bg-[#0a84ff]'}`}
+                    className={`h-full transition-all ${job.state === 'failed' ? 'bg-rose-500' : 'bg-[#2997d5]'}`}
                     style={{ width: `${Math.max(0, Math.min(100, job.percent))}%` }}
                   />
                 </div>

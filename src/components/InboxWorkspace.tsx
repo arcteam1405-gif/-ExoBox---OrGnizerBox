@@ -249,7 +249,7 @@ export function InboxWorkspace({
 
   if (!isDesktop()) {
     return (
-      <div className="flex flex-1 items-center justify-center bg-[#0b0c0f] p-8 text-center">
+      <div className="flex flex-1 items-center justify-center bg-[#11151e] p-8 text-center">
         <div>
           <Inbox className="mx-auto mb-3 h-10 w-10 text-white/25" />
           <p className="text-[14px] font-semibold text-white">
@@ -264,11 +264,11 @@ export function InboxWorkspace({
   }
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col bg-[#0b0c0f]">
+    <div className="flex flex-1 min-h-0 flex-col bg-[#11151e]">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#151820] px-4 py-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Inbox className="h-4 w-4 text-[#0a84ff] shrink-0" />
+            <Inbox className="h-4 w-4 text-[#2997d5] shrink-0" />
             <h2 className="text-[13.5px] font-semibold text-white truncate">
               پوشه‌های خام و انتقال با تأیید
             </h2>
@@ -286,14 +286,14 @@ export function InboxWorkspace({
             disabled={addingFolder}
             className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[12px] text-white/85 hover:bg-white/[0.1] disabled:opacity-50"
           >
-            <FolderPlus className="h-3.5 w-3.5 text-[#0a84ff]" />
+            <FolderPlus className="h-3.5 w-3.5 text-[#2997d5]" />
             <span>افزودن پوشه</span>
           </button>
           <button
             type="button"
             onClick={onScan}
             disabled={scanning || folders.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] disabled:opacity-45"
           >
             {scanning ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -389,7 +389,7 @@ export function InboxWorkspace({
         <select
           value={driveOverride}
           onChange={(event) => setDriveOverride(event.target.value)}
-          className="rounded-lg border border-white/[0.1] bg-[#171920] px-2.5 py-1 text-[11.5px] text-white focus:border-[#0a84ff] focus:outline-none"
+          className="rounded-lg border border-white/[0.1] bg-[#191f2a] px-2.5 py-1 text-[11.5px] text-white focus:border-[#2997d5] focus:outline-none"
         >
           <option value="">هارد مقصد: خودکار</option>
           {drives.map((drive) => (
@@ -429,14 +429,14 @@ export function InboxWorkspace({
               <label
                 key={candidate.id}
                 className={`flex cursor-pointer items-start gap-3 p-4 transition-colors ${
-                  isSelected ? 'bg-[#0a84ff]/[0.06]' : 'hover:bg-white/[0.02]'
+                  isSelected ? 'bg-[#2997d5]/[0.06]' : 'hover:bg-white/[0.02]'
                 }`}
               >
                 <input
                   type="checkbox"
                   checked={isSelected}
                   onChange={() => toggle(candidate.id)}
-                  className="mt-0.5 accent-[#0a84ff]"
+                  className="mt-0.5 accent-[#2997d5]"
                 />
                 {candidate.posterUrl ? (
                   <img
@@ -510,7 +510,7 @@ export function InboxWorkspace({
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                         <div
-                          className="h-full bg-[#0a84ff] transition-all"
+                          className="h-full bg-[#2997d5] transition-all"
                           style={{ width: `${itemProgress.percent}%` }}
                         />
                       </div>
@@ -540,7 +540,7 @@ export function InboxWorkspace({
               type="checkbox"
               checked={deleteSource}
               onChange={(event) => setDeleteSource(event.target.checked)}
-              className="accent-[#0a84ff]"
+              className="accent-[#2997d5]"
             />
             حذف فایل‌های مبدأ فقط پس از انتقال موفق
           </label>

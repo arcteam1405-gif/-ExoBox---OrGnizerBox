@@ -262,7 +262,7 @@ export function NetworkToolsModal({
         <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] bg-[#151820] px-4 py-3">
           <div>
             <h2 className="flex items-center gap-2 text-[14px] font-semibold text-white">
-              <Globe2 className="h-4 w-4 text-[#0a84ff]" />
+              <Globe2 className="h-4 w-4 text-[#2997d5]" />
               شبکه، تریلر و افزونه مرورگر
             </h2>
             <p className="mt-0.5 text-[11.5px] text-white/45">
@@ -335,7 +335,7 @@ export function NetworkToolsModal({
               <section className="rounded-xl border border-white/[0.08] bg-[#101217] p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="flex items-center gap-2 text-[12.5px] font-semibold text-white">
-                    <ShieldCheck className="h-4 w-4 text-[#0a84ff]" />
+                    <ShieldCheck className="h-4 w-4 text-[#2997d5]" />
                     موتور پروکسی محلی VLESS
                   </h3>
                   <span
@@ -365,7 +365,7 @@ export function NetworkToolsModal({
                   }
                   rows={4}
                   spellCheck={false}
-                  className="font-latin w-full resize-none rounded-lg border border-white/[0.1] bg-[#0b0c0f] p-2 text-[11.5px] text-white/85 focus:border-[#0a84ff] focus:outline-none"
+                  className="font-latin w-full resize-none rounded-lg border border-white/[0.1] bg-[#11151e] p-2 text-[11.5px] text-white/85 focus:border-[#2997d5] focus:outline-none"
                   placeholder="vless://uuid@host:port?security=tls&type=xhttp&path=/..."
                 />
 
@@ -382,7 +382,7 @@ export function NetworkToolsModal({
                           httpPort: Number(event.target.value) || 0,
                         })
                       }
-                      className="font-mono-num mt-1 w-full rounded-lg border border-white/[0.1] bg-[#0b0c0f] px-2 py-1.5 text-[12px] text-white"
+                      className="font-mono-num mt-1 w-full rounded-lg border border-white/[0.1] bg-[#11151e] px-2 py-1.5 text-[12px] text-white"
                     />
                   </label>
                   <label className="text-[11px] text-white/50">
@@ -397,7 +397,7 @@ export function NetworkToolsModal({
                           socksPort: Number(event.target.value) || 0,
                         })
                       }
-                      className="font-mono-num mt-1 w-full rounded-lg border border-white/[0.1] bg-[#0b0c0f] px-2 py-1.5 text-[12px] text-white"
+                      className="font-mono-num mt-1 w-full rounded-lg border border-white/[0.1] bg-[#11151e] px-2 py-1.5 text-[12px] text-white"
                     />
                   </label>
                   <label className="col-span-2 text-[11px] text-white/50">
@@ -408,7 +408,7 @@ export function NetworkToolsModal({
                       onChange={(event) =>
                         setProxySettings({ ...proxySettings, corePath: event.target.value })
                       }
-                      className="font-latin mt-1 w-full rounded-lg border border-white/[0.1] bg-[#0b0c0f] px-2 py-1.5 text-[12px] text-white"
+                      className="font-latin mt-1 w-full rounded-lg border border-white/[0.1] bg-[#11151e] px-2 py-1.5 text-[12px] text-white"
                       placeholder="app_data\bin\xray.exe"
                     />
                   </label>
@@ -421,7 +421,7 @@ export function NetworkToolsModal({
                     onChange={(event) =>
                       setProxySettings({ ...proxySettings, enabled: event.target.checked })
                     }
-                    className="accent-[#0a84ff]"
+                    className="accent-[#2997d5]"
                   />
                   اجرای خودکار پروکسی هنگام باز شدن برنامه
                 </label>
@@ -439,7 +439,7 @@ export function NetworkToolsModal({
                         }
                       }, 'تنظیمات پروکسی ذخیره و موتور محلی اجرا شد.')
                     }
-                    className="rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] disabled:opacity-50"
+                    className="rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] disabled:opacity-50"
                   >
                     ذخیره تنظیمات
                   </button>
@@ -479,7 +479,7 @@ export function NetworkToolsModal({
                   ) : null}
                 </div>
 
-                <div className="rounded-lg border border-white/[0.06] bg-[#0b0c0f] px-3 py-2 text-[11px] leading-relaxed text-white/55 space-y-1">
+                <div className="rounded-lg border border-white/[0.06] bg-[#11151e] px-3 py-2 text-[11px] leading-relaxed text-white/55 space-y-1">
                   <p>{proxyStatus?.message || 'وضعیت پروکسی بارگذاری نشده است.'}</p>
                   {proxyStatus?.corePath ? (
                     <p dir="ltr" className="font-latin truncate text-white/40">
@@ -529,7 +529,7 @@ export function NetworkToolsModal({
                     onClick={() =>
                       void run(async () => setYtdlp(await downloadYtDlp()), 'yt-dlp نصب شد.')
                     }
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#0a84ff]/40 bg-[#0a84ff]/15 px-3 py-1.5 text-[12px] text-white hover:bg-[#0a84ff]/25 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#2997d5]/40 bg-[#2997d5]/15 px-3 py-1.5 text-[12px] text-white hover:bg-[#2997d5]/25 disabled:opacity-50"
                   >
                     {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                     {ytdlp?.available ? 'به‌روزرسانی yt-dlp' : 'دانلود yt-dlp'}
@@ -552,7 +552,7 @@ export function NetworkToolsModal({
               <section className="rounded-xl border border-white/[0.08] bg-[#101217] p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="flex items-center gap-2 text-[12.5px] font-semibold text-white">
-                    <Puzzle className="h-4 w-4 text-[#0a84ff]" />
+                    <Puzzle className="h-4 w-4 text-[#2997d5]" />
                     پل افزونه مرورگر
                   </h3>
                   <span
@@ -567,7 +567,7 @@ export function NetworkToolsModal({
                 </div>
 
                 <div className="grid gap-2 sm:grid-cols-2">
-                  <div className="rounded-lg border border-white/[0.07] bg-[#0b0c0f] p-2.5">
+                  <div className="rounded-lg border border-white/[0.07] bg-[#11151e] p-2.5">
                     <p className="text-[10.5px] text-white/40">آدرس پل</p>
                     <div className="mt-1 flex items-center gap-1.5">
                       <code dir="ltr" className="font-latin flex-1 truncate text-[11.5px] text-white/85">
@@ -582,7 +582,7 @@ export function NetworkToolsModal({
                       </button>
                     </div>
                   </div>
-                  <div className="rounded-lg border border-white/[0.07] bg-[#0b0c0f] p-2.5">
+                  <div className="rounded-lg border border-white/[0.07] bg-[#11151e] p-2.5">
                     <p className="text-[10.5px] text-white/40">توکن افزونه</p>
                     <div className="mt-1 flex items-center gap-1.5">
                       <code dir="ltr" className="font-latin flex-1 truncate text-[11.5px] text-white/85">
@@ -610,7 +610,7 @@ export function NetworkToolsModal({
                       dir="ltr"
                       value={bridgePort}
                       onChange={(event) => setBridgePort(event.target.value)}
-                      className="font-mono-num mt-1 w-28 rounded-lg border border-white/[0.1] bg-[#0b0c0f] px-2 py-1.5 text-[12px] text-white"
+                      className="font-mono-num mt-1 w-28 rounded-lg border border-white/[0.1] bg-[#11151e] px-2 py-1.5 text-[12px] text-white"
                     />
                   </label>
                   <button
@@ -623,7 +623,7 @@ export function NetworkToolsModal({
                         setBridgePort(String(status.port));
                       }, 'پورت پل ذخیره و سرور دوباره اجرا شد.')
                     }
-                    className="rounded-lg bg-[#0a84ff] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#2492ff] disabled:opacity-50"
+                    className="rounded-lg bg-[#2997d5] px-3 py-1.5 text-[12px] font-medium text-white hover:bg-[#3aa8e4] disabled:opacity-50"
                   >
                     ذخیره پورت
                   </button>
@@ -640,7 +640,7 @@ export function NetworkToolsModal({
                   </button>
                 </div>
 
-                <div className="rounded-lg border border-white/[0.06] bg-[#0b0c0f] px-3 py-2 text-[11px] leading-relaxed text-white/50">
+                <div className="rounded-lg border border-white/[0.06] bg-[#11151e] px-3 py-2 text-[11px] leading-relaxed text-white/50">
                   <p>
                     ۱) پوشه <code dir="ltr" className="font-latin">extension/</code> را در
                     Chrome/Edge با «Load unpacked» نصب کنید.
@@ -675,7 +675,7 @@ export function NetworkToolsModal({
                   rows={8}
                   spellCheck={false}
                   placeholder={SAMPLE_SCRIPT}
-                  className="font-latin w-full resize-y rounded-lg border border-white/[0.1] bg-[#0b0c0f] p-2.5 text-[11px] text-white/85 focus:border-[#0a84ff] focus:outline-none"
+                  className="font-latin w-full resize-y rounded-lg border border-white/[0.1] bg-[#11151e] p-2.5 text-[11px] text-white/85 focus:border-[#2997d5] focus:outline-none"
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -732,7 +732,7 @@ export function NetworkToolsModal({
                     scripts.map((script) => (
                       <div
                         key={script.id}
-                        className="flex items-start justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#0b0c0f] px-3 py-2"
+                        className="flex items-start justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#11151e] px-3 py-2"
                       >
                         <div className="min-w-0">
                           <p className="truncate text-[12px] text-white/85">{script.name}</p>
@@ -781,7 +781,7 @@ export function NetworkToolsModal({
                     return (
                       <div
                         key={capture.id}
-                        className="rounded-lg border border-white/[0.07] bg-[#0b0c0f] px-3 py-2"
+                        className="rounded-lg border border-white/[0.07] bg-[#11151e] px-3 py-2"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -793,7 +793,7 @@ export function NetworkToolsModal({
                               target="_blank"
                               rel="noreferrer"
                               dir="ltr"
-                              className="font-latin inline-flex items-center gap-1 truncate text-[10.5px] text-[#0a84ff] hover:underline"
+                              className="font-latin inline-flex items-center gap-1 truncate text-[10.5px] text-[#2997d5] hover:underline"
                             >
                               {capture.pageUrl}
                               <ExternalLink className="h-3 w-3 shrink-0" />
