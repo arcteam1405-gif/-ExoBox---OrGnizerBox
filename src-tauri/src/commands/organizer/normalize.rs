@@ -149,7 +149,8 @@ fn finish_filename_norm(raw: &str) -> String {
 
 /// Normalise a release file name the same way as the scraper `links.filename_norm`.
 pub fn filename_norm(input: &str) -> String {
-    let stem = strip_extension(&latin_digits(input).trim().to_string());
+    let digits = latin_digits(input);
+    let stem = strip_extension(digits.trim());
     let normalized = stem
         .to_lowercase()
         .replace(['[', ']', '(', ')', '{', '}', '_'], ".")
@@ -248,7 +249,8 @@ fn parse_nxnn(token: &str) -> Option<(i64, i64)> {
 
 /// Parse a release file name into identification hints.
 pub fn parse_release_name(input: &str) -> ParsedRelease {
-    let stem = strip_extension(&latin_digits(input).trim().to_string()).replace('_', ".");
+    let digits = latin_digits(input);
+    let stem = strip_extension(digits.trim()).replace('_', ".");
     let words = words_with_positions(&stem);
     let mut parsed = ParsedRelease {
         filename_norm: filename_norm(input),
