@@ -87,3 +87,5 @@ Desktop.ini
 /catalog/review_queue.json
 /catalog/manifest.json
 /docs/history/SESSION_HISTORY.md
+# local Phase 2 build target (avoids lock from a running app)
+/src-tauri/target-p2/
