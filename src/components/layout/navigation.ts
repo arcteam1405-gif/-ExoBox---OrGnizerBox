@@ -3,7 +3,7 @@ import type { WorkspaceMode } from '../../types/media';
 export type LibrarySection = 'all' | 'movie' | 'series' | 'animation' | 'favorites';
 
 export type NavTarget =
-  | { type: 'workspace'; mode: WorkspaceMode }
+  | { type: 'workspace'; mode: WorkspaceMode; section?: string }
   | { type: 'library'; section: LibrarySection }
   | { type: 'extensions' };
 
@@ -18,6 +18,7 @@ export const LIBRARY_SECTION_LABELS: Record<LibrarySection, string> = {
 export const WORKSPACE_LABELS: Record<WorkspaceMode, string> = {
   dashboard: 'داشبورد',
   library: 'کتابخانه',
+  organizer: 'سازمان‌دهنده هوشمند',
   incomplete: 'سازمان‌دهی و بازبینی',
   add: 'افزودن عنوان جدید',
   actors: 'بازیگران و ترتیب',

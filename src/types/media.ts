@@ -119,6 +119,7 @@ export type ViewMode = 'grid' | 'list';
 export type WorkspaceMode =
   | 'dashboard'
   | 'library'
+  | 'organizer'
   | 'incomplete'
   | 'add'
   | 'actors'

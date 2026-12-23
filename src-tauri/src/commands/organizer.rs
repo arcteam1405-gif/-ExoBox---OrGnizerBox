@@ -813,6 +813,296 @@ async fn identify_with_pool(
     Ok(result)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizerScanRequest {
+    #[serde(default)]
+    pub roots: Vec<String>,
+    #[serde(default)]
+    pub excludes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizerScannedFile {
+    pub path: String,
+    pub file_name: String,
+    pub root: String,
+    pub relative_path: String,
+    pub size_bytes: u64,
+    pub modified_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizerScanResult {
+    pub files: Vec<OrganizerScannedFile>,
+    pub skipped_excluded: usize,
+    pub skipped_other: usize,
+    pub errors: Vec<String>,
+    pub truncated: bool,
+}
+
+/// سقف تعداد فایل‌های اسکن برای جلوگیری از مصرف حافظه در دیسک‌های بسیار بزرگ.
+pub const ORGANIZER_SCAN_LIMIT: usize = 20_000;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizerBatchFile {
+    pub path: String,
+    pub file_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizerIdentifyBatchRequest {
+    #[serde(default)]
+    pub files: Vec<OrganizerBatchFile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizerBatchIdentifyItem {
+    pub path: String,
+    pub file_name: String,
+    pub result: Option<IdentifyMediaResult>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizerBatchIdentifyResult {
+    pub catalog_available: bool,
+    pub items: Vec<OrganizerBatchIdentifyItem>,
+    pub message: String,
+}
+
+fn normalize_scan_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+}
+
+fn is_excluded_path(path: &Path, excludes: &[String]) -> bool {
+    let target = normalize_scan_path(path);
+    excludes
+        .iter()
+        .any(|excluded| target == *excluded || target.starts_with(&format!("{excluded}/")))
+}
+
+fn unix_ms(modified: Option<std::time::SystemTime>) -> Option<u64> {
+    modified
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as u64)
+}
+
+/// اسکن فقط‌خواندنی منابع: فقط مسیر، نام، حجم و زمان تغییر. هیچ فایلی تغییر نمی‌کند.
+pub fn scan_sources_blocking(roots: &[String], excludes: &[String]) -> OrganizerScanResult {
+    let mut result = OrganizerScanResult::default();
+    let excludes_norm: Vec<String> = excludes
+        .iter()
+        .map(|value| normalize_scan_path(Path::new(value.trim())))
+        .filter(|value| !value.is_empty())
+        .collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let accepts_name = |file_name: &str| -> bool {
+        let lower = file_name.to_lowercase();
+        crate::fsutil::is_video_file(file_name)
+            && !lower.ends_with(".part")
+            && !super::video_role::has_sample_marker(file_name)
+            && !super::video_role::has_trailer_marker(file_name)
+    };
+
+    for root_raw in roots {
+        let root_text = root_raw.trim();
+        if root_text.is_empty() {
+            continue;
+        }
+        let root_path = PathBuf::from(root_text);
+        let metadata = match std::fs::metadata(&root_path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                result.errors.push(format!("{root_text}: {error}"));
+                continue;
+            }
+        };
+        if is_excluded_path(&root_path, &excludes_norm) {
+            result.skipped_excluded += 1;
+            continue;
+        }
+        if metadata.is_file() {
+            let file_name = root_path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if !accepts_name(&file_name) {
+                result.skipped_other += 1;
+                continue;
+            }
+            if result.files.len() >= ORGANIZER_SCAN_LIMIT {
+                result.truncated = true;
+                break;
+            }
+            let key = normalize_scan_path(&root_path);
+            if seen.insert(key) {
+                result.files.push(OrganizerScannedFile {
+                    path: root_path.to_string_lossy().to_string(),
+                    file_name,
+                    root: root_text.to_string(),
+                    relative_path: String::new(),
+                    size_bytes: metadata.len(),
+                    modified_ms: unix_ms(metadata.modified().ok()),
+                });
+            }
+            continue;
+        }
+
+        let excludes_for_walk = excludes_norm.clone();
+        let walker = jwalk::WalkDir::new(&root_path).process_read_dir(
+            move |_depth, _path, _state, children| {
+                children.retain(|child| match child {
+                    Ok(entry) => !is_excluded_path(&entry.path(), &excludes_for_walk),
+                    Err(_) => true,
+                });
+            },
+        );
+        for entry in walker.into_iter().flatten() {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if is_excluded_path(&path, &excludes_norm) {
+                result.skipped_excluded += 1;
+                continue;
+            }
+            let file_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if !accepts_name(&file_name) {
+                result.skipped_other += 1;
+                continue;
+            }
+            if result.files.len() >= ORGANIZER_SCAN_LIMIT {
+                result.truncated = true;
+                break;
+            }
+            let key = normalize_scan_path(&path);
+            if !seen.insert(key) {
+                continue;
+            }
+            let size_bytes = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+            let modified_ms = entry
+                .metadata()
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .and_then(|time| unix_ms(Some(time)));
+            let relative_path = path
+                .strip_prefix(&root_path)
+                .unwrap_or(path.as_path())
+                .to_string_lossy()
+                .replace('\\', "/");
+            result.files.push(OrganizerScannedFile {
+                path: path.to_string_lossy().to_string(),
+                file_name,
+                root: root_text.to_string(),
+                relative_path,
+                size_bytes,
+                modified_ms,
+            });
+        }
+        if result.truncated {
+            break;
+        }
+    }
+
+    result.files.sort_by(|left, right| {
+        crate::fsutil::natural_cmp(&left.path.to_lowercase(), &right.path.to_lowercase())
+    });
+    result
+}
+
+async fn identify_batch_with_pool(
+    pool: &SqlitePool,
+    columns: &HashSet<String>,
+    catalog_dir: &Path,
+    files: &[OrganizerBatchFile],
+) -> OrganizerBatchIdentifyResult {
+    let mut result = OrganizerBatchIdentifyResult {
+        catalog_available: true,
+        ..Default::default()
+    };
+    for file in files {
+        let name = if file.file_name.trim().is_empty() {
+            Path::new(&file.path)
+                .file_name()
+                .map(|value| value.to_string_lossy().to_string())
+                .unwrap_or_default()
+        } else {
+            file.file_name.clone()
+        };
+        let request = IdentifyMediaRequest {
+            raw_name: Some(name.clone()),
+            ..Default::default()
+        };
+        match identify_with_pool(pool, columns, catalog_dir, &request).await {
+            Ok(outcome) => result.items.push(OrganizerBatchIdentifyItem {
+                path: file.path.clone(),
+                file_name: name,
+                result: Some(outcome),
+                error: None,
+            }),
+            Err(error) => result.items.push(OrganizerBatchIdentifyItem {
+                path: file.path.clone(),
+                file_name: name,
+                result: None,
+                error: Some(error),
+            }),
+        }
+    }
+    result.message = format!("{} فایل شناسایی شد.", result.items.len());
+    result
+}
+
+/// Identify a list of files against the catalog with one read-only connection.
+pub async fn identify_batch_at(
+    db_path: &Path,
+    catalog_dir: &Path,
+    files: &[OrganizerBatchFile],
+) -> OrganizerBatchIdentifyResult {
+    if !db_path.is_file() {
+        return OrganizerBatchIdentifyResult {
+            catalog_available: false,
+            items: Vec::new(),
+            message: "پایگاه‌داده کاتالوگ هنوز ساخته نشده است.".to_string(),
+        };
+    }
+    let pool = match super::catalog::open_catalog_ro(db_path).await {
+        Ok(pool) => pool,
+        Err(error) => {
+            return OrganizerBatchIdentifyResult {
+                catalog_available: false,
+                items: Vec::new(),
+                message: error,
+            };
+        }
+    };
+    let outcome = async {
+        match load_title_columns(&pool).await {
+            Ok(columns) => identify_batch_with_pool(&pool, &columns, catalog_dir, files).await,
+            Err(error) => OrganizerBatchIdentifyResult {
+                catalog_available: false,
+                items: Vec::new(),
+                message: error,
+            },
+        }
+    }
+    .await;
+    pool.close().await;
+    outcome
+}
+
 /// Identify one file name/title against a catalog database. Read-only.
 pub async fn identify_media_at(
     db_path: &Path,
@@ -941,6 +1231,30 @@ pub async fn organizer_identify_media(
     let catalog_dir = super::settings::catalog_storage_dir(&state.app_dir, &settings);
     let db_path = catalog_dir.join(super::catalog::CATALOG_DB);
     identify_media_at(&db_path, &catalog_dir, &request).await
+}
+
+/// Scan source folders for video files. Read-only: no file is changed.
+#[tauri::command]
+pub async fn organizer_scan_sources(
+    request: OrganizerScanRequest,
+) -> Result<OrganizerScanResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        scan_sources_blocking(&request.roots, &request.excludes)
+    })
+    .await
+    .map_err(|error| format!("اسکن پوشه‌ها ناموفق بود: {error}"))
+}
+
+/// Identify a batch of file names against the offline catalog. Read-only.
+#[tauri::command]
+pub async fn organizer_identify_batch(
+    state: tauri::State<'_, AppState>,
+    request: OrganizerIdentifyBatchRequest,
+) -> Result<OrganizerBatchIdentifyResult, String> {
+    let settings = super::settings::load_settings(&state.app_dir);
+    let catalog_dir = super::settings::catalog_storage_dir(&state.app_dir, &settings);
+    let db_path = catalog_dir.join(super::catalog::CATALOG_DB);
+    Ok(identify_batch_at(&db_path, &catalog_dir, &request.files).await)
 }
 
 #[cfg(test)]
@@ -1081,6 +1395,63 @@ mod tests {
         let result = identify_media_at(&db_path, &dir, &unknown).await.unwrap();
         assert_eq!(result.state, "unmatched");
         assert!(result.title.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn identifies_batch_against_catalog() {
+        let (dir, pool) = test_pool().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let files = vec![
+            OrganizerBatchFile {
+                path: "C:/tmp/Verity.2026.1080p.mkv".to_string(),
+                file_name: "Verity.2026.1080p.mkv".to_string(),
+            },
+            OrganizerBatchFile {
+                path: "C:/tmp/No.Such.Movie.1998.mkv".to_string(),
+                file_name: "No.Such.Movie.1998.mkv".to_string(),
+            },
+        ];
+        let outcome = identify_batch_at(&db_path, &dir, &files).await;
+        assert!(outcome.catalog_available);
+        assert_eq!(outcome.items.len(), 2);
+        let first = outcome.items[0].result.as_ref().unwrap();
+        assert_eq!(first.state, "matched");
+        let second = outcome.items[1].result.as_ref().unwrap();
+        assert_eq!(second.state, "unmatched");
+        assert!(second.title.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scans_sources_read_only_and_skips_excluded_and_noise() {
+        let dir = std::env::temp_dir().join(format!("exo-organizer-scan-{}", uuid::Uuid::new_v4()));
+        let keep = dir.join("keep");
+        let excluded = dir.join("skip-me");
+        let nested = keep.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir_all(&excluded).unwrap();
+        let movie = keep.join("Verity.2026.1080p.mkv");
+        let episode = nested.join("Falling.Skies.S01E01.720p.mkv");
+        let sample = keep.join("Verity.2026.sample.mkv");
+        let part = keep.join("Verity.2026.part");
+        let excluded_movie = excluded.join("Hidden.2020.mkv");
+        for path in [&movie, &episode, &sample, &part, &excluded_movie] {
+            std::fs::write(path, b"x").unwrap();
+        }
+        let roots = vec![dir.to_string_lossy().to_string()];
+        let excludes = vec![excluded.to_string_lossy().to_string()];
+        let outcome = scan_sources_blocking(&roots, &excludes);
+        let paths: Vec<String> = outcome.files.iter().map(|file| file.path.clone()).collect();
+        assert!(outcome.errors.is_empty());
+        assert_eq!(paths.len(), 2, "paths: {paths:?}");
+        assert!(paths.iter().any(|path| path.ends_with("Verity.2026.1080p.mkv")));
+        assert!(paths.iter().any(|path| path.ends_with("Falling.Skies.S01E01.720p.mkv")));
+        assert!(!paths.iter().any(|path| path.contains("sample")));
+        assert!(!paths.iter().any(|path| path.contains("Hidden")));
+        assert!(!paths.iter().any(|path| path.ends_with(".part")));
+        assert!(movie.is_file() && episode.is_file() && excluded_movie.is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

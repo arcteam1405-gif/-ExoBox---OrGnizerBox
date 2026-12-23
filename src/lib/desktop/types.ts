@@ -750,6 +750,46 @@ export interface OrganizerIdentifyResult {
   source: string;
 }
 
+export interface OrganizerScanRequest {
+  roots: string[];
+  excludes: string[];
+}
+
+export interface OrganizerScannedFile {
+  path: string;
+  fileName: string;
+  root: string;
+  relativePath: string;
+  sizeBytes: number;
+  modifiedMs: number | null;
+}
+
+export interface OrganizerScanResult {
+  files: OrganizerScannedFile[];
+  skippedExcluded: number;
+  skippedOther: number;
+  errors: string[];
+  truncated: boolean;
+}
+
+export interface OrganizerBatchFile {
+  path: string;
+  fileName: string;
+}
+
+export interface OrganizerBatchIdentifyItem {
+  path: string;
+  fileName: string;
+  result: OrganizerIdentifyResult | null;
+  error: string | null;
+}
+
+export interface OrganizerBatchIdentifyResult {
+  catalogAvailable: boolean;
+  items: OrganizerBatchIdentifyItem[];
+  message: string;
+}
+
 export interface InboxProgressPayload {
   itemId: string;
   title: string;

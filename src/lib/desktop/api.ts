@@ -1,4 +1,5 @@
 import type {
+  MediaItem,
   TmdbDetailsResult,
   TmdbPersonResult,
   TmdbSearchResult,
@@ -34,9 +35,12 @@ import type {
   InboxTransferRequest,
   InboxTransferResult,
   MediaEnrichment,
+  OrganizerBatchFile,
+  OrganizerBatchIdentifyResult,
   OrganizerCatalogInfo,
   OrganizerIdentifyRequest,
   OrganizerIdentifyResult,
+  OrganizerScanResult,
   ParsedHtmlPayload,
   PathStatus,
   ProxySettingsView,
@@ -454,6 +458,37 @@ export async function identifyMediaInCatalog(
 ): Promise<OrganizerIdentifyResult | null> {
   if (!isDesktop()) return null;
   return invokeCommand<OrganizerIdentifyResult>('organizer_identify_media', { request });
+}
+
+/** اسکن فقط‌خواندنی پوشه‌های منبع برای فایل‌های ویدیویی (بدون تغییر فایل). */
+export async function scanOrganizerSources(
+  roots: string[],
+  excludes: string[]
+): Promise<OrganizerScanResult> {
+  if (!isDesktop()) {
+    return { files: [], skippedExcluded: 0, skippedOther: 0, errors: [], truncated: false };
+  }
+  return invokeCommand<OrganizerScanResult>('organizer_scan_sources', {
+    request: { roots, excludes },
+  });
+}
+
+/** شناسایی دسته‌ای نام فایل‌ها با کاتالوگ آفلاین (فقط‌خواندنی). */
+export async function identifyOrganizerBatch(
+  files: OrganizerBatchFile[]
+): Promise<OrganizerBatchIdentifyResult> {
+  if (!isDesktop()) {
+    return { catalogAvailable: false, items: [], message: 'فقط در نسخه دسکتاپ در دسترس است.' };
+  }
+  return invokeCommand<OrganizerBatchIdentifyResult>('organizer_identify_batch', {
+    request: { files },
+  });
+}
+
+/** ثبت/به‌روزرسانی یک اثر در کتابخانه (SQLite). */
+export async function upsertLibraryItem(item: MediaItem): Promise<void> {
+  requireDesktopTransfer();
+  await invokeCommand<void>('upsert_media_item', { item });
 }
 
 /** اندیس کردن لینک دستی زرفیلم/هکس‌دانلود/سایر سایت‌ها با همان موتور مادر. */

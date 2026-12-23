@@ -338,6 +338,8 @@ pub fn run() {
             // Organizer: شناسایی از کاتالوگ آفلاین اسکرپر (فقط‌خواندنی)
             commands::organizer::organizer_catalog_info,
             commands::organizer::organizer_identify_media,
+            commands::organizer::organizer_scan_sources,
+            commands::organizer::organizer_identify_batch,
             // هاردها و مسیریابی
             commands::drives::detect_system_drives,
             commands::drives::list_drives,

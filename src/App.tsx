@@ -24,6 +24,7 @@ import { Film2MediaWorkspace } from './components/Film2MediaWorkspace';
 import { CatalogSearchResults } from './components/CatalogSearchResults';
 import { HtmlImportModal } from './components/HtmlImportModal';
 import { IncompleteOrganizer } from './components/IncompleteOrganizer';
+import { OrganizerWorkspace, type OrganizerSection } from './components/OrganizerWorkspace';
 import { InboxWorkspace } from './components/InboxWorkspace';
 import { MediaGrid } from './components/MediaGrid';
 import { MetadataVerification } from './components/MetadataVerification';
@@ -136,6 +137,7 @@ export default function App() {
   });
 
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('dashboard');
+  const [organizerSection, setOrganizerSection] = useState<OrganizerSection>('scan');
   const [activeFilter, setActiveFilter] = useState<SidebarFilter>('all');
   const [favoriteOnly, setFavoriteOnly] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => {
@@ -633,6 +635,11 @@ export default function App() {
       setFavoriteOnly(false);
       setActiveFilter('all');
     }
+    if (target.mode === 'organizer') {
+      setOrganizerSection(
+        target.section === 'review' || target.section === 'preview' ? target.section : 'scan'
+      );
+    }
     setWorkspaceMode(target.mode);
   };
 
@@ -944,7 +951,9 @@ export default function App() {
       : 'نیازمند تکمیل';
 
   const activeNavKey =
-    workspaceMode === 'library'
+    workspaceMode === 'organizer'
+      ? `organizer:${organizerSection}`
+      : workspaceMode === 'library'
       ? favoriteOnly
         ? 'library:favorites'
         : activeFilter === 'movie'
@@ -969,6 +978,18 @@ export default function App() {
           { label: LIBRARY_SECTION_LABELS[activeLibrarySection] },
           ...(selectedActorFilter ? [{ label: `بازیگر: ${selectedActorFilter}` }] : []),
           ...(selectedGenre || libraryFilters.genre ? [{ label: `ژانر: ${selectedGenre || libraryFilters.genre}` }] : []),
+        ]
+      : workspaceMode === 'organizer'
+      ? [
+          { label: WORKSPACE_LABELS.organizer },
+          {
+            label:
+              organizerSection === 'scan'
+                ? 'اسکن و شناسایی'
+                : organizerSection === 'review'
+                ? 'بازبینی تطبیق‌ها'
+                : 'پیش‌نمایش و اجرا',
+          },
         ]
       : [{ label: WORKSPACE_LABELS[workspaceMode] }];
 
@@ -1193,6 +1214,23 @@ export default function App() {
                 setSelectedId(itemId);
                 setWorkspaceMode('incomplete');
               }}
+            />
+          </WorkspaceErrorBoundary>
+        ) : workspaceMode === 'organizer' ? (
+          <WorkspaceErrorBoundary title="سازمان‌دهنده هوشمند">
+            <OrganizerWorkspace
+              section={organizerSection}
+              library={library}
+              drives={drives}
+              onSectionChange={setOrganizerSection}
+              onAddLibraryItems={(items) => {
+                if (items.length === 0) return;
+                setLibrary((prev) => {
+                  const ids = new Set(items.map((item) => item.id));
+                  return [...items, ...prev.filter((item) => !ids.has(item.id))];
+                });
+              }}
+              onOpenQueue={() => setWorkspaceMode('queue')}
             />
           </WorkspaceErrorBoundary>
         ) : workspaceMode === 'incomplete' || workspaceMode === 'add' ? (

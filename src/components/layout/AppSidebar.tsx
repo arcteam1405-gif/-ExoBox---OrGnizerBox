@@ -3,6 +3,7 @@ import type { ComponentType } from 'react';
 import {
   BadgeCheck,
   ChevronDown,
+  CircleHelp,
   Clapperboard,
   CloudDownload,
   Database,
@@ -91,9 +92,11 @@ const GROUPS: NavGroup[] = [
     id: 'organizer',
     label: 'سازمان‌دهی',
     items: [
-      { key: 'inbox', label: 'اسکن و شناسایی', icon: ScanSearch, target: { type: 'workspace', mode: 'inbox' } },
-      { key: 'incomplete', label: 'مرتب‌سازی و بازبینی', icon: ListChecks, target: { type: 'workspace', mode: 'incomplete' } },
-      { key: 'organizer:preview', label: 'پیش‌نمایش و اجرا', icon: PlayCircle, target: { type: 'workspace', mode: 'drives' } },
+      { key: 'organizer:scan', label: 'اسکن و شناسایی', icon: ScanSearch, target: { type: 'workspace', mode: 'organizer', section: 'scan' } },
+      { key: 'organizer:review', label: 'بازبینی تطبیق‌ها', icon: CircleHelp, target: { type: 'workspace', mode: 'organizer', section: 'review' } },
+      { key: 'organizer:preview', label: 'پیش‌نمایش و اجرا', icon: PlayCircle, target: { type: 'workspace', mode: 'organizer', section: 'preview' } },
+      { key: 'incomplete', label: 'موارد ناقص و بازبینی', icon: ListChecks, target: { type: 'workspace', mode: 'incomplete' } },
+      { key: 'inbox', label: 'پوشه‌های خام', icon: FolderInput, target: { type: 'workspace', mode: 'inbox' } },
       { key: 'add', label: 'افزودن عنوان جدید', icon: Plus, target: { type: 'workspace', mode: 'add' } },
       { key: 'actors', label: 'بازیگران و ترتیب', icon: Users, target: { type: 'workspace', mode: 'actors' } },
     ],
