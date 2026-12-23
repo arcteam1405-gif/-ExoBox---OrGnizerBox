@@ -1,0 +1,20 @@
+# AGENTS.md — notes for coding agents
+
+Before you start work on this project, read the private change log:
+
+- Local clone (ignored by git): `.vibe-changes/`
+- Remote: `https://github.com/arcteam1405-gif/exobox-vibe-changes.git` (private)
+
+Read `STATE.md`, `NEXT.md`, and the newest file in `changes/`.
+
+After every change, update `changes/YYYY-MM-DD.md`, `STATE.md`, and `NEXT.md`
+in `.vibe-changes/`, then commit and push that repository. Write the exact
+version, commit hash, files touched, checks run, and what was not verified.
+
+Rules that always apply:
+
+- Windows local builds only. Stay on `feature/storage-completion`; never
+  change `main`, force-push, or reset.
+- Do not touch the real database (`%APPDATA%\com.cinematec.organizer\cinematec.db`)
+  or the real archive in tests.
+- Report a version in every status message. Current version: `1.2.0`.
