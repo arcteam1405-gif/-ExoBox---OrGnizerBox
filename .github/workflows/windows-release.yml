@@ -22,11 +22,6 @@ env:
   EXOBOX_BUILD_SHA: ${{ github.sha }}
   EXOBOX_BUILD_NUMBER: ${{ github.run_number }}
   EXOBOX_RELEASE_CHANNEL: windows-latest
-  # Existing verified toolchain for this project: GNU/MinGW (see docs/development/WINDOWS_ENVIRONMENT.md).
-  CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: 'C:\msys64\mingw64\bin\gcc.exe'
-  CC_x86_64_pc_windows_gnu: 'C:\msys64\mingw64\bin\gcc.exe'
-  CXX_x86_64_pc_windows_gnu: 'C:\msys64\mingw64\bin\g++.exe'
-  AR_x86_64_pc_windows_gnu: 'C:\msys64\mingw64\bin\ar.exe'
 
 jobs:
   build:
@@ -57,21 +52,36 @@ jobs:
           workspaces: 'src-tauri -> target'
 
       - name: Install MinGW-w64 toolchain (MSYS2)
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
           update: false
+          release: true
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
 
       - name: Add MinGW to PATH and verify linker
         shell: pwsh
         run: |
-          $mingw = 'C:\msys64\mingw64\bin'
-          if (-not (Test-Path (Join-Path $mingw 'gcc.exe'))) {
-            throw "MinGW gcc.exe was not found in $mingw"
+          $msys2 = '${{ steps.msys2.outputs.msys2-location }}'
+          if (-not $msys2 -or -not (Test-Path $msys2)) {
+            throw "MSYS2 installation directory was not reported by setup-msys2: '$msys2'"
           }
+          $mingw = Join-Path $msys2 'mingw64\bin'
+          foreach ($tool in @('gcc.exe', 'g++.exe', 'ar.exe', 'ld.exe', 'x86_64-w64-mingw32-gcc.exe')) {
+            $toolPath = Join-Path $mingw $tool
+            if (-not (Test-Path $toolPath)) {
+              throw "MinGW tool $tool was not found in $mingw"
+            }
+          }
+          Write-Host "Using MinGW-w64 from $mingw"
+          "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$mingw\gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CC_x86_64_pc_windows_gnu=$mingw\gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CXX_x86_64_pc_windows_gnu=$mingw\g++.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "AR_x86_64_pc_windows_gnu=$mingw\ar.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $mingw | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           & (Join-Path $mingw 'gcc.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw 'gcc.exe --version failed' }
 
       - name: Install npm dependencies from lockfile
         shell: pwsh
