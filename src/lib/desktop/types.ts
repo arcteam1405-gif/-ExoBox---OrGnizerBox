@@ -659,6 +659,97 @@ export interface PathStatus {
   message: string;
 }
 
+export interface AppBuildInfo {
+  version: string;
+  buildNumber: string;
+  commitSha: string;
+  channel: string;
+  target: string;
+  profile: string;
+}
+
+export interface OrganizerCatalogInfo {
+  dbPath: string;
+  exists: boolean;
+  schemaVersion: string;
+  titles: number;
+  movies: number;
+  series: number;
+  links: number;
+  people: number;
+  sources: number;
+  ftsAvailable: boolean;
+  fields: string[];
+  missingFields: string[];
+  indexes: string[];
+  message: string;
+}
+
+export interface OrganizerIdentifyRequest {
+  rawName?: string | null;
+  title?: string | null;
+  year?: number | null;
+  season?: number | null;
+  episode?: number | null;
+  imdbId?: string | null;
+  tmdbId?: string | null;
+  kind?: string | null;
+}
+
+export interface OrganizerCatalogSeason {
+  season: number;
+  episodes: number[];
+  qualities: number[];
+}
+
+export interface OrganizerIdentifiedTitle {
+  id: string;
+  kind: string;
+  titleFa: string;
+  titleEn: string;
+  aka: string[];
+  year: number | null;
+  imdbId: string | null;
+  tmdbId: string | null;
+  genres: string[];
+  countries: string[];
+  imdbRating: number | null;
+  synopsisShort: string;
+  posterPath: string | null;
+  hasDub: boolean;
+  hasHardsub: boolean;
+  hasSub: boolean;
+  latestSeason: number | null;
+  latestEpisode: number | null;
+  seasons: OrganizerCatalogSeason[];
+}
+
+export interface OrganizerIdentifyCandidate {
+  titleId: string;
+  kind: string;
+  titleFa: string;
+  titleEn: string;
+  year: number | null;
+  score: number;
+  matchedBy: string;
+  yearDelta: number | null;
+}
+
+export interface OrganizerIdentifyResult {
+  state: 'matched' | 'needs_review' | 'unmatched' | 'unavailable';
+  confidence: number;
+  reason: string;
+  matchedBy: string;
+  title: OrganizerIdentifiedTitle | null;
+  candidates: OrganizerIdentifyCandidate[];
+  parsedTitle: string;
+  parsedYear: number | null;
+  parsedSeason: number | null;
+  parsedEpisode: number | null;
+  episodeKnown: boolean | null;
+  source: string;
+}
+
 export interface InboxProgressPayload {
   itemId: string;
   title: string;

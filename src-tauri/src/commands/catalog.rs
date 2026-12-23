@@ -19,7 +19,7 @@ use tauri_plugin_dialog::DialogExt;
 use super::film2media::{find_python, find_scraper_dir, pump_lines, F2mRunStart, RUN_EVENT};
 use crate::state::AppState;
 
-const CATALOG_DB: &str = "catalog.sqlite3";
+pub(crate) const CATALOG_DB: &str = "catalog.sqlite3";
 
 fn now_secs() -> i64 {
     SystemTime::now()
@@ -250,7 +250,7 @@ pub(crate) fn stop_orphan_engine(app_dir: &Path) {
     }
 }
 
-async fn open_catalog_ro(db_path: &Path) -> Result<SqlitePool, String> {
+pub(crate) async fn open_catalog_ro(db_path: &Path) -> Result<SqlitePool, String> {
     let options = SqliteConnectOptions::new()
         .filename(db_path)
         .read_only(true)

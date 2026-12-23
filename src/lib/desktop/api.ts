@@ -5,6 +5,7 @@ import type {
 } from '../../types/media';
 import { invokeCommand, isDesktop, listenDesktopEvent, toDisplayError } from './tauri';
 import type {
+  AppBuildInfo,
   CatalogMatch,
   CatalogImportResult,
   CatalogImportLink,
@@ -33,6 +34,9 @@ import type {
   InboxTransferRequest,
   InboxTransferResult,
   MediaEnrichment,
+  OrganizerCatalogInfo,
+  OrganizerIdentifyRequest,
+  OrganizerIdentifyResult,
   ParsedHtmlPayload,
   PathStatus,
   ProxySettingsView,
@@ -422,6 +426,34 @@ export async function retryCatalogErrors(): Promise<CatalogErrorsResult> {
 export async function matchCatalogUrl(url: string): Promise<CatalogMatch | null> {
   if (!isDesktop() || !url.trim()) return null;
   return invokeCommand<CatalogMatch | null>('catalog_match_url', { url });
+}
+
+/** شناسه ساخت و نسخه برنامه (نسخه، شماره ساخت، Commit، کانال). */
+export async function getAppBuildInfo(): Promise<AppBuildInfo | null> {
+  if (!isDesktop()) return null;
+  try {
+    return await invokeCommand<AppBuildInfo>('app_build_info');
+  } catch {
+    return null;
+  }
+}
+
+/** وضعیت پایگاه‌داده آفلاین کاتالوگ برای Organizer (فقط‌خواندنی). */
+export async function getOrganizerCatalogInfo(): Promise<OrganizerCatalogInfo | null> {
+  if (!isDesktop()) return null;
+  try {
+    return await invokeCommand<OrganizerCatalogInfo>('organizer_catalog_info');
+  } catch {
+    return null;
+  }
+}
+
+/** شناسایی یک نام فایل/عنوان از روی کاتالوگ آفلاین؛ هیچ چیزی ذخیره نمی‌کند. */
+export async function identifyMediaInCatalog(
+  request: OrganizerIdentifyRequest
+): Promise<OrganizerIdentifyResult | null> {
+  if (!isDesktop()) return null;
+  return invokeCommand<OrganizerIdentifyResult>('organizer_identify_media', { request });
 }
 
 /** اندیس کردن لینک دستی زرفیلم/هکس‌دانلود/سایر سایت‌ها با همان موتور مادر. */

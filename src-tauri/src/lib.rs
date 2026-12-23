@@ -260,6 +260,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             // وضعیت کلی
             commands::snapshot::load_app_snapshot,
+            // شناسه ساخت/نسخه (نسخه برنامه، شماره ساخت، Commit، کانال انتشار)
+            commands::build_info::app_build_info,
             // مسیرها و تشخیص واقعی دیسک
             commands::files::inspect_path,
             commands::files::inspect_paths,
@@ -333,6 +335,9 @@ pub fn run() {
             commands::media::delete_media_item,
             commands::media::search_media,
             commands::media::reorder_media,
+            // Organizer: شناسایی از کاتالوگ آفلاین اسکرپر (فقط‌خواندنی)
+            commands::organizer::organizer_catalog_info,
+            commands::organizer::organizer_identify_media,
             // هاردها و مسیریابی
             commands::drives::detect_system_drives,
             commands::drives::list_drives,
