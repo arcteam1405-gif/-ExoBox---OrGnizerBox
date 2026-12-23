@@ -46,6 +46,20 @@ jobs:
         with:
           targets: x86_64-pc-windows-gnu
 
+      # Build scripts (tauri-build/embed-resource) must run on the GNU host too.
+      # An MSVC host produces resource.lib in MSVC format, which GNU ld rejects.
+      - name: Use GNU Windows host toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { throw 'GNU host toolchain installation failed' }
+          rustup default stable-x86_64-pc-windows-gnu
+          if ($LASTEXITCODE -ne 0) { throw 'Setting GNU host toolchain as default failed' }
+          rustup target add x86_64-pc-windows-gnu --toolchain stable-x86_64-pc-windows-gnu
+          if ($LASTEXITCODE -ne 0) { throw 'Adding GNU target to GNU host toolchain failed' }
+          rustc --version --verbose
+          cargo --version
+
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
