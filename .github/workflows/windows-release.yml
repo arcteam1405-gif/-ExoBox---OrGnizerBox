@@ -155,13 +155,17 @@ jobs:
           }
           if ($code -ne 0) {
             $lines = @(Get-Content $log)
-            $picked = @($lines | Where-Object { $_ -match '(?i)(^error|error\[|error:|failed|panic|undefined reference|collect2|cannot find|not found|makensis|nsis|bundle)' } | Select-Object -Last 25)
-            $tail = @($lines | Select-Object -Last 20)
-            foreach ($line in @($picked + $tail | Select-Object -Unique)) {
-              $msg = (([string]$line) -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A')
-              if ($msg.Length -gt 900) { $msg = $msg.Substring(0, 900) }
-              Write-Host "::error title=NSIS build::$msg"
+            $start = [Math]::Max(0, $lines.Count - 120)
+            for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+              if ($lines[$i] -match 'error: linking with|error: could not compile') {
+                $start = [Math]::Max(0, $i - 5)
+                break
+              }
             }
+            $chunk = ($lines[$start..($lines.Count - 1)] -join "`n")
+            if ($chunk.Length -gt 30000) { $chunk = $chunk.Substring($chunk.Length - 30000) }
+            $msg = ($chunk -replace '%','%25' -replace "`r",'' -replace "`n",'%0A')
+            Write-Host "::error title=NSIS build failure::$msg"
             throw "NSIS build failed with exit code $code"
           }
 
