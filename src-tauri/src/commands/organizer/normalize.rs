@@ -788,10 +788,18 @@ mod tests {
 
     #[test]
     fn edition_tokens_are_not_episode_numbers_and_sub_is_not_dubbed() {
-        let edition = parse_release_name("Show.3Dubbed.1080p.mkv");
-        assert_eq!(edition.season, None);
-        assert_eq!(edition.episode, None);
-        assert_eq!(edition.edition.as_deref(), Some("3Dubbed"));
+        for token in ["2Dubbed", "3Dubbed", "4Dooble", "5Dubbed"] {
+            let parsed = parse_release_name(&format!("Show.{token}.1080p.mkv"));
+            assert_eq!(parsed.season, None, "{token}");
+            assert_eq!(parsed.episode, None, "{token}");
+            assert_eq!(parsed.edition.as_deref(), Some(token), "{token}");
+        }
+        let original = parse_release_name("Show.S01E01.Original.1080p.BluRay.mkv");
+        assert_eq!(original.audio.as_deref(), Some("original"));
+        assert_eq!(original.source_tag.as_deref(), Some("BluRay"));
+        let dual = parse_release_name("Show.S01E01.1080p.HDRip.Dual.Audio.mkv");
+        assert_eq!(dual.audio.as_deref(), Some("dual_audio"));
+        assert_eq!(dual.source_tag.as_deref(), Some("HDRip"));
         let sub = parse_release_name("Show.S01E01.Farsi.Sub.mkv");
         assert_eq!(sub.audio, None);
         assert_eq!(sub.subtitle.as_deref(), Some("sub"));

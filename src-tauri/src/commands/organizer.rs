@@ -2947,7 +2947,9 @@ mod tests {
                 ('lbk1', 't-bk', 1, 1, 480, 'bamdad.khamar.s01e01'),
                 ('lbk2', 't-bk', 2, 14, 480, 'bamdad.khamar.s02e14'),
                 ('lks1', 't-ks', 5, 139, 540, 'kizilcik.serbeti.s05e139'),
-                ('ly1', 't-you', 1, 11, 480, 'you.are.the.one.i.love.s01e11');
+                ('ly1', 't-you', 1, 11, 480, 'you.are.the.one.i.love.s01e11'),
+                ('ldfa1', 't-dark', 2, 5, 1080, 'dark.s02e05'),
+                ('ldfa2', 't-dark', 2, 13, 1080, 'dark.s02e13');
             "#,
         )
         .execute(&pool)
@@ -3130,7 +3132,7 @@ mod tests {
         let (dir, pool) = archive_catalog().await;
         let db_path = dir.join("catalog.sqlite3");
         pool.close().await;
-        let cases: [(&str, &str, i64, i64, &str, &str); 14] = [
+        let cases: [(&str, &str, i64, i64, &str, &str); 17] = [
             ("Game of Thrones/s1/01.mkv", "t-got", 1, 1, "parent_folder", "Game of Thrones (2011)/Season 01"),
             ("Game of Thrones/s2/01.mkv", "t-got", 2, 1, "parent_folder", "Game of Thrones (2011)/Season 02"),
             ("Black Mirror/s1/01.mkv", "t-bm", 1, 1, "parent_folder", "Black Mirror (2011)/Season 01"),
@@ -3145,6 +3147,9 @@ mod tests {
             ("بامداد خمار/s1/01.mp4", "t-bk", 1, 1, "parent_folder", "Bamdad Khamar (2023)/Season 01"),
             ("بامداد خمار/s2/14.mp4", "t-bk", 2, 14, "parent_folder", "Bamdad Khamar (2023)/Season 02"),
             ("GOT/s1/01.mkv", "t-got", 1, 1, "parent_folder", "Game of Thrones (2011)/Season 01"),
+            ("Dark/فصل دوم/قسمت ۰۵.mkv", "t-dark", 2, 5, "parent_folder", "Dark (2017)/Season 02"),
+            ("Dark/فصل ۲/قسمت ۱۳.mp4", "t-dark", 2, 13, "parent_folder", "Dark (2017)/Season 02"),
+            ("Dark/فصل اول/قسمت اول.mkv", "t-dark", 1, 1, "parent_folder", "Dark (2017)/Season 01"),
         ];
         for (relative, title_id, season, episode, source, destination) in cases {
             let result = identify_relative(&db_path, &dir, relative).await;
@@ -3156,6 +3161,8 @@ mod tests {
             assert_eq!(result.parsed_episode, Some(episode), "episode for {relative}");
             assert_eq!(result.episode_known, Some(true), "episode_known for {relative}");
             assert_eq!(result.media_role, "episode", "role for {relative}");
+            assert!(result.confidence >= 0.90, "confidence for {relative}: {}", result.confidence);
+            assert!(result.warnings.is_empty(), "warnings for {relative}: {:?}", result.warnings);
             assert!(
                 result.title_source.as_deref().unwrap_or("").contains(source),
                 "title source for {relative}: {:?}",

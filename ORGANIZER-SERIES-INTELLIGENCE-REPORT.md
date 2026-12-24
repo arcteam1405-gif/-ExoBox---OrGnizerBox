@@ -93,3 +93,52 @@ Existing movie rows remain valid; missing values read as `None`. No catalog data
 
 - **Dry Run:** safe for synthetic dry-run testing; run on a copy/read-only test root first.
 - **Real transfer:** not approved yet. Run a real-archive scan and dry run, inspect warnings/conflicts, then test one controlled transfer on a copy before using real archive.
+
+## Addendum — Real-World Archive Pattern Support
+
+Code commit: `87fbf95` (and the final test/doc commit). No real archive files were used; all fixtures are isolated temporary directories/databases.
+
+### Supported patterns and exact fixture results
+
+| Pattern / requirement | Fixture(s) | Exact test result |
+|---|---|---|
+| Full release filename + large episode | `Kizilcik-Serbeti.S05E139.HardSub.540p.WEB-DL.Farsi.Dubbed.Film2Media.mkv` | PASS — title `Kizilcik Serbeti`, S05E139, 540p, WEB-DL, dubbed, hardsub, farsi, Film2Media, MKV; Catalog `t-ks`, episode known, destination `.../Kizilcik Serbeti (2023)/Season 05` |
+| Full release filename + Farsi.Sub is not dubbed | `Al.Hashasheen.S01E02.720p.WEBRip.Farsi.Sub.Film2Media.mkv` | PASS — title `Al Hashasheen`, S01E02; audio `None`, subtitle `sub`, language `farsi`; 720p, WEBRip, Film2Media, MKV; same Catalog id from Persian folder variant; destination Season 01 |
+| Full release filename + edition token | `Wednesday.S02E01.480p.WEB-DL.Farsi.Dubbed.2Dooble.Film2Media.mkv` | PASS — S02E01 preserved; edition `2Dooble` kept separately; 480p, WEB-DL, dubbed, farsi; does not become an episode/season number |
+| Hyphenated title + DUB_480 | `You-Are-The-One-I-Love-S01E11-DUB_480.mp4` | PASS — title `You Are The One I Love`, S01E11, 480p, dubbed, MP4; no language invented |
+| Short `sN` folder + numeric episode (MKV) | `Game of Thrones/s1/01.mkv`, `s2/01.mkv`; `GOT/s1/01.mkv` | PASS — two seasons keep the same episode 01 separate; destination Season 01 / Season 02; alias `GoT` matches `t-got` |
+| Short `sN` folder + numeric episodes across 4 seasons | `Black Mirror/s1/01.mkv`, `s2/01.mkv`, `s3/04.mkv`, `s4/01.mkv` | PASS — seasons 1–4, episode 4 in s3, destinations Season 01–04; scanner test `short_s1_s2_folders_with_numeric_episodes_are_series` PASS |
+| Persian folder + English filename, same Catalog identity | `حشاشین/Al.Hashasheen.S01E01...`, `حشاشین/s1/01.mkv`, `Al Hashasheen/s1/01.mkv` | PASS — all three resolve to `t-hash`; same destination `Al Hashasheen (2024)/Season 01`; no duplicate identity |
+| Short folder + full release season conflict | `ونزدی/s1/Wednesday.S02E01...` | PASS — `needs_review`, title `None`, non-empty `conflicts`; no silent choice |
+| Short folder + full release season agreement | `ونزدی/s2/Wednesday.S02E01...` | PASS — matched, `seasonAgreement=true`, confidence increased, explanation contains agreement text |
+| Persian season/episode paths | `Dark/فصل اول/قسمت ۰۱.mkv`, `Dark/فصل دوم/قسمت ۰۱.mkv`, `Dark/فصل دوم/قسمت ۰۵.mkv`, `Dark/فصل ۲/قسمت ۱۳.mp4`, `Dark/فصل اول/قسمت اول.mkv` | PASS — Persian/Arabic-Indic digits and written Persian numbers parsed; correct seasons/episodes and destinations |
+| Metadata sidecars folder | `GT-Series/metadata.json`, `tvshow.nfo`, `poster.jpg`, `poster.webp`, `trailer.mp4`, `MM_PLAY_TIME.ini`, `s1/01.mkv`, `s2/01.mkv` | PASS — scan returns only two episodes; sidecar title/original/year/IMDb/TMDb/type read; `sources` contains `metadata.json` and `tvshow.nfo`; `foundFiles` contains all six sidecars; trailer is `extra`/review, never an episode; sidecar bytes unchanged; title source uses metadata; destination Season 01 |
+| Namespaced and malformed sidecars | namespaced `<ns:title>`, invalid JSON, unclosed XML | PASS — namespaced title/year extracted; malformed input returns warnings and no panic |
+| Movie containing numbers and `Bolum` | `Verity.2026.Bolum.2.1080p.WEB-DL.Film2Media.mkv` | PASS — matched `t-verity` movie, no season/episode, no conflict, destination has no Season folder |
+| Ambiguous numbered video without series context | `01.mkv`, `Unsorted/01.mkv` | PASS — `needs_review`, title `None`, media role `unknown` |
+| Two seasons both containing 01.mkv | `Game of Thrones/s1/01.mkv` + `s2/01.mkv`; scanner `short_s1_s2...` + `mixed_archive_root...` | PASS — separate season groups and separate destinations |
+| Mixed root archive + standalone movie | `Game of Thrones/s1/01.mkv`, `s2/01.mkv`, `Some.Movie.2020.1080p.mkv` | PASS in scanner — nested numeric episodes stay `episode`; root movie stays `main_movie` |
+| Release tags / editions | Parser tests for `2Dubbed`, `3Dubbed`, `4Dooble`, `5Dubbed`, `Original`, `Dual Audio`, `BluRay`, `HDRip` | PASS — all kept as release metadata; none create season/episode numbers |
+| FFprobe stream languages | `probe_cache.rs` language normalization; scanner `ScannedFile.audio_languages`/`subtitle_languages` | Implemented; no real media probe in local tests (synthetic files are not valid video), so runtime stream-language extraction is UNVERIFIED on real files |
+
+### Local test results
+
+- `normalize` standalone: 8 passed, 0 failed (including all four real release examples, edition tokens, Bolum).
+- `sidecar` standalone: 2 passed, 0 failed (sidecar fields/read-only and malformed/namespaced XML).
+- `video_role` standalone: 20 passed, 0 failed (including s1/s2 folder parse and Persian written numbers).
+- `npx tsc --noEmit`: zero errors under `src/` (pre-existing errors in Trigger files remain outside this change).
+- Vite production build: passed.
+- Local full Linux cargo tests remain blocked by missing system `glib-2.0`; Windows CI is the compile/test authority.
+
+### Windows CI and installer result
+
+- Previous code run `51571865892` on `ee5b06c`: success, build 13.
+- Addendum run `51578143492` on `87fbf95`: Windows checks and organizer/scanner/video-role tests passed; installer packaging was still running when the addendum test/doc commit was pushed. Final result is recorded in the final response and in the release metadata.
+
+### Addendum limitations
+
+- FFprobe language extraction is implemented but was not exercised against a valid real video in this environment.
+- `metadata.json` support covers common title/year/external-id fields; arbitrary third-party JSON schemas are not claimed.
+- `tvshow.nfo` uses a tolerant minimal XML reader, not a full XML validator; unsupported NFO structure is ignored with a warning.
+- `MM_PLAY_TIME.ini` is detected as a sidecar file but its timestamps are not interpreted.
+- No real archive test was performed; a real-archive Dry Run is still mandatory before transfer.
