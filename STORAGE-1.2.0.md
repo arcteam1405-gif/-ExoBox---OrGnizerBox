@@ -184,3 +184,11 @@ UI (OrganizerWorkspace)
 - لغو امن و ادامه افزایشی؛ بازیابی پس از قطع برنامه (`interrupted`)؛ هم‌زمانی محدود (4) و نوشتن دسته‌ای SQLite (هر 200 ردیف در یک تراکنش)؛ فقط‌خواندنی برای فایل‌های منبع؛ بدون FFprobe اضافه (طبقه‌بندی با `video_role`).
 - فرمان‌ها: `library_scan_start`، `library_scan_cancel`، `library_scan_status`، `library_scan_history`، `library_scan_files`. توابع API فرانت‌اند اضافه شد؛ اتصال به UI Organizer در فازهای بعد.
 - تست‌ها: 7 تست در `library_scanner` (اسکن اول، اسکن افزایشی، آفلاین/اتصال مجدد، لغو، بازیابی پس از ری‌استارت، چند Volume، درخت 100 فایلی) + 16 تست `data_manager` + 38 تست `organizer`. GUI و هارد واقعی تأییدنشده است.
+
+## ۱۶. Internal Trash + Organizer folder-context fix (2026-12-24)
+
+- جدول افزایشی `trash_items` (اسکیما ۴، با بکاپ پیش از مهاجرت) و ماژول `commands/trash.rs`: انتقال امن به `app_data_dir/trash/items/<uuid>/<file>`، ثبت مسیر/Volume/حجم/SHA-256/دلیل/Job، بازیابی با بررسی هویت درایو، SHA و تعارض بدون بازنویسی، و حذف دائمی فقط با تأیید صریح (فردی/گروهی)؛ بدون پاک‌سازی یا انقضای خودکار.
+- TransferEngine در Move پس از تأیید مقصد و Finalizer، مبدأ را به Trash handler می‌سپارد؛ شکست handler مبدأ را دست‌نخورده می‌گذارد. مسیر قدیمی `mover.rs` و «افزودن قسمت جدید» هم در برنامه واقعی به همین سطل متصل شدند؛ Copy Only مبدأ را تغییر نمی‌دهد.
+- صفحه «سطل بازیافت» با فیلتر/آمار/جزئیات و اقدام‌های Restore/Permanent delete اضافه شد.
+- Organizer: `strip_extension` دیگر `Dark.S01`/`Movie.2024` را نمی‌برد و پوشه‌های دارای عنوان+فصل، فصل را به شناسایی می‌دهند؛ تست‌های batch برای `Dark/S01E01.mkv`، پوشه فارسی، `Dark.S01/01.mkv` و ورودی بدون `relativePath` اضافه شد.
+- تست‌های اجراشده در Linux VM: `transfer_engine` (۳+۲۵ passed)، تست مستقل `normalize` (۹ passed)، `tsc --noEmit` و `npm run build:web` موفق. `cargo check` کرین اصلی و بیلد ویندوز در این محیط BLOCKED (نبود GTK/WebKit و زنجیره ویندوز) و تست‌های `trash.rs`/Organizer/mover کرین اصلی اجرا نشدند. جزئیات در `EXOBOX-TRASH-AND-ORGANIZER-REPORT.md`.
