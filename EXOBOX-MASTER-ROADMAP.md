@@ -19,8 +19,8 @@
 | فاز | اولویت | موضوع | وضعیت | کامیت/شاهد | گزارش |
 |---|---|---|---|---|---|
 | 0 | P0 | ممیزی و حفظ وضعیت واقعی | VERIFIED (این نشست) | HEAD `0288e39`؛ CI runs #22–#24 موفق | `EXOBOX-PHASE0-AUDIT.md` |
-| 1 | P0 | سلامت مسیرها + بازیابی Catalog + «تطبیق فایل‌های باقی‌مانده» | IMPLEMENTED / TESTED؛ GUI NOT VERIFIED | بخش مسیرها: `749af04` (CI run #24 موفق). دکمه «تطبیق فایل‌های باقی‌مانده»: این نشست (۱۷ تست TS پاس؛ CI معلق تا push) | `EXOBOX-ORGANIZER-PATH-INTEGRITY-REPORT.md`، `EXOBOX-PHASE1-ADDENDUM.md` |
-| 2 | P0 | اصلاح TransferEngine (Move اتمیک همان Volume، هویت واقعی Volume، بین Volumeها) | IMPLEMENTED / TESTED (موتور، محلی)؛ CI ویندوز معلق | این نشست: تست‌های ۲۴–۲۷ سناریو پاس (`cargo test` موتور: ۳+۲۹)؛ `mover::` تست جدید (CI) | `EXOBOX-PHASE2-TRANSFER-ENGINE-REPORT.md` |
+| 1 | P0 | سلامت مسیرها + بازیابی Catalog + «تطبیق فایل‌های باقی‌مانده» | IMPLEMENTED / TESTED (CI)؛ GUI NOT VERIFIED | بخش مسیرها: `749af04` (CI run #24 موفق). دکمه «تطبیق فایل‌های باقی‌مانده»: `48ca091` (۱۷ تست TS + CI run #25 موفق) | `EXOBOX-ORGANIZER-PATH-INTEGRITY-REPORT.md`، `EXOBOX-PHASE1-ADDENDUM.md` |
+| 2 | P0 | اصلاح TransferEngine (Move اتمیک همان Volume، هویت واقعی Volume، بین Volumeها) | IMPLEMENTED / TESTED (موتور محلی + CI ویندوز)؛ GUI NOT VERIFIED | `c8b53b1`: تست‌های ۲۴–۲۷ سناریو پاس (۳+۲۹ محلی)؛ CI run #25 موفق: TransferEngine tests + Core Rust tests شامل `mover::` جدید + بیلد NSIS/MSI | `EXOBOX-PHASE2-TRANSFER-ENGINE-REPORT.md` |
 | 3 | P0 | Trash و حذف امن | IMPLEMENTED / TESTED (CI)؛ GUI NOT VERIFIED | `d5d63d0`، `8fe2a1f`؛ CI run #21/#24 موفق | `EXOBOX-TRASH-AND-ORGANIZER-REPORT.md` |
 | 4 | P1 | شناسایی فیلم/سریال + نگاشت دستی سریال‌های قدیمی ایرانی | PARTIALLY IMPLEMENTED | الگوهای S01E02/S01.E02/1x02/Season 1 Episode 02/S01/E02/قسمت/فصل + ارقام فارسی/عربی در `normalize.rs` و تست‌ها؛ نگاشت دستی سریال قدیمی ایرانی + سال شمسی: NOT_STARTED | — |
 | 5 | P1 | نسخه‌ها/HardSub/Duplicate | PARTIALLY IMPLEMENTED | گروه‌بندی نسخه در `model.ts::analyzeVersions` بر اساس کیفیت+زبان؛ HardSub (`audio='sub'`) از دوبله جداست؛ تشخیص تکراری فقط heuristic کیفیت/زبان و بدون Hash/AudioTrack | — |
@@ -38,8 +38,8 @@
 
 | شناسه | فاز | عنوان | وضعیت | کامیت/شاهد | تسک بعدی |
 |---|---|---|---|---|---|
-| EXO-001 | 2 | Same-volume atomic move با هویت واقعی Volume | IMPLEMENTED / TESTED (موتور)؛ CI ویندوز معلق | این نشست: `transfer_engine` tests 24, 25, 27; `mover::deferred_move_on_same_volume_uses_atomic_rename` | تأیید CI ویندوز و تست دستی روی هارد واقعی (همان Volume و دو Volume) |
-| EXO-002 | 1 | تطبیق فایل‌های باقی‌مانده | IMPLEMENTED / TESTED (TS)؛ GUI NOT VERIFIED | این نشست: `isRemainingEntry` + دکمه/فیلتر/کارت داشبورد؛ تست‌های ۱۵–۱۷ | تأیید بصری ویندوز و تست با کاتالوگ واقعی روی کپی داده |
+| EXO-001 | 2 | Same-volume atomic move با هویت واقعی Volume | IMPLEMENTED / TESTED (موتور + CI ویندوز)؛ GUI NOT VERIFIED | `c8b53b1`؛ `transfer_engine` tests 24, 25, 27؛ `mover::deferred_move_on_same_volume_uses_atomic_rename`؛ CI run #25 موفق | تست دستی ویندوز روی هارد واقعی (همان Volume و دو Volume) |
+| EXO-002 | 1 | تطبیق فایل‌های باقی‌مانده | IMPLEMENTED / TESTED (TS + CI)؛ GUI NOT VERIFIED | `48ca091`؛ `isRemainingEntry` + دکمه/فیلتر/کارت داشبورد؛ تست‌های ۱۵–۱۷؛ CI run #25 موفق (Organizer path integrity checks) | تأیید بصری ویندوز و تست با کاتالوگ واقعی روی کپی داده |
 | EXO-003 | 7 | مدیریت بنر/پوستر/Trailer | PARTIALLY IMPLEMENTED / NOT VERIFIED | — | یکپارچه‌سازی صف پس‌زمینه، Retry، تشخیص تصویر خراب، نمایش بنر افقی مستقل |
 | EXO-004 | 4 | شناسایی سریال و الگوها | PARTIALLY IMPLEMENTED (الگوها تست‌شده) | `normalize.rs`, `organizer.rs`؛ تست‌های CI | تست بیشتر الگوهای مرزی + نگاشت دستی (EXO-004b) |
 | EXO-004b | 4 | نگاشت دستی سریال‌های قدیمی ایرانی + سال شمسی | NOT_STARTED | — | طراحی جدول/UI نگاشت دستی؛ ممنوعیت تبدیل حدسی شمسی→میلادی |
@@ -94,12 +94,17 @@
 - کار این نشست (کد): فاز ۲ (Move اتمیک همان Volume + هویت واقعی Volume + رزرو ۰ + بازیابی پس از قطع rename) و EXO-002 (تطبیق فایل‌های باقی‌مانده در Organizer)؛ مستندات: ممیزی صفر، Roadmap، گزارش‌های فاز ۱/۲.
 - تست‌های محلی پاس: `transfer_engine` → ۳ unit + ۲۹ سناریو (شامل ۲۴–۲۷)؛ `npx tsx scripts/organizer-path-integrity-test.ts` → ۱۷ پاس؛ `npx tsc --noEmit`؛ `npm run build:web`؛ `git diff --check`.
 - تست‌های اصلی crate روی Linux VM ممکن نیست (GTK/WebKit نصب نیست) → CI ویندوز بررسی می‌کند.
-- CI/کامیت: پس از push در ادامه گزارش ثبت می‌شود (این بخش پس از نتیجه CI به‌روزرسانی می‌شود).
+- کامیت‌ها: `c8b53b1` (فاز ۲)، `48ca091` (فاز ۱ افزونه)، `588756d` (مستندات)؛ push فقط به `feature/storage-completion` (fast-forward، بدون Force).
+- **CI ویندوز run #25 روی کامیت `588756d`: completed / success — VERIFIED.** همه مراحل موفق: TypeScript check، Organizer path integrity checks، Web production build، TransferEngine tests، Main Tauri Rust check، Core Rust tests (organizer, scanner, video_role, trash, mover, files)، Build Windows NSIS installer، Build Windows MSI installer، Collect/Upload artifacts، Publish rolling prerelease (build 25).
+  - `EXOBOX-Setup-windows-x64.exe` — 9,922,272 بایت — SHA-256 `8f0592e71e568a8fffee3ba38e3e71295785baaef78670f302ce38fcc69fc06f`
+  - `EXOBOX-Setup-windows-x64.msi` — 11,395,072 بایت — SHA-256 `f95034dd321ac739240799ba0a49cc9552c46ea3fa9d6ea30ac7690205cc0e9b`
+  - صفحه اجرا: https://github.com/arcteam1405-gif/-ExoBox---OrGnizerBox/actions/runs/51680995685
+- نصب واقعی نصاب و تست GUI/هارد واقعی ویندوز انجام نشد — NOT VERIFIED.
 - `.vibe-changes/` در این محیط BLOCKED (مخزن خصوصی بدون دسترسی).
 
 ### NEXT (به ترتیب)
-1. بررسی نتیجه CI ویندوز برای کامیت این نشست؛ در صورت شکست توقف و رفع ریشه‌ای.
-2. نصب نصاب روی ویندوز (با بکاپ DB/تنظیمات نسخه ۱.۱.۹) و تست دستی: Move همان Volume (سرعت/بدون فضای اضافه)، Move بین دو Volume، Trash → Restore، تعارض نام، هارد آفلاین، حذف دائمی فردی/گروهی، دکمه «تطبیق فایل‌های باقی‌مانده».
+1. ~~بررسی نتیجه CI ویندوز~~ انجام شد: run #25 موفق (build 25).
+2. نصب نصاب build 25 روی ویندوز (با بکاپ DB/تنظیمات نسخه ۱.۱.۹) و تست دستی: Move همان Volume (سرعت/بدون فضای اضافه)، Move بین دو Volume، Trash → Restore، تعارض نام، هارد آفلاین، حذف دائمی فردی/گروهی، دکمه «تطبیق فایل‌های باقی‌مانده».
 3. ادامه P1: EXO-003 (بنر/پوستر/تریلر)، EXO-004b (نگاشت دستی سریال‌های قدیمی ایرانی)، EXO-006، EXO-007، EXO-016.
 
 ### LOG (توالی این نشست)
@@ -108,7 +113,7 @@
 3. پیاده‌سازی EXO-001 (موتور + fsutil + mover + transfer_queue + ۴ تست موتور + ۱ تست mover).
 4. پیاده‌سازی EXO-002 (model/UI/تست‌های ۱۵–۱۷).
 5. اجرای بررسی‌ها؛ نوشتن `EXOBOX-MASTER-ROADMAP.md`، `EXOBOX-PHASE1-ADDENDUM.md`، `EXOBOX-PHASE2-TRANSFER-ENGINE-REPORT.md`؛ به‌روزرسانی CHANGELOG/STORAGE.
-6. Commit/Push و ثبت نتیجه CI (در به‌روزرسانی بعدی همین بخش).
+6. Commit/Push (`c8b53b1`، `48ca091`، `588756d`) و ثبت نتیجه CI: run #25 completed/success؛ release build 25 با نصاب‌های NSIS و MSI (SHA-256 در بخش STATE). مستندات نهایی در کامیت `[skip ci]` بعدی ثبت می‌شوند.
 
 ## گام دقیق بعدی
 انجام تست دستی ویندوز طبق بخش NEXT و سپس شروع EXO-003 (مدیریت بنر/پوستر/تریلر) یا EXO-004b (نگاشت دستی سریال‌های قدیمی ایرانی) بر اساس اولویت مالک محصول — بدون حذف/ساده‌سازی قابلیت‌های موجود.

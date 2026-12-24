@@ -61,11 +61,19 @@
 - `npx tsx scripts/organizer-path-integrity-test.ts`: ۱۷ پاس (افزونه فاز ۱).
 - `rustfmt --check` فقط تفاوت‌های قالب‌بندی موجود/جدید را گزارش کرد؛ همه فایل‌ها بدون خطای نگارشی تحلیل شدند.
 
-### اجرا نشد (NOT VERIFIED / در انتظار CI)
+### CI ویندوز (VERIFIED — اجرا و مشاهده شد)
 
-- `cargo test --lib commands::mover::` و `cargo check` crate اصلی روی این VM لینوکسی ممکن نیست (GTK/WebKit نصب نیست؛ بدون sudo). CI ویندوز (`x86_64-pc-windows-gnu`) باید همه را بیلد/تست کند.
-- تست `same_volume` ویندوزی روی Volume واقعی (تغییر حرف هارد، USB) انجام نشد؛ منطق با تست‌های موتور (ورودی هویت) و تحلیل کد پوشش داده شده است.
-- GUI ویندوز و نصب نصاب انجام نشد.
+- **run #25 روی کامیت `588756d`: completed / success** (https://github.com/arcteam1405-gif/-ExoBox---OrGnizerBox/actions/runs/51680995685).
+- مراحل موفق: TypeScript check، Organizer path integrity checks، Web production build، **TransferEngine tests** (شامل ۲۴–۲۷)، **Main Tauri Rust check** (crate اصلی ویندوز GNU)، **Core Rust tests** (organizer, scanner, video_role, trash, mover — شامل تست جدید `mover::deferred_move_on_same_volume_uses_atomic_rename`)، Build Windows NSIS installer، Build Windows MSI installer، Collect/Upload artifacts، Publish rolling prerelease (build 25).
+- خروجی نصاب build 25 (commit `588756d`):
+  - `EXOBOX-Setup-windows-x64.exe` — 9,922,272 بایت — SHA-256 `8f0592e71e568a8fffee3ba38e3e71295785baaef78670f302ce38fcc69fc06f`
+  - `EXOBOX-Setup-windows-x64.msi` — 11,395,072 بایت — SHA-256 `f95034dd321ac739240799ba0a49cc9552c46ea3fa9d6ea30ac7690205cc0e9b`
+- `cargo test --lib commands::mover::` و `cargo check` crate اصلی روی VM لینوکسی ممکن نبود (GTK/WebKit نصب نیست)؛ CI ویندوز جایگزین شد و موفق بود.
+
+### اجرا نشد (NOT VERIFIED)
+
+- تست `same_volume` ویندوزی روی Volume واقعی (تغییر حرف هارد، USB، دو Volume فیزیكی) انجام نشد؛ منطق با تست‌های موتور (ورودی هویت) و تحلیل کد پوشش داده شده است.
+- GUI ویندوز، نصب نصاب و تست دستی Move/Restore انجام نشد.
 
 ## ۵. محدودیت‌ها و ریسک‌ها
 
@@ -76,8 +84,10 @@
 
 ## ۶. Commit، Push و CI
 
-- Commit کد/مستندات و نتیجه CI در بخش «ثبت نهایی» همین گزارش پس از push به‌روزرسانی می‌شود.
-- انتظار CI: مراحل TypeScript check، Organizer path integrity checks، Web build، TransferEngine tests (شامل ۲۴–۲۷)، Main Tauri Rust check، Core Rust tests (شامل `mover::` جدید و `files::`)، ساخت NSIS/MSI.
+- کامیت کد: `c8b53b1` — `fix(transfer): rename same-volume moves atomically using real volume identity` (کد فاز ۲ + تست‌ها).
+- کامیت‌های مرتبط: `48ca091` (فاز ۱ افزونه/EXO-002)، `588756d` (مستندات فاز ۰/۱/۲).
+- Push: `0288e39..588756d` فقط به شاخه `feature/storage-completion`؛ بدون Force/Reset/Merge. `main` = `9e490bf` دست‌نخورده.
+- **CI ویندوز: run #25 completed / success** برای `588756d` (جزئیات و SHA-256 نصاب‌ها در بخش ۴).
 
 ## ۷. گام بعدی دقیق
 

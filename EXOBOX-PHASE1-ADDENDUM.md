@@ -27,6 +27,7 @@
 ## تست‌ها (اجرا و مشاهده شد — VERIFIED در حد تست خودکار)
 
 - `npx tsx scripts/organizer-path-integrity-test.ts` → **۱۷ passed, 0 failed** (exit 0).
+- **CI ویندوز run #25 روی کامیت `588756d`: completed / success** — مرحله `Organizer path integrity checks` (اجرای همین اسکریپت) و `TypeScript check` و `Web production build` همگی موفق (VERIFIED). کامیت این بخش: `48ca091`.
 - `npx tsc --noEmit` → exit 0.
 - `npm run build:web` → exit 0 (فقط هشدار اندازه chunk).
 - `git diff --check` → exit 0.
@@ -35,7 +36,7 @@
 
 - مشاهده و کلیک واقعی دکمه/کارت/فیلتر روی Windows GUI انجام نشد (NOT VERIFIED).
 - تطبیق با کاتالوگ واقعی روی داده واقعی اجرا نشد؛ تست‌های ۱۵–۱۷ با داده ساختگی‌اند.
-- CI ویندوز پس از push این تغییر اجرا می‌شود (workflow اسکریپت را اجرا می‌کند).
+- CI ویندوز اجرا شد و موفق بود (run #25، `588756d`).
 
 ## نکته درباره پوشش الزامات فاز ۱
 

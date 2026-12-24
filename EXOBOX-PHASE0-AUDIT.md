@@ -77,4 +77,5 @@ Catalog assets ──> asset protocol scope در lib.rs::initialize
 - ترتیب کار از قبل بخشی از P0 انجام شده است: فاز ۱ (بازیابی مسیرها) در `749af04`، فاز ۳ (Trash) در `d5d63d0`/`8fe2a1f`.
 - شکاف اصلی P0 که در این نشست بسته شد: فاز ۲ (Move اتمیک همان Volume با هویت واقعی Volume + عدم رزرو فضای اضافه) و بخش «تطبیق فایل‌های باقی‌مانده» از فاز ۱.
 - هیچ قابلیت موجودی حذف یا ساده‌سازی نشد. هیچ عملیاتی روی آرشیو/دیتابیس واقعی انجام نشد.
+- **CI ویندوز run #25 روی `588756d`: completed / success — VERIFIED** (build 25 ساخته و منتشر شد: NSIS 9,922,272 بایت SHA-256 `8f0592e7…fc06f` و MSI 11,395,072 بایت SHA-256 `f95034dd…0e9b`). جزئیات در `EXOBOX-MASTER-ROADMAP.md` و `EXOBOX-PHASE2-TRANSFER-ENGINE-REPORT.md`.
 - گام بعدی در `EXOBOX-MASTER-ROADMAP.md` فهرست شده است.
