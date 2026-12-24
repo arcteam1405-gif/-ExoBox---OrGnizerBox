@@ -335,6 +335,13 @@ pub fn run() {
             commands::media::delete_media_item,
             commands::media::search_media,
             commands::media::reorder_media,
+            // مدیریت داده مرکزی (Phase 1): مسیر معتبر کاتالوگ، هویت درایو، سلامت، پشتیبان
+            commands::data_manager::data_manager_status,
+            commands::data_manager::data_manager_check_integrity,
+            commands::data_manager::data_manager_select_catalog_dir,
+            commands::data_manager::data_manager_pick_catalog_dir,
+            commands::data_manager::data_manager_bind_volume,
+            commands::data_manager::data_manager_backup_catalog,
             // Organizer: شناسایی از کاتالوگ آفلاین اسکرپر (فقط‌خواندنی)
             commands::organizer::organizer_catalog_info,
             commands::organizer::organizer_identify_media,

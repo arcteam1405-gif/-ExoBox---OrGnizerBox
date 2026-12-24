@@ -7,6 +7,8 @@ import type {
 import { invokeCommand, isDesktop, listenDesktopEvent, toDisplayError } from './tauri';
 import type {
   AppBuildInfo,
+  CatalogBackupResult,
+  DataManagerStatus,
   CatalogMatch,
   CatalogImportResult,
   CatalogImportLink,
@@ -531,6 +533,46 @@ export async function loadOrganizerState(): Promise<string | null> {
 export async function saveOrganizerState(data: string): Promise<void> {
   if (!isDesktop()) return;
   await invokeCommand<void>('organizer_save_state', { data });
+}
+
+/** وضعیت مدیر داده مرکزی: مسیر معتبر کاتالوگ، درایو و هویت پایدار آن. */
+export async function getDataManagerStatus(): Promise<DataManagerStatus | null> {
+  if (!isDesktop()) return null;
+  try {
+    return await invokeCommand<DataManagerStatus>('data_manager_status');
+  } catch {
+    return null;
+  }
+}
+
+/** بررسی یکپارچگی کاتالوگ (فقط‌خواندنی، بدون تغییر فایل). */
+export async function checkCatalogIntegrity(): Promise<DataManagerStatus> {
+  if (!isDesktop()) throw new Error('فقط در نسخه دسکتاپ در دسترس است.');
+  return invokeCommand<DataManagerStatus>('data_manager_check_integrity');
+}
+
+/** ثبت مسیر داده کاتالوگ؛ فقط مسیری که catalog.sqlite3 معتبر دارد پذیرفته می‌شود. */
+export async function selectCatalogDataDir(dir: string): Promise<DataManagerStatus> {
+  if (!isDesktop()) throw new Error('فقط در نسخه دسکتاپ در دسترس است.');
+  return invokeCommand<DataManagerStatus>('data_manager_select_catalog_dir', { dir });
+}
+
+/** انتخاب پوشه داده کاتالوگ با دیالوگ ویندوز. */
+export async function pickCatalogDataDir(): Promise<DataManagerStatus | null> {
+  if (!isDesktop()) return null;
+  return invokeCommand<DataManagerStatus | null>('data_manager_pick_catalog_dir');
+}
+
+/** ثبت هویت پایدار (Volume GUID/Serial) درایو فعلی کاتالوگ. */
+export async function bindCatalogVolume(): Promise<DataManagerStatus> {
+  if (!isDesktop()) throw new Error('فقط در نسخه دسکتاپ در دسترس است.');
+  return invokeCommand<DataManagerStatus>('data_manager_bind_volume');
+}
+
+/** ساخت پشتیبان سالم و تأییدشده از کاتالوگ (بدون تغییر کاتالوگ اصلی). */
+export async function backupCatalogDatabase(): Promise<CatalogBackupResult> {
+  if (!isDesktop()) throw new Error('فقط در نسخه دسکتاپ در دسترس است.');
+  return invokeCommand<CatalogBackupResult>('data_manager_backup_catalog');
 }
 
 /** شناسایی دسته‌ای نام فایل‌ها با کاتالوگ آفلاین (فقط‌خواندنی). */

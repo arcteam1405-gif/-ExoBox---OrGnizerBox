@@ -789,6 +789,43 @@ export interface OrganizerCatalogSearchResult {
   message: string;
 }
 
+export interface DataManagerStatus {
+  state: string;
+  message: string;
+  configured: boolean;
+  source: string;
+  storageSetting: string | null;
+  catalogDir: string;
+  catalogDbPath: string;
+  catalogExists: boolean;
+  catalogSizeBytes: number;
+  isSqlite: boolean;
+  integrityChecked: boolean;
+  integrityOk: boolean | null;
+  schemaVersion: string;
+  titles: number;
+  volumeId: string | null;
+  savedVolumeId: string | null;
+  volumeMatches: boolean | null;
+  volumeConnected: boolean;
+  volumeRoot: string;
+  freeBytes: number;
+  libraryDbPath: string;
+  organizerStatePath: string;
+  backupsDir: string;
+  logsDir: string;
+}
+
+export interface CatalogBackupResult {
+  path: string;
+  backupDir: string;
+  sizeBytes: number;
+  sha256: string;
+  titles: number;
+  integrityOk: boolean;
+  message: string;
+}
+
 export interface OrganizerScanProgress {
   scanned: number;
   path?: string;

@@ -158,3 +158,12 @@ UI (OrganizerWorkspace)
 - **Safety for mixed archives:** a shared archive root or `Downloads` folder is not read as a series sidecar folder; only the file's parents and the series folder (relative path with at most two parts) are checked. `Verity.2026.Bolum.2.1080p.WEB-DL.Film2Media.mkv` stays a movie; hash/audio/unrelated files are ignored by the scan; trailer and extras stay review/extra.
 - **Test coverage:** parser tests cover all four real release examples and edition/sub/dub separation; organizer tests cover 17 real-archive cases, sidecar folder metadata, trailer exclusion, conflict/agreement, Bolum movie, ambiguous numbers and proposed destinations via `drives::build_relative_path`; scanner tests cover `s1`/`s2` numeric episodes, mixed roots and sidecar/trailer exclusion. Results are in `ORGANIZER-SERIES-INTELLIGENCE-REPORT.md`.
 - **Remaining limitations:** sidecar preference over a differing folder title relies on Catalog match; release tags can differ from real streams (FFprobe languages are used only where probe data exists); sidecar detection does not parse `MM_PLAY_TIME.ini` timestamps; no real archive was touched.
+
+## ۱۳. Phase 1 — مدیر داده مرکزی (Central Data Manager)
+
+- وضعیت: `IMPLEMENTED` / `TESTED` (تست خودکار ویندوزی)؛ GUI و نصب ایزوله تأیید نشده. گزارش کامل: `EXOBOX-PHASE1-DATA-MANAGER-REPORT.md`.
+- ماژول جدید `src-tauri/src/commands/data_manager.rs` با ۶ فرمان: `data_manager_status`, `data_manager_check_integrity`, `data_manager_select_catalog_dir`, `data_manager_pick_catalog_dir`, `data_manager_bind_volume`, `data_manager_backup_catalog`.
+- مسیر داده تنظیم‌شده دیگر در حالت آفلاین/نبود دیتابیس به پوشه پیش‌فرض یا کاتالوگ پروژه برنمی‌گردد؛ حالت‌های `ok` / `missing` / `offline` / `volume_mismatch` / `invalid` گزارش می‌شوند و خواندن Organizer در حالت غیر `ok` متوقف می‌شود.
+- هویت پایدار درایو با `storage_volume_id` (از `disk_identity::probe_root`) در `settings.json` ذخیره می‌شود (فیلد جدید، سازگار با تنظیمات قبلی).
+- بررسی یکپارچگی با `PRAGMA quick_check` فقط‌خواندنی؛ پشتیبان با `VACUUM INTO` روی اتصال فقط‌خواندنی در `<catalog_dir>/Backups/` و تأیید سلامت نسخه پشتیبان. هیچ `catalog.sqlite3` جدیدی ساخته نمی‌شود.
+- تست‌ها: `cargo test data_manager` → 8 passed, 0 failed؛ `cargo test organizer` → 38 passed, 0 failed؛ `npx tsc --noEmit` و `npm run build:web` موفق. بیلد نصب‌کننده در این مرحله دوباره اجرا نشد.

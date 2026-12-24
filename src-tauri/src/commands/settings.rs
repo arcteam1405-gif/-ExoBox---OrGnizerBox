@@ -47,6 +47,10 @@ pub struct SettingsFile {
     /// کل آرشیو قابل جابه‌جایی است چون مسیرهای داخل دیتابیس نسبی‌اند.
     #[serde(default)]
     pub storage_dir: Option<String>,
+    /// شناسه پایدار Volume (Volume GUID/Serial) درایوی که `storage_dir` روی آن
+    /// است؛ برای تشخیص تعویض حرف درایو یا هارد دیگر. فقط با انتخاب/تأیید کاربر ثبت می‌شود.
+    #[serde(default)]
+    pub storage_volume_id: Option<String>,
 }
 
 /// ریشه‌ی ذخیره‌سازی کاتالوگ (مطلق).

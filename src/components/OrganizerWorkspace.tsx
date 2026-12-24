@@ -20,9 +20,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  backupCatalogDatabase,
+  bindCatalogVolume,
   cancelOrganizerScan,
+  checkCatalogIntegrity,
   enqueueTransferJob,
+  getDataManagerStatus,
   getOrganizerCatalogInfo,
+  pickCatalogDataDir,
   getStorageOverview,
   identifyOrganizerBatch,
   inspectPaths,
@@ -40,6 +45,7 @@ import {
 import { pickDirectory } from '../lib/desktop/media';
 import { listenDesktopEvent, toDisplayError } from '../lib/desktop/tauri';
 import type {
+  DataManagerStatus,
   OrganizerCatalogInfo,
   OrganizerScanResult,
 } from '../lib/desktop/types';
@@ -174,6 +180,8 @@ export function OrganizerWorkspace({
   const [destStatus, setDestStatus] = useState<Record<string, boolean>>({});
   const [checkingDest, setCheckingDest] = useState(false);
   const [jobs, setJobs] = useState<TransferJobView[]>([]);
+  const [dataStatus, setDataStatus] = useState<DataManagerStatus | null>(null);
+  const [dataBusy, setDataBusy] = useState<string | null>(null);
 
   const cancelRef = useRef(false);
   const decisionsRef = useRef<Record<string, Decision>>({});
@@ -261,6 +269,12 @@ export function OrganizerWorkspace({
     return () => window.clearTimeout(timer);
   }, [hydrated, roots, excludes, rawEntries]);
 
+  const refreshDataStatus = useCallback(() => {
+    void getDataManagerStatus()
+      .then((status) => setDataStatus(status))
+      .catch(() => undefined);
+  }, []);
+
   const refreshCatalogInfo = useCallback(() => {
     void getOrganizerCatalogInfo()
       .then((info) => setCatalogInfo(info))
@@ -268,8 +282,39 @@ export function OrganizerWorkspace({
   }, []);
 
   useEffect(() => {
+    refreshDataStatus();
     refreshCatalogInfo();
-  }, [refreshCatalogInfo]);
+  }, [refreshDataStatus, refreshCatalogInfo]);
+
+  const runDataAction = async (kind: 'pick' | 'integrity' | 'backup' | 'bind') => {
+    setDataBusy(kind);
+    try {
+      if (kind === 'pick') {
+        const next = await pickCatalogDataDir();
+        if (next) {
+          setDataStatus(next);
+          refreshCatalogInfo();
+          setNotice('مسیر داده کاتالوگ ثبت شد.');
+        }
+      } else if (kind === 'integrity') {
+        const next = await checkCatalogIntegrity();
+        setDataStatus(next);
+        refreshCatalogInfo();
+      } else if (kind === 'backup') {
+        const result = await backupCatalogDatabase();
+        refreshDataStatus();
+        setNotice(`${result.message} مسیر: ${result.path}`);
+      } else {
+        const next = await bindCatalogVolume();
+        setDataStatus(next);
+        setNotice('هویت پایدار درایو داده ثبت شد.');
+      }
+    } catch (error) {
+      setNotice(toDisplayError(error, 'عملیات مدیریت داده ناموفق بود.'));
+    } finally {
+      setDataBusy(null);
+    }
+  };
 
   useEffect(() => {
     if (section === 'dashboard' && !refreshedCatalogRef.current) {
@@ -869,6 +914,133 @@ export function OrganizerWorkspace({
           ) : (
             <p className="mt-2 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
               اطلاعات کاتالوگ هنوز خوانده نشده است.
+            </p>
+          )}
+        </div>
+
+        <div className="exo-surface p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Database className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+              <h2 className="text-[13.5px] font-semibold">مدیریت داده مرکزی</h2>
+              {dataStatus ? (
+                <span
+                  className={`exo-badge ${dataStatus.state === 'ok' ? 'exo-badge-success' : dataStatus.state === 'offline' || dataStatus.state === 'volume_mismatch' ? 'exo-badge-warning' : 'exo-badge-danger'}`}
+                >
+                  {dataStatus.state === 'ok'
+                    ? 'متصل'
+                    : dataStatus.state === 'offline'
+                      ? 'درایو آفلاین'
+                      : dataStatus.state === 'volume_mismatch'
+                        ? 'درایو اشتباه'
+                        : dataStatus.state === 'missing'
+                          ? 'پیدا نشد'
+                          : dataStatus.state === 'invalid'
+                            ? 'نامعتبر'
+                            : dataStatus.state}
+                </span>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                className="exo-btn"
+                onClick={() => void runDataAction('pick')}
+                disabled={Boolean(dataBusy)}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                انتخاب پوشه داده
+              </button>
+              <button
+                type="button"
+                className="exo-btn"
+                onClick={() => void runDataAction('integrity')}
+                disabled={Boolean(dataBusy)}
+              >
+                {dataBusy === 'integrity' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldAlert className="h-3.5 w-3.5" />}
+                بررسی یکپارچگی
+              </button>
+              <button
+                type="button"
+                className="exo-btn"
+                onClick={() => void runDataAction('backup')}
+                disabled={Boolean(dataBusy)}
+              >
+                {dataBusy === 'backup' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />}
+                پشتیبان‌گیری کاتالوگ
+              </button>
+              {dataStatus && !dataStatus.savedVolumeId ? (
+                <button
+                  type="button"
+                  className="exo-btn"
+                  onClick={() => void runDataAction('bind')}
+                  disabled={Boolean(dataBusy)}
+                >
+                  ثبت هویت درایو
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {dataStatus ? (
+            <div className="mt-2.5 space-y-1.5">
+              <p
+                className="text-[12px]"
+                style={{ color: dataStatus.state === 'ok' ? 'var(--text-secondary)' : 'var(--warning)' }}
+              >
+                {dataStatus.message}
+              </p>
+              <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+                <span>
+                  وضعیت: <strong>{dataStatus.state === 'ok' ? 'سالم' : 'نیازمند توجه'}</strong>
+                </span>
+                <span>
+                  منبع: <strong>{dataStatus.source === 'configured' ? 'مسیر تنظیم‌شده' : dataStatus.source === 'app-default' ? 'پوشه برنامه' : 'کشف‌شده'}</strong>
+                </span>
+                <span>
+                  عنوان‌ها: <strong className="font-mono-num">{dataStatus.titles.toLocaleString('fa-IR')}</strong>
+                </span>
+                {dataStatus.schemaVersion ? (
+                  <span>
+                    نسخه اسکیما: <strong className="font-mono-num">{dataStatus.schemaVersion}</strong>
+                  </span>
+                ) : null}
+                <span>
+                  یکپارچگی:{' '}
+                  <strong>
+                    {dataStatus.integrityChecked
+                      ? dataStatus.integrityOk
+                        ? 'سالم'
+                        : 'ناموفق'
+                      : 'بررسی نشده'}
+                  </strong>
+                </span>
+                <span>
+                  درایو: <strong>{dataStatus.volumeConnected ? 'متصل' : 'آفلاین'}</strong>
+                  {dataStatus.volumeId ? ` (${dataStatus.volumeId})` : ''}
+                </span>
+                {dataStatus.savedVolumeId ? (
+                  <span>
+                    هویت ثبت‌شده: <strong dir="ltr" className="font-mono-num text-[10.5px]">{dataStatus.savedVolumeId}</strong>
+                  </span>
+                ) : (
+                  <span style={{ color: 'var(--warning)' }}>هویت درایو هنوز ثبت نشده است.</span>
+                )}
+                {dataStatus.freeBytes > 0 ? (
+                  <span>
+                    فضای آزاد: <strong className="font-mono-num">{humanBytes(dataStatus.freeBytes)}</strong>
+                  </span>
+                ) : null}
+              </div>
+              <p className="font-mono-num break-all text-[10.5px]" dir="ltr" style={{ color: 'var(--text-muted)' }}>
+                {dataStatus.catalogDbPath}
+              </p>
+              <p className="font-mono-num break-all text-[10.5px]" dir="ltr" style={{ color: 'var(--text-muted)' }}>
+                پشتیبان‌ها: {dataStatus.backupsDir} · کتابخانه: {dataStatus.libraryDbPath}
+              </p>
+            </div>
+          ) : (
+            <p className="mt-2 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              وضعیت مدیر داده هنوز خوانده نشده است.
             </p>
           )}
         </div>

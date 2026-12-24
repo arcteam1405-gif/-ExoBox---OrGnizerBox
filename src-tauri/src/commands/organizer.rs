@@ -42,33 +42,20 @@ fn imdb_in_text_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"(?i)\b(tt\d{5,10})\b").unwrap())
 }
 
-/// مسیر واقعی کاتالوگ: تنظیمات کاربر، سپس پوشه پیش‌فرض برنامه، سپس `catalog/` پروژه یا نصب.
+/// مسیر واقعی کاتالوگ از مدیر داده مرکزی: اگر مسیر داده تنظیم شده باشد همان
+/// معتبر است و در حالت آفلاین یا تعویض درایو به کاتالوگ دیگری برنمی‌گردد.
 pub fn resolve_catalog_dir(app_dir: &Path, settings: &super::settings::SettingsFile) -> PathBuf {
-    let configured = super::settings::catalog_storage_dir(app_dir, settings);
-    if configured.join(super::catalog::CATALOG_DB).is_file() {
-        return configured;
-    }
-    let default_dir = app_dir.join("catalog");
-    if default_dir.join(super::catalog::CATALOG_DB).is_file() {
-        return default_dir;
-    }
-    if let Some(root) = super::catalog::find_catalog_root(app_dir) {
-        let project_dir = root.join("catalog");
-        if project_dir.join(super::catalog::CATALOG_DB).is_file() {
-            return project_dir;
-        }
-    }
-    configured
+    super::data_manager::resolve_catalog(app_dir, settings).dir
 }
 
-fn catalog_db_path(state: &AppState) -> PathBuf {
+/// موقعیت کاتالوگ برای خواندن؛ اگر آفلاین/ناموجود/درایو اشتباه باشد خطای توضیحی برمی‌گردد.
+fn catalog_read_location(state: &AppState) -> Result<super::data_manager::CatalogLocation, String> {
     let settings = super::settings::load_settings(&state.app_dir);
-    resolve_catalog_dir(&state.app_dir, &settings).join(super::catalog::CATALOG_DB)
-}
-
-fn catalog_dir_for(state: &AppState) -> PathBuf {
-    let settings = super::settings::load_settings(&state.app_dir);
-    resolve_catalog_dir(&state.app_dir, &settings)
+    let location = super::data_manager::resolve_catalog(&state.app_dir, &settings);
+    if location.state != "ok" {
+        return Err(location.message);
+    }
+    Ok(location)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1915,7 +1902,23 @@ pub async fn catalog_info_at(db_path: &Path) -> OrganizerCatalogInfo {
 pub async fn organizer_catalog_info(
     state: tauri::State<'_, AppState>,
 ) -> Result<OrganizerCatalogInfo, String> {
-    Ok(catalog_info_at(&catalog_db_path(&state)).await)
+    let location = catalog_read_location(&state);
+    let dir = match &location {
+        Ok(value) => value.dir.clone(),
+        Err(_) => {
+            let settings = super::settings::load_settings(&state.app_dir);
+            super::data_manager::resolve_catalog(&state.app_dir, &settings).dir
+        }
+    };
+    if let Err(message) = location {
+        return Ok(OrganizerCatalogInfo {
+            db_path: dir.join(super::catalog::CATALOG_DB).to_string_lossy().to_string(),
+            catalog_dir: dir.to_string_lossy().to_string(),
+            message,
+            ..Default::default()
+        });
+    }
+    Ok(catalog_info_at(&dir.join(super::catalog::CATALOG_DB)).await)
 }
 
 #[tauri::command]
@@ -1923,7 +1926,17 @@ pub async fn organizer_identify_media(
     state: tauri::State<'_, AppState>,
     request: IdentifyMediaRequest,
 ) -> Result<IdentifyMediaResult, String> {
-    let catalog_dir = catalog_dir_for(&state);
+    let catalog_dir = match catalog_read_location(&state) {
+        Ok(location) => location.dir,
+        Err(message) => {
+            return Ok(IdentifyMediaResult {
+                state: "unavailable".to_string(),
+                reason: message.clone(),
+                explanation: message,
+                ..Default::default()
+            });
+        }
+    };
     let db_path = catalog_dir.join(super::catalog::CATALOG_DB);
     identify_media_at(&db_path, &catalog_dir, &request).await
 }
@@ -1977,7 +1990,16 @@ pub async fn organizer_identify_batch(
     state: tauri::State<'_, AppState>,
     request: OrganizerIdentifyBatchRequest,
 ) -> Result<OrganizerBatchIdentifyResult, String> {
-    let catalog_dir = catalog_dir_for(&state);
+    let catalog_dir = match catalog_read_location(&state) {
+        Ok(location) => location.dir,
+        Err(message) => {
+            return Ok(OrganizerBatchIdentifyResult {
+                catalog_available: false,
+                items: Vec::new(),
+                message,
+            });
+        }
+    };
     let db_path = catalog_dir.join(super::catalog::CATALOG_DB);
     Ok(identify_batch_at(&db_path, &catalog_dir, &request.files).await)
 }
@@ -2396,7 +2418,19 @@ pub async fn organizer_catalog_search(
     state: tauri::State<'_, AppState>,
     request: OrganizerCatalogSearchRequest,
 ) -> Result<OrganizerCatalogSearchResult, String> {
-    let catalog_dir = catalog_dir_for(&state);
+    let catalog_dir = match catalog_read_location(&state) {
+        Ok(location) => location.dir,
+        Err(message) => {
+            return Ok(OrganizerCatalogSearchResult {
+                available: false,
+                query: request.query.clone(),
+                page: request.page.unwrap_or(1).max(1),
+                page_size: request.page_size.unwrap_or(24).clamp(1, 60),
+                message,
+                ..Default::default()
+            });
+        }
+    };
     let db_path = catalog_dir.join(super::catalog::CATALOG_DB);
     Ok(catalog_search_at(&db_path, &catalog_dir, &request).await)
 }
@@ -2406,7 +2440,10 @@ pub async fn organizer_catalog_title(
     state: tauri::State<'_, AppState>,
     title_id: String,
 ) -> Result<Option<IdentifiedTitle>, String> {
-    let catalog_dir = catalog_dir_for(&state);
+    let catalog_dir = match catalog_read_location(&state) {
+        Ok(location) => location.dir,
+        Err(_) => return Ok(None),
+    };
     let db_path = catalog_dir.join(super::catalog::CATALOG_DB);
     catalog_title_at(&db_path, &catalog_dir, title_id.trim()).await
 }
