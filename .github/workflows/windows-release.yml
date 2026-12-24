@@ -151,10 +151,10 @@ jobs:
             throw "cargo check failed with exit code $code"
           }
 
-      - name: Organizer, scanner and video-role Rust tests
+      - name: Core Rust tests (organizer, scanner, video_role, trash, mover)
         shell: pwsh
         run: |
-          $filters = @('organizer::', 'scanner::', 'video_role::')
+          $filters = @('organizer::', 'scanner::', 'video_role::', 'trash::', 'mover::')
           foreach ($filter in $filters) {
             $safe = $filter.Replace(':', '')
             $log = Join-Path $env:RUNNER_TEMP "cargo-test-$safe.log"
@@ -162,8 +162,10 @@ jobs:
             $code = $LASTEXITCODE
             if ($code -ne 0) {
               $lines = @(Get-Content $log)
-              $chunk = ($lines | Select-Object -Last 80) -join "`n"
-              if ($chunk.Length -gt 12000) { $chunk = $chunk.Substring($chunk.Length - 12000) }
+              # GitHub annotations omit text past 4096 chars; report the tail so
+              # the failing test names and assertion messages are visible.
+              $chunk = ($lines | Select-Object -Last 45) -join "`n"
+              if ($chunk.Length -gt 3800) { $chunk = $chunk.Substring($chunk.Length - 3800) }
               $msg = ($chunk -replace '%','%25' -replace "`r",'' -replace "`n",'%0A')
               Write-Host "::error title=Rust tests ($filter)::$msg"
               throw "cargo test $filter failed with exit code $code"
