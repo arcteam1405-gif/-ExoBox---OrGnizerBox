@@ -96,7 +96,7 @@ Existing movie rows remain valid; missing values read as `None`. No catalog data
 
 ## Addendum — Real-World Archive Pattern Support
 
-Code commit: `87fbf95` (and the final test/doc commit). No real archive files were used; all fixtures are isolated temporary directories/databases.
+Verified code commit: `c820f64cb6c0db9712fdb9d1d5dc2308b4f5fbab` (feature commit `87fbf95`, test/doc commit `c820f64`). No real archive files were used; all fixtures are isolated temporary directories/databases.
 
 ### Supported patterns and exact fixture results
 
@@ -133,7 +133,13 @@ Code commit: `87fbf95` (and the final test/doc commit). No real archive files we
 ### Windows CI and installer result
 
 - Previous code run `51571865892` on `ee5b06c`: success, build 13.
-- Addendum run `51578143492` on `87fbf95`: Windows checks and organizer/scanner/video-role tests passed; installer packaging was still running when the addendum test/doc commit was pushed. Final result is recorded in the final response and in the release metadata.
+- Addendum run `51578143492` on `87fbf95`: cancelled by the newer commit after its Windows compile and organizer/scanner/video-role tests had passed.
+- Final run `51580638777` on `c820f64`: **success**. TypeScript check, web production build, TransferEngine tests, main Tauri Rust check, organizer/scanner/video-role/sidecar Rust tests, NSIS build, MSI build and release publish all passed.
+- Published release tag `windows-latest`, build 15, commit `c820f64cb6c0db9712fdb9d1d5dc2308b4f5fbab`:
+  - `EXOBOX-Setup-windows-x64.exe` — 9,871,032 bytes — SHA-256 `d651e8c5eb85809a028996ff47ca665b1e140cd175456b12eed00d56d4382d17`
+  - `EXOBOX-Setup-windows-x64.msi` — 11,313,152 bytes — SHA-256 `49d5c9cb9c48dcac38c1a479a25d70be447b60030926426a64bcb21b9fc86773`
+  - Workflow run: https://github.com/arcteam1405-gif/-ExoBox---OrGnizerBox/actions/runs/51580638777
+- No installer was run or installed over the owner's production app.
 
 ### Addendum limitations
 
