@@ -24,6 +24,7 @@ import {
   Settings,
   Shapes,
   Star,
+  Trash2,
   Tv,
   Users,
 } from 'lucide-react';
@@ -112,6 +113,7 @@ const GROUPS: NavGroup[] = [
       { key: 'drives', label: 'هاردها', icon: HardDrive, target: { type: 'workspace', mode: 'drives' } },
       { key: 'queue', label: 'صف انتقال', icon: ListVideo, target: { type: 'workspace', mode: 'queue' } },
       { key: 'history', label: 'تاریخچه انتقال', icon: History, target: { type: 'workspace', mode: 'history' } },
+      { key: 'trash', label: 'سطل بازیافت', icon: Trash2, target: { type: 'workspace', mode: 'trash' } },
     ],
   },
   {

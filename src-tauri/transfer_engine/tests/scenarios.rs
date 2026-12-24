@@ -1889,3 +1889,124 @@ async fn test21_manifest_crash_recovery_copy_only() {
         "resumed and verified after recovery",
     );
 }
+
+/// Move با Trash handler: پس از ثبت نهایی، مبدأ به سطل بازیافت منتقل می‌شود و
+/// handler زمینه تأییدشده (SHA/اندازه/مسیر) را دریافت می‌کند.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test22_move_calls_trash_handler_with_verified_context() {
+    let (_dir, engine) = new_engine("t22", fast_config()).await;
+    engine.set_finalizer(ok_finalizer());
+    let root = TempDir::new("t22-files");
+    let source = root.path().join("incoming");
+    let dest_root = root.path().join("dest");
+    let trash_root = root.path().join("trash");
+    let file = source.join("episode.mkv");
+    let hash = make_file(&file, 128 * 1024, 71);
+    let size = std::fs::metadata(&file).unwrap().len();
+    let captured: Arc<Mutex<Vec<(transfer_engine::TrashContext, String)>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let captured_for_handler = captured.clone();
+    let trash_for_handler = trash_root.clone();
+    engine.set_trash_handler(Arc::new(move |ctx: transfer_engine::TrashContext| {
+        let captured = captured_for_handler.clone();
+        let trash_root = trash_for_handler.clone();
+        Box::pin(async move {
+            let source_path = PathBuf::from(&ctx.source_path);
+            let trash_path = trash_root.join(&ctx.job_id).join(&ctx.relative_path);
+            std::fs::create_dir_all(trash_path.parent().unwrap()).unwrap();
+            std::fs::rename(&source_path, &trash_path).map_err(|e| e.to_string())?;
+            captured.lock().unwrap().push((ctx, trash_path.to_string_lossy().to_string()));
+            let last = captured.lock().unwrap().last().unwrap().0.clone();
+            Ok(transfer_engine::TrashResult {
+                trash_item_id: format!("trash-{}", last.job_id),
+                trashed_path: trash_path.to_string_lossy().to_string(),
+            })
+        })
+    }));
+    let req = manifest_request(
+        &source,
+        &dest_root,
+        &dest_root,
+        "trash-job",
+        "move",
+        "add_episodes",
+        "disk-f",
+        vec![(&file, "Season 01/episode.mkv")],
+    );
+    let job_id = engine.enqueue_manifest(req).await.unwrap();
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "completed", "error={}", view.error);
+    assert_eq!(sha256_file(&dest_root.join("Season 01/episode.mkv")), hash);
+    assert!(!file.exists(), "مبدأ باید به سطل منتقل شده باشد، نه سر جای خود");
+    let entries = captured.lock().unwrap().clone();
+    assert_eq!(entries.len(), 1);
+    let (ctx, trashed) = &entries[0];
+    assert_eq!(ctx.job_id, job_id);
+    assert_eq!(ctx.relative_path, "Season 01/episode.mkv");
+    assert_eq!(ctx.size_bytes, size);
+    assert_eq!(ctx.sha256, hash);
+    assert_eq!(ctx.source_path, file.to_string_lossy().to_string());
+    assert_eq!(sha256_file(Path::new(trashed)), hash, "فایل داخل سطل سالم است");
+    engine.shutdown();
+    print_metric(
+        "22_move_trash_handler",
+        size,
+        &hash,
+        Duration::from_millis(0),
+        1,
+        0,
+        "moved to verified trash",
+        "verified",
+    );
+}
+
+/// اگر انتقال به سطل شکست بخورد، کار Move ناموفق می‌شود و مبدأ دست‌نخورده می‌ماند.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test23_move_trash_handler_failure_keeps_source_intact() {
+    let (_dir, engine) = new_engine("t23", fast_config()).await;
+    engine.set_finalizer(ok_finalizer());
+    engine.set_trash_handler(Arc::new(|_ctx: transfer_engine::TrashContext| {
+        Box::pin(async move { Err("trash volume unavailable".to_string()) })
+    }));
+    let root = TempDir::new("t23-files");
+    let source = root.path().join("incoming");
+    let dest_root = root.path().join("dest");
+    let file = source.join("episode.mkv");
+    let hash = make_file(&file, 96 * 1024, 72);
+    let req = manifest_request(
+        &source,
+        &dest_root,
+        &dest_root,
+        "trash-fail-job",
+        "move",
+        "add_episodes",
+        "disk-g",
+        vec![(&file, "Season 01/episode.mkv")],
+    );
+    let job_id = engine.enqueue_manifest(req).await.unwrap();
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "failed");
+    assert!(
+        view.error.contains("trash volume unavailable") || view.error.contains("سطل بازیافت"),
+        "error={}",
+        view.error
+    );
+    assert!(file.is_file(), "در شکست انتقال به سطل، مبدأ باید دست‌نخورده بماند");
+    assert_eq!(sha256_file(&file), hash);
+    assert_eq!(sha256_file(&dest_root.join("Season 01/episode.mkv")), hash);
+    engine.shutdown();
+    print_metric(
+        "23_move_trash_handler_failure",
+        96 * 1024,
+        &hash,
+        Duration::from_millis(0),
+        0,
+        1,
+        "source intact",
+        "verified",
+    );
+}

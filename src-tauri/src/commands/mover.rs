@@ -988,6 +988,7 @@ async fn transfer_entries(
     allowed_root: &Path,
     move_source: bool,
     verify_hash: bool,
+    defer_source_cleanup: bool,
     progress: &mut Progress,
 ) -> Result<Vec<TransferOutcome>, String> {
     validate_destination(source_root, destination_root, allowed_root)?;
@@ -1010,7 +1011,9 @@ async fn transfer_entries(
         let size = identity_before.len;
 
         // rename فقط برای Move روی همان Volume و مقصد مجاز، بدون بازنویسی.
-        if move_source && same_volume(source, &destination) {
+        // در حالت defer (انتقال واقعی برنامه) مبدأ در جای خود می‌ماند تا پس از
+        // ثبت نهایی پایگاه‌داده به سطل بازیافت منتقل شود.
+        if move_source && !defer_source_cleanup && same_volume(source, &destination) {
             if let Some(parent) = destination.parent() {
                 tokio::fs::create_dir_all(parent)
                     .await
@@ -1072,7 +1075,7 @@ async fn transfer_entries(
         );
     }
 
-    if !move_source {
+    if !move_source || defer_source_cleanup {
         return Ok(outcomes);
     }
 
@@ -1129,24 +1132,70 @@ async fn transfer_entries(
     }
 
     // پوشه‌ها فقط اگر خالی باشند حذف می‌شوند؛ هرگز remove_dir_all.
-    if source_root.is_dir() {
-        let mut dirs: Vec<PathBuf> = Vec::new();
-        for entry in jwalk::WalkDir::new(source_root)
-            .into_iter()
-            .flatten()
-        {
-            if entry.file_type().is_dir() {
-                dirs.push(entry.path());
-            }
-        }
-        dirs.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
-        for dir in dirs {
-            let _ = std::fs::remove_dir(&dir);
-        }
-        let _ = std::fs::remove_dir(source_root);
-    }
+    cleanup_empty_source_dirs(source_root);
 
     Ok(outcomes)
+}
+
+/// پوشه‌های خالی مبدأ را حذف می‌کند؛ هرگز `remove_dir_all` استفاده نمی‌شود.
+fn cleanup_empty_source_dirs(source_root: &Path) {
+    if !source_root.is_dir() {
+        return;
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for entry in jwalk::WalkDir::new(source_root).into_iter().flatten() {
+        if entry.file_type().is_dir() {
+            dirs.push(entry.path());
+        }
+    }
+    dirs.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+    for dir in dirs {
+        let _ = std::fs::remove_dir(&dir);
+    }
+    let _ = std::fs::remove_dir(source_root);
+}
+
+/// Move verified legacy-mover source files to the internal Trash after the
+/// database finalization succeeded. On failure the source file stays intact.
+async fn trash_outcomes_after_move(
+    state: &AppState,
+    job_id: &str,
+    media_id: &str,
+    drive_id: &str,
+    destination_root: &Path,
+    outcomes: &[TransferOutcome],
+    operation: &str,
+) -> Result<(), String> {
+    for outcome in outcomes.iter() {
+        let source = &outcome.source;
+        if !source.exists() {
+            continue;
+        }
+        let destination = destination_root
+            .join(outcome.relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let request = crate::commands::trash::TransferTrashRequest {
+            job_id: job_id.to_string(),
+            media_id: media_id.to_string(),
+            title: String::new(),
+            source_path: source.to_string_lossy().to_string(),
+            destination_path: destination.to_string_lossy().to_string(),
+            relative_path: outcome.relative.clone(),
+            size_bytes: outcome.size,
+            sha256: outcome.sha256.clone().unwrap_or_default(),
+            drive_id: drive_id.to_string(),
+            reason: "legacy_move".to_string(),
+            operation: operation.to_string(),
+        };
+        crate::commands::trash::trash_transfer_source(&state.pool, &state.app_dir, &request)
+            .await
+            .map_err(|error| {
+                format!(
+                    "انتقال و ثبت نهایی تأیید شد اما انتقال مبدأ «{}» به سطل بازیافت ناموفق بود؛ فایل مبدأ دست‌نخورده ماند: {error}",
+                    source.display()
+                )
+            })?;
+    }
+    Ok(())
 }
 
 async fn journal_write(
@@ -1290,6 +1339,7 @@ pub async fn move_media_to_drive_inner(
         },
     );
 
+    let defer_source_cleanup = state.is_some();
     let outcomes = match transfer_entries(
         &raw_source,
         &entries,
@@ -1297,6 +1347,7 @@ pub async fn move_media_to_drive_inner(
         &allowed_root,
         delete_source,
         verify_hash.unwrap_or(false),
+        defer_source_cleanup,
         &mut progress,
     )
     .await
@@ -1316,7 +1367,13 @@ pub async fn move_media_to_drive_inner(
         &journal_id,
         media_id,
         &drive.id,
-        if delete_source { "verified_and_moved" } else { "copied" },
+        if delete_source && !defer_source_cleanup {
+            "verified_and_moved"
+        } else if delete_source {
+            "verified_and_copied"
+        } else {
+            "copied"
+        },
         &moved_relative.join("|"),
     )
     .await;
@@ -1436,6 +1493,39 @@ pub async fn move_media_to_drive_inner(
     tx.commit().await.map_err(|error| {
         format!("کپی/انتقال فایل‌ها تأیید شد اما ثبت پایگاه‌داده ناموفق بود (پاک‌سازی/ثبت باقی مانده): {error}")
     })?;
+
+    // ثبت نهایی پایگاه‌داده انجام شد؛ حالا مبدأهای تأییدشده به سطل بازیافت
+    // منتقل می‌شوند. اگر انتقال به سطل شکست بخورد، فایل مبدأ دست‌نخورده می‌ماند.
+    if defer_source_cleanup && delete_source {
+        if let Some(state) = state {
+            if let Err(error) = trash_outcomes_after_move(
+                state,
+                &job_id,
+                media_id,
+                &drive.id,
+                &destination_root,
+                &outcomes,
+                "legacy_move",
+            )
+            .await
+            {
+                let _ = journal_write(pool, &journal_id, media_id, &drive.id, "trash_failed", &error).await;
+                let _ = crate::commands::drives::finish_job(pool, &job_id, "failed", &error).await;
+                progress.emit("error", "", &error);
+                return Err(error);
+            }
+            let _ = journal_write(
+                pool,
+                &journal_id,
+                media_id,
+                &drive.id,
+                "source_in_trash",
+                &moved_relative.join("|"),
+            )
+            .await;
+            cleanup_empty_source_dirs(&raw_source);
+        }
+    }
 
     let _ = refresh_drive_usage(pool, &drive.id, Path::new(&drive.root_label)).await;
     let _ = journal_write(pool, &journal_id, media_id, &drive.id, "done", &destination_path).await;
@@ -2049,7 +2139,7 @@ pub async fn add_new_episodes_inner(
             relative_path: relative.to_string_lossy().replace('\\', "/"),
         })
         .collect();
-    let _ = (verify_hash, app);
+    let _ = verify_hash;
     let engine = transfer_engine::TransferEngine::new(
         pool.clone(),
         transfer_engine::EngineConfig::default(),
@@ -2074,6 +2164,40 @@ pub async fn add_new_episodes_inner(
             })
         },
     ));
+    // افزودن قسمت‌های تازه در برنامه واقعی مبدأ را به سطل بازیافت منتقل می‌کند
+    // (در تست‌هایی که app ندارند رفتار قبلی موتور حفظ می‌شود).
+    if let Some(app_handle) = app.clone() {
+        let trash_handler = move |ctx: transfer_engine::TrashContext| -> transfer_engine::TrashFuture {
+            let handle = app_handle.clone();
+            Box::pin(async move {
+                let state = handle.state::<AppState>();
+                let request = crate::commands::trash::TransferTrashRequest {
+                    job_id: ctx.job_id,
+                    media_id: ctx.media_id,
+                    title: ctx.title,
+                    source_path: ctx.source_path,
+                    destination_path: ctx.destination_path,
+                    relative_path: ctx.relative_path,
+                    size_bytes: ctx.size_bytes,
+                    sha256: ctx.sha256,
+                    drive_id: ctx.drive_id,
+                    reason: "add_episodes_move".to_string(),
+                    operation: ctx.kind,
+                };
+                let result = crate::commands::trash::trash_transfer_source(
+                    &state.pool,
+                    &state.app_dir,
+                    &request,
+                )
+                .await?;
+                Ok(transfer_engine::TrashResult {
+                    trash_item_id: result.trash_item_id,
+                    trashed_path: result.trashed_path,
+                })
+            })
+        };
+        engine.set_trash_handler(std::sync::Arc::new(trash_handler));
+    }
     engine.recover().await?;
     let job_id = crate::commands::transfer_queue::enqueue_manifest_job(
         pool,
@@ -2201,6 +2325,7 @@ mod tests {
             &root,
             false,
             true,
+            false,
             &mut progress,
         )
         .await
@@ -2218,6 +2343,41 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
             .collect();
         assert!(leftovers.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn deferred_move_keeps_source_for_trash_phase() {
+        let root = temp_dir("defer-move");
+        let source_dir = root.join("incoming");
+        let target_dir = root.join("archive");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let source = source_dir.join("movie.mkv");
+        std::fs::write(&source, b"deferred-payload").unwrap();
+
+        let entries = vec![(source.clone(), PathBuf::from("movie.mkv"))];
+        let mut progress = test_progress(16);
+        let outcomes = transfer_entries(
+            &source_dir,
+            &entries,
+            &target_dir,
+            &root,
+            true,
+            true,
+            true,
+            &mut progress,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].mode, "copied");
+        assert!(source.is_file(), "deferred move must leave source for the Trash phase");
+        assert_eq!(std::fs::read(&source).unwrap(), b"deferred-payload");
+        assert_eq!(
+            std::fs::read(target_dir.join("movie.mkv")).unwrap(),
+            b"deferred-payload"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2240,6 +2400,7 @@ mod tests {
             &root,
             true,
             true,
+            false,
             &mut progress,
         )
         .await

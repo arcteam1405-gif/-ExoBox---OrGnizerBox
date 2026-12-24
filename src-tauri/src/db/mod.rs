@@ -14,7 +14,7 @@ pub const DB_FILE_NAME: &str = "cinematec.db";
 
 /// نسخه فعلی اسکیمای پایگاه‌داده (در `PRAGMA user_version` ذخیره می‌شود).
 /// پایگاه‌داده‌های قدیمی‌تر (نسخه 1.1.9 = 0) پیش از ارتقا بکاپ می‌گیرند.
-pub const SCHEMA_VERSION: i32 = 3;
+pub const SCHEMA_VERSION: i32 = 4;
 
 /// گزینه‌های راه‌اندازی پایگاه‌داده (برای تست نقاط شکست هم استفاده می‌شود).
 #[derive(Debug, Clone, Default)]
@@ -129,6 +129,9 @@ pub async fn init_with_options(
 
     // نسخه 1.2.0 (فاز ۲): وضعیت پایدار اسکن افزایشی کتابخانه.
     crate::commands::library_scanner::ensure_schema(&pool).await?;
+
+    // نسخه 1.2.0: سطل بازیافت داخلی (فقط جدول افزایشی؛ داده‌ی موجود دست‌نخورده می‌ماند).
+    crate::commands::trash::ensure_schema(&pool).await?;
 
     for (column, definition) in [
         ("volume_guid", "volume_guid TEXT"),

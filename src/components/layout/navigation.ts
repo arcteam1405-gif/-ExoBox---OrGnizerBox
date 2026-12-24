@@ -25,6 +25,7 @@ export const WORKSPACE_LABELS: Record<WorkspaceMode, string> = {
   drives: 'هاردها',
   queue: 'صف انتقال',
   history: 'تاریخچه انتقال',
+  trash: 'سطل بازیافت',
   verify: 'اعتبارسنجی متادیتا',
   inbox: 'اسکن و شناسایی',
   f2m: 'پایگاه‌داده فیلم‌ها و اسکرپر',

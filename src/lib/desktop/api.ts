@@ -51,6 +51,8 @@ import type {
   LibraryScanRoot,
   LibraryScanStatus,
   LibraryScanFile,
+  TrashBulkResult,
+  TrashItem,
   OrganizerScanResult,
   ParsedHtmlPayload,
   PathStatus,
@@ -1008,4 +1010,31 @@ export function listenLibraryScanProgress(
   handler: (progress: LibraryScanRun) => void
 ): Promise<() => void> {
   return listenDesktopEvent<LibraryScanRun>('library-scan-progress', handler);
+}
+
+// Internal Trash / Recovery
+export async function listTrashItems(): Promise<TrashItem[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<TrashItem[]>('trash_list_items');
+}
+
+export async function restoreTrashItem(itemId: string): Promise<TrashItem> {
+  if (!isDesktop()) {
+    throw new Error('سطل بازیافت فقط در نسخه دسکتاپ در دسترس است.');
+  }
+  return invokeCommand<TrashItem>('trash_restore_item', { itemId });
+}
+
+export async function purgeTrashItem(itemId: string, confirm: boolean): Promise<TrashItem> {
+  if (!isDesktop()) {
+    throw new Error('سطل بازیافت فقط در نسخه دسکتاپ در دسترس است.');
+  }
+  return invokeCommand<TrashItem>('trash_purge_item', { itemId, confirm });
+}
+
+export async function purgeTrashItems(itemIds: string[], confirm: boolean): Promise<TrashBulkResult> {
+  if (!isDesktop()) {
+    throw new Error('سطل بازیافت فقط در نسخه دسکتاپ در دسترس است.');
+  }
+  return invokeCommand<TrashBulkResult>('trash_purge_items', { itemIds, confirm });
 }

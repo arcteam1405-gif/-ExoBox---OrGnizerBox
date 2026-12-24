@@ -132,6 +132,7 @@ export type WorkspaceMode =
   | 'drives'
   | 'queue'
   | 'history'
+  | 'trash'
   | 'verify'
   | 'inbox'
   | 'f2m';

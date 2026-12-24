@@ -1007,3 +1007,39 @@ export interface LibraryScanFile {
   lastSeenAt: number;
   removedAt: number | null;
 }
+
+// Internal Trash / Recovery
+export interface TrashItem {
+  id: string;
+  fileName: string;
+  originalPath: string;
+  originalVolumeId: string;
+  originalDrive: string;
+  trashedPath: string;
+  sizeBytes: number;
+  sha256: string;
+  deletedAt: number;
+  reason: string;
+  jobId: string;
+  mediaId: string;
+  operation: string;
+  /** `recoverable` | `restored` | `purged` */
+  state: string;
+  restoredAt: number | null;
+  purgedAt: number | null;
+  lastError: string;
+  createdAt: number;
+  filePresent: boolean;
+  /** `recoverable` | `missing` | `restored` | `purged` */
+  recoveryStatus: string;
+}
+
+export interface TrashBulkFailure {
+  id: string;
+  error: string;
+}
+
+export interface TrashBulkResult {
+  purged: string[];
+  failed: TrashBulkFailure[];
+}

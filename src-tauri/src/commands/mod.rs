@@ -27,4 +27,5 @@ pub mod tmdb;
 pub mod trailer_opt;
 pub mod trailers;
 pub mod transfer_queue;
+pub mod trash;
 pub mod video_role;

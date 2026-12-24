@@ -35,6 +35,7 @@ import { Dashboard } from './components/Dashboard';
 import { LibraryToolbar, EMPTY_LIBRARY_FILTERS, type LibraryFilters, type PosterSize } from './components/LibraryToolbar';
 import { MovieDetailsDrawer } from './components/MovieDetailsDrawer';
 import { TransferHistory } from './components/TransferHistory';
+import { TrashWorkspace } from './components/TrashWorkspace';
 import { AppSidebar } from './components/layout/AppSidebar';
 import { AppHeader } from './components/layout/AppHeader';
 import { GlobalSearch } from './components/layout/GlobalSearch';
@@ -1174,6 +1175,10 @@ export default function App() {
           </div>
         ) : workspaceMode === 'history' ? (
           <TransferHistory />
+        ) : workspaceMode === 'trash' ? (
+          <WorkspaceErrorBoundary title="سطل بازیافت">
+            <TrashWorkspace />
+          </WorkspaceErrorBoundary>
         ) : workspaceMode === 'f2m' ? (
           <WorkspaceErrorBoundary title="کاتالوگ فیلم‌۲مدیا و زردفیلم">
             <Film2MediaWorkspace initialQuery={catalogInitialQuery} />

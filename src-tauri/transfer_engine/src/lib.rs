@@ -239,6 +239,34 @@ pub struct FinalizeResult {
 pub type FinalizeFuture = Pin<Box<dyn Future<Output = Result<FinalizeResult, String>> + Send>>;
 pub type FinalizeFn = Arc<dyn Fn(FinalizeContext) -> FinalizeFuture + Send + Sync>;
 
+/// Verified source file handed to the Trash handler after the destination copy
+/// is finalized. The handler must move the source to the internal Trash and
+/// keep the original untouched on failure.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashContext {
+    pub job_id: String,
+    pub media_id: String,
+    pub title: String,
+    pub drive_id: String,
+    pub kind: String,
+    pub source_path: String,
+    pub destination_path: String,
+    pub relative_path: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrashResult {
+    pub trash_item_id: String,
+    pub trashed_path: String,
+}
+
+pub type TrashFuture = Pin<Box<dyn Future<Output = Result<TrashResult, String>> + Send>>;
+pub type TrashFn = Arc<dyn Fn(TrashContext) -> TrashFuture + Send + Sync>;
+
 // ---------------------------------------------------------------------------
 // ردیف‌های داخلی
 // ---------------------------------------------------------------------------
@@ -434,6 +462,7 @@ struct Inner {
     pool: SqlitePool,
     config: EngineConfig,
     finalizer: RwLock<Option<FinalizeFn>>,
+    trash: RwLock<Option<TrashFn>>,
     events: broadcast::Sender<TransferEvent>,
     wake: Notify,
     active: Mutex<HashMap<String, String>>, // job_id -> disk_key
@@ -465,6 +494,7 @@ impl TransferEngine {
                 pool,
                 config,
                 finalizer: RwLock::new(None),
+                trash: RwLock::new(None),
                 events,
                 wake: Notify::new(),
                 active: Mutex::new(HashMap::new()),
@@ -484,6 +514,14 @@ impl TransferEngine {
     pub fn set_finalizer(&self, finalizer: FinalizeFn) {
         if let Ok(mut guard) = self.inner.finalizer.write() {
             *guard = Some(finalizer);
+        }
+    }
+
+    /// Register the internal Trash handler. When set, a Move operation moves
+    /// the verified source file into the Trash instead of deleting it.
+    pub fn set_trash_handler(&self, handler: TrashFn) {
+        if let Ok(mut guard) = self.inner.trash.write() {
+            *guard = Some(handler);
         }
     }
 
@@ -1801,8 +1839,8 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, ctl: &Arc<JobCtl>) -> Res
                 // در مرحله حذف مبدأ، Cancel/Skip هم باید فوراً جلوی حذف بیشتر را بگیرد.
                 return pause_or_stop(inner, &job, request).await;
             }
-            if let Err(error) = delete_verified_source(inner, file).await {
-                let message = format!("ثبت نهایی انجام شد اما حذف مبدأ کامل نشد: {error}");
+            if let Err(error) = move_verified_source_to_trash(inner, &job, file).await {
+                let message = format!("ثبت نهایی انجام شد اما انتقال مبدأ به سطل بازیافت کامل نشد: {error}");
                 sqlx::query(
                     "UPDATE transfer_jobs SET state='failed', error=?, message=?, updated_at=?, finished_at=? WHERE id=?",
                 )
@@ -2533,44 +2571,72 @@ async fn verify_done_file(file: &FileRow) -> Result<bool, String> {
     Ok(hash == file.sha256)
 }
 
-async fn delete_verified_source(inner: &Arc<Inner>, file: &FileRow) -> Result<(), String> {
+async fn move_verified_source_to_trash(
+    inner: &Arc<Inner>,
+    job: &JobRow,
+    file: &FileRow,
+) -> Result<(), String> {
     let source = Path::new(&file.source_path);
     let destination = Path::new(&file.destination_path);
     if !source.exists() {
+        // Already moved to Trash or removed by a previous pass.
         return Ok(());
     }
     let dest_meta = tokio::fs::metadata(destination)
         .await
-        .map_err(|e| format!("فایل مقصد پیش از حذف مبدأ پیدا نشد: {} ({e})", destination.display()))?;
+        .map_err(|e| format!("فایل مقصد پیش از انتقال مبدأ به سطل پیدا نشد: {} ({e})", destination.display()))?;
     if dest_meta.len() != file.size_bytes {
         return Err(format!(
-            "اندازه مقصد پیش از حذف مبدأ تغییر کرد: {}",
+            "اندازه مقصد پیش از انتقال مبدأ به سطل تغییر کرد: {}",
             destination.display()
         ));
     }
     let (dest_hash, _) = sha256_file(destination).await?;
     if !file.sha256.is_empty() && dest_hash != file.sha256 {
         return Err(format!(
-            "هش مقصد پیش از حذف مبدأ تغییر کرد: {}",
+            "هش مقصد پیش از انتقال مبدأ به سطل تغییر کرد: {}",
             destination.display()
         ));
     }
     let (source_hash, source_len) = sha256_file(source).await?;
     if source_len != file.size_bytes || source_hash != dest_hash {
         return Err(format!(
-            "محتوای فایل مبدأ پس از تأیید تغییر کرد؛ حذف متوقف شد: {}",
+            "محتوای فایل مبدأ پس از تأیید تغییر کرد؛ انتقال به سطل متوقف شد: {}",
             source.display()
         ));
     }
-    tokio::fs::remove_file(source)
-        .await
-        .map_err(|e| format!("حذف فایل مبدأ «{}» ناموفق بود: {e}", source.display()))?;
-    inner
-        .stats
-        .lock()
-        .map(|mut s| s.bytes_copied += 0)
-        .ok();
-    Ok(())
+    let handler = inner.trash.read().ok().and_then(|guard| guard.clone());
+    match handler {
+        Some(handler) => {
+            let ctx = TrashContext {
+                job_id: job.id.clone(),
+                media_id: job.media_id.clone(),
+                title: job.title.clone(),
+                drive_id: job.drive_id.clone(),
+                kind: job.kind.clone(),
+                source_path: file.source_path.clone(),
+                destination_path: file.destination_path.clone(),
+                relative_path: file.relative_path.clone(),
+                size_bytes: file.size_bytes,
+                sha256: dest_hash,
+            };
+            handler(ctx).await.map(|_| ())
+        }
+        None => {
+            // Backward compatibility for standalone engine users and tests that
+            // do not register a Trash handler. The EXOBOX application always
+            // registers one (see src-tauri/src/lib.rs).
+            tokio::fs::remove_file(source)
+                .await
+                .map_err(|e| format!("حذف فایل مبدأ «{}» ناموفق بود: {e}", source.display()))?;
+            inner
+                .stats
+                .lock()
+                .map(|mut s| s.bytes_copied += 0)
+                .ok();
+            Ok(())
+        }
+    }
 }
 
 fn remove_empty_source_dirs(source_root: &Path) {

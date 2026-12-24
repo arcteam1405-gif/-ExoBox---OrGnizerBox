@@ -144,6 +144,40 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
     };
     transfer_engine.set_finalizer(std::sync::Arc::new(finalizer));
 
+    // سطل بازیافت داخلی: هر فایل مبدأ در حالت Move فقط پس از تأیید مقصد و ثبت
+    // نهایی به پوشه محافظت‌شده Trash منتقل می‌شود (حذف دائمی خودکار نداریم).
+    let trash_app = app.handle().clone();
+    let trash_handler = move |ctx: transfer_engine::TrashContext| -> transfer_engine::TrashFuture {
+        let app_handle = trash_app.clone();
+        Box::pin(async move {
+            let state = app_handle.state::<AppState>();
+            let request = commands::trash::TransferTrashRequest {
+                job_id: ctx.job_id,
+                media_id: ctx.media_id,
+                title: ctx.title,
+                source_path: ctx.source_path,
+                destination_path: ctx.destination_path,
+                relative_path: ctx.relative_path,
+                size_bytes: ctx.size_bytes,
+                sha256: ctx.sha256,
+                drive_id: ctx.drive_id,
+                reason: "transfer_move".to_string(),
+                operation: ctx.kind,
+            };
+            let result = commands::trash::trash_transfer_source(
+                &state.pool,
+                &state.app_dir,
+                &request,
+            )
+            .await?;
+            Ok(transfer_engine::TrashResult {
+                trash_item_id: result.trash_item_id,
+                trashed_path: result.trashed_path,
+            })
+        })
+    };
+    transfer_engine.set_trash_handler(std::sync::Arc::new(trash_handler));
+
     app.manage(AppState {
         pool,
         app_dir,
@@ -381,6 +415,11 @@ pub fn run() {
             commands::transfer_queue::clear_completed_transfer_jobs,
             commands::transfer_queue::set_transfer_job_priority,
             commands::transfer_queue::open_transfer_destination,
+            // سطل بازیافت داخلی (بازیابی/حذف دائمی با تأیید صریح)
+            commands::trash::trash_list_items,
+            commands::trash::trash_restore_item,
+            commands::trash::trash_purge_item,
+            commands::trash::trash_purge_items,
             commands::drives::save_drive_config,
             commands::drives::delete_drive,
             commands::drives::compute_routing_plan,
