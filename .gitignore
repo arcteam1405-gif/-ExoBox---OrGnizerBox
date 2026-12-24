@@ -89,3 +89,4 @@ Desktop.ini
 /docs/history/SESSION_HISTORY.md
 # local Phase 2 build target (avoids lock from a running app)
 /src-tauri/target-p2/
+/src-tauri/target-p3/

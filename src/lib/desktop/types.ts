@@ -679,6 +679,14 @@ export interface OrganizerCatalogInfo {
   people: number;
   sources: number;
   ftsAvailable: boolean;
+  posters: number;
+  banners: number;
+  versions: number;
+  titlesWithPoster: number;
+  titlesWithFa: number;
+  titlesWithEn: number;
+  titlesWithGenres: number;
+  catalogDir: string;
   fields: string[];
   missingFields: string[];
   indexes: string[];
@@ -722,6 +730,66 @@ export interface OrganizerIdentifiedTitle {
   latestSeason: number | null;
   latestEpisode: number | null;
   seasons: OrganizerCatalogSeason[];
+  directors: string[];
+  cast: string[];
+  synopsisFull: string;
+  bannerPath: string | null;
+  versions: OrganizerCatalogVersion[];
+  qualities: number[];
+}
+
+export interface OrganizerCatalogVersion {
+  audio: string;
+  labelFa: string;
+  season: number | null;
+  episodesCount: number | null;
+  quality: string;
+  encoder: string;
+  avgSize: string;
+}
+
+export interface OrganizerCatalogSearchRequest {
+  query: string;
+  kind?: string | null;
+  year?: number | null;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface OrganizerCatalogSearchItem {
+  id: string;
+  kind: string;
+  titleFa: string;
+  titleEn: string;
+  aka: string[];
+  year: number | null;
+  genres: string[];
+  countries: string[];
+  imdbRating: number | null;
+  imdbId: string | null;
+  tmdbId: string | null;
+  synopsisShort: string;
+  posterPath: string | null;
+  hasDub: boolean;
+  hasHardsub: boolean;
+  hasSub: boolean;
+}
+
+export interface OrganizerCatalogSearchResult {
+  available: boolean;
+  items: OrganizerCatalogSearchItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  query: string;
+  tookMs: number;
+  message: string;
+}
+
+export interface OrganizerScanProgress {
+  scanned: number;
+  path?: string;
+  done?: boolean;
 }
 
 export interface OrganizerIdentifyCandidate {
@@ -770,6 +838,7 @@ export interface OrganizerScanResult {
   skippedOther: number;
   errors: string[];
   truncated: boolean;
+  cancelled: boolean;
 }
 
 export interface OrganizerBatchFile {

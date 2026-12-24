@@ -114,7 +114,7 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
     let settings = commands::settings::load_settings(&app_dir);
     // پوشه‌ی ذخیره‌سازی فعلی کاتالوگ هم باید برای نمایش پوستر/بنر مجاز باشد؛
     // قبلاً فقط پوشه‌ی AppData مجاز بود و بعد از ری‌استارت تصاویر لود نمی‌شدند.
-    let catalog_storage = commands::settings::catalog_storage_dir(&app_dir, &settings);
+    let catalog_storage = commands::organizer::resolve_catalog_dir(&app_dir, &settings);
     if let Err(error) = app.asset_protocol_scope().allow_directory(&catalog_storage, true) {
         eprintln!("[asset] دسترسی پوشه ذخیره‌سازی کاتالوگ ناموفق بود: {error}");
     }
@@ -339,7 +339,12 @@ pub fn run() {
             commands::organizer::organizer_catalog_info,
             commands::organizer::organizer_identify_media,
             commands::organizer::organizer_scan_sources,
+            commands::organizer::organizer_scan_cancel,
             commands::organizer::organizer_identify_batch,
+            commands::organizer::organizer_catalog_search,
+            commands::organizer::organizer_catalog_title,
+            commands::organizer::organizer_load_state,
+            commands::organizer::organizer_save_state,
             // هاردها و مسیریابی
             commands::drives::detect_system_drives,
             commands::drives::list_drives,

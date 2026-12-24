@@ -137,7 +137,7 @@ export default function App() {
   });
 
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('dashboard');
-  const [organizerSection, setOrganizerSection] = useState<OrganizerSection>('scan');
+  const [organizerSection, setOrganizerSection] = useState<OrganizerSection>('dashboard');
   const [activeFilter, setActiveFilter] = useState<SidebarFilter>('all');
   const [favoriteOnly, setFavoriteOnly] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => {
@@ -636,8 +636,18 @@ export default function App() {
       setActiveFilter('all');
     }
     if (target.mode === 'organizer') {
+      const allowedOrganizerSections: OrganizerSection[] = [
+        'dashboard',
+        'scan',
+        'review',
+        'versions',
+        'preview',
+        'report',
+      ];
       setOrganizerSection(
-        target.section === 'review' || target.section === 'preview' ? target.section : 'scan'
+        allowedOrganizerSections.includes(target.section as OrganizerSection)
+          ? (target.section as OrganizerSection)
+          : 'dashboard'
       );
     }
     setWorkspaceMode(target.mode);
@@ -984,11 +994,17 @@ export default function App() {
           { label: WORKSPACE_LABELS.organizer },
           {
             label:
-              organizerSection === 'scan'
-                ? 'اسکن و شناسایی'
+              organizerSection === 'dashboard'
+                ? 'داشبورد'
+                : organizerSection === 'scan'
+                ? 'اسکن منابع'
                 : organizerSection === 'review'
-                ? 'بازبینی تطبیق‌ها'
-                : 'پیش‌نمایش و اجرا',
+                ? 'شناسایی و تطبیق'
+                : organizerSection === 'versions'
+                ? 'مدیریت نسخه‌ها'
+                : organizerSection === 'preview'
+                ? 'پیش‌نمایش سازمان‌دهی'
+                : 'اجرا و گزارش',
           },
         ]
       : [{ label: WORKSPACE_LABELS[workspaceMode] }];

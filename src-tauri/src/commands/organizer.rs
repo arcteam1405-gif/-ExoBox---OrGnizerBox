@@ -18,24 +18,54 @@ mod ranking;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::OnceLock;
+use std::time::Instant;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
+use tauri::Emitter;
 
 use crate::state::AppState;
 
 const CATALOG_STATE_NEEDS_REVIEW: &str = "needs_review";
+
+/// پرچم توقف اسکن فقط‌خواندنی (از رابط کاربری).
+pub static ORGANIZER_SCAN_CANCEL: AtomicBool = AtomicBool::new(false);
 
 fn imdb_in_text_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?i)\b(tt\d{5,10})\b").unwrap())
 }
 
+/// مسیر واقعی کاتالوگ: تنظیمات کاربر، سپس پوشه پیش‌فرض برنامه، سپس `catalog/` پروژه یا نصب.
+pub fn resolve_catalog_dir(app_dir: &Path, settings: &super::settings::SettingsFile) -> PathBuf {
+    let configured = super::settings::catalog_storage_dir(app_dir, settings);
+    if configured.join(super::catalog::CATALOG_DB).is_file() {
+        return configured;
+    }
+    let default_dir = app_dir.join("catalog");
+    if default_dir.join(super::catalog::CATALOG_DB).is_file() {
+        return default_dir;
+    }
+    if let Some(root) = super::catalog::find_catalog_root(app_dir) {
+        let project_dir = root.join("catalog");
+        if project_dir.join(super::catalog::CATALOG_DB).is_file() {
+            return project_dir;
+        }
+    }
+    configured
+}
+
 fn catalog_db_path(state: &AppState) -> PathBuf {
     let settings = super::settings::load_settings(&state.app_dir);
-    super::settings::catalog_storage_dir(&state.app_dir, &settings).join(super::catalog::CATALOG_DB)
+    resolve_catalog_dir(&state.app_dir, &settings).join(super::catalog::CATALOG_DB)
+}
+
+fn catalog_dir_for(state: &AppState) -> PathBuf {
+    let settings = super::settings::load_settings(&state.app_dir);
+    resolve_catalog_dir(&state.app_dir, &settings)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -75,6 +105,14 @@ pub struct OrganizerCatalogInfo {
     pub people: i64,
     pub sources: i64,
     pub fts_available: bool,
+    pub posters: i64,
+    pub banners: i64,
+    pub versions: i64,
+    pub titles_with_poster: i64,
+    pub titles_with_fa: i64,
+    pub titles_with_en: i64,
+    pub titles_with_genres: i64,
+    pub catalog_dir: String,
     pub fields: Vec<String>,
     pub missing_fields: Vec<String>,
     pub indexes: Vec<String>,
@@ -111,6 +149,24 @@ pub struct IdentifiedTitle {
     pub latest_season: Option<i64>,
     pub latest_episode: Option<i64>,
     pub seasons: Vec<CatalogSeasonInfo>,
+    pub directors: Vec<String>,
+    pub cast: Vec<String>,
+    pub synopsis_full: String,
+    pub banner_path: Option<String>,
+    pub versions: Vec<CatalogVersionInfo>,
+    pub qualities: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogVersionInfo {
+    pub audio: String,
+    pub label_fa: String,
+    pub season: Option<i64>,
+    pub episodes_count: Option<i64>,
+    pub quality: String,
+    pub encoder: String,
+    pub avg_size: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -165,6 +221,9 @@ struct TitleRecord {
     has_sub: bool,
     latest_season: Option<i64>,
     latest_episode: Option<i64>,
+    directors: Vec<String>,
+    synopsis_full: String,
+    banner_path: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -307,7 +366,8 @@ async fn load_title(
         "SELECT id, type, {} AS title_fa, {} AS title_en, {} AS title_en_norm, {} AS aka, \
                 {} AS year, {} AS imdb_id, {} AS tmdb_id, {} AS genres, {} AS countries, \
                 {} AS imdb_rating, {} AS synopsis_short, {} AS has_dub, {} AS has_hardsub, \
-                {} AS has_sub, {} AS latest_season, {} AS latest_episode \
+                {} AS has_sub, {} AS latest_season, {} AS latest_episode, \
+                {} AS directors, {} AS synopsis_full \
          FROM titles WHERE id = ? LIMIT 1",
         col_expr(columns, "title_fa"),
         col_expr(columns, "title_en"),
@@ -325,6 +385,8 @@ async fn load_title(
         col_expr(columns, "has_sub"),
         col_expr(columns, "latest_season"),
         col_expr(columns, "latest_episode"),
+        col_expr(columns, "directors"),
+        col_expr(columns, "synopsis_full"),
     );
     let row = sqlx::query(&sql)
         .bind(id)
@@ -335,6 +397,7 @@ async fn load_title(
         return Ok(None);
     };
     let poster_path = load_poster_path(pool, catalog_dir, id).await;
+    let banner_path = load_asset_path(pool, catalog_dir, id, "banner").await;
     Ok(Some(TitleRecord {
         id: text_of(&row, "id"),
         kind: text_of(&row, "type"),
@@ -355,28 +418,155 @@ async fn load_title(
         has_sub: flag_of(&row, "has_sub"),
         latest_season: int_of(&row, "latest_season"),
         latest_episode: int_of(&row, "latest_episode"),
+        directors: parse_text_list(opt_text_of(&row, "directors")),
+        synopsis_full: text_of(&row, "synopsis_full"),
+        banner_path,
     }))
 }
 
-async fn load_poster_path(pool: &SqlitePool, catalog_dir: &Path, title_id: &str) -> Option<String> {
-    let row = sqlx::query(
-        "SELECT a.file_path AS file_path FROM assets a \
-         WHERE a.title_id = ? AND a.kind = 'poster' AND a.status = 'ok' \
-           AND COALESCE(a.file_path, '') <> '' LIMIT 1",
-    )
-    .bind(title_id)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()?;
-    let relative = opt_text_of(&row, "file_path")?;
-    let path = Path::new(&relative);
+fn resolve_asset_path(catalog_dir: &Path, relative: &str) -> Option<String> {
+    let relative = relative.trim();
+    if relative.is_empty() {
+        return None;
+    }
+    let path = Path::new(relative);
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
         catalog_dir.join(path)
     };
     Some(absolute.to_string_lossy().to_string())
+}
+
+async fn load_asset_path(
+    pool: &SqlitePool,
+    catalog_dir: &Path,
+    title_id: &str,
+    kind: &str,
+) -> Option<String> {
+    let row = sqlx::query(
+        "SELECT file_path FROM assets WHERE title_id = ? AND kind = ? AND status = 'ok' \
+           AND COALESCE(file_path, '') <> '' LIMIT 1",
+    )
+    .bind(title_id)
+    .bind(kind)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()?;
+    let relative = opt_text_of(&row, "file_path")?;
+    resolve_asset_path(catalog_dir, &relative)
+}
+
+async fn load_poster_path(pool: &SqlitePool, catalog_dir: &Path, title_id: &str) -> Option<String> {
+    load_asset_path(pool, catalog_dir, title_id, "poster").await
+}
+
+async fn load_cast(pool: &SqlitePool, title_id: &str) -> Vec<String> {
+    let rows = match sqlx::query(
+        "SELECT COALESCE(NULLIF(TRIM(p.name_fa), ''), TRIM(p.name_en)) AS name \
+         FROM title_people tp JOIN people p ON p.id = tp.person_id \
+         WHERE tp.title_id = ? AND tp.role_type = 'actor' \
+         ORDER BY COALESCE(tp.billing_order, 999), p.name_en LIMIT 12",
+    )
+    .bind(title_id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => return Vec::new(),
+    };
+    let mut names: Vec<String> = Vec::new();
+    for row in rows {
+        let name = text_of(&row, "name");
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+async fn load_versions(pool: &SqlitePool, title_id: &str) -> Vec<CatalogVersionInfo> {
+    let rows = match sqlx::query(
+        "SELECT audio, COALESCE(label_fa, '') AS label_fa, season, episodes_count, \
+                COALESCE(quality, '') AS quality, COALESCE(encoder, '') AS encoder, \
+                COALESCE(avg_size, '') AS avg_size \
+         FROM versions WHERE title_id = ? ORDER BY season, audio LIMIT 30",
+    )
+    .bind(title_id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => return Vec::new(),
+    };
+    rows.into_iter()
+        .map(|row| CatalogVersionInfo {
+            audio: text_of(&row, "audio"),
+            label_fa: text_of(&row, "label_fa"),
+            season: int_of(&row, "season"),
+            episodes_count: int_of(&row, "episodes_count"),
+            quality: text_of(&row, "quality"),
+            encoder: text_of(&row, "encoder"),
+            avg_size: text_of(&row, "avg_size"),
+        })
+        .collect()
+}
+
+async fn load_qualities(pool: &SqlitePool, title_id: &str) -> Vec<i64> {
+    let rows = match sqlx::query(
+        "SELECT DISTINCT quality FROM links WHERE title_id = ? AND quality IS NOT NULL ORDER BY quality",
+    )
+    .bind(title_id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => return Vec::new(),
+    };
+    let mut out: Vec<i64> = Vec::new();
+    for row in rows {
+        if let Some(value) = int_of(&row, "quality") {
+            if !out.contains(&value) {
+                out.push(value);
+            }
+        }
+    }
+    out
+}
+
+async fn build_identified_title(pool: &SqlitePool, record: &TitleRecord) -> IdentifiedTitle {
+    let seasons = load_seasons(pool, &record.id).await;
+    let versions = load_versions(pool, &record.id).await;
+    let qualities = load_qualities(pool, &record.id).await;
+    let cast = load_cast(pool, &record.id).await;
+    IdentifiedTitle {
+        id: record.id.clone(),
+        kind: record.kind.clone(),
+        title_fa: record.title_fa.clone(),
+        title_en: record.title_en.clone(),
+        aka: record.aka.clone(),
+        year: record.year,
+        imdb_id: record.imdb_id.clone(),
+        tmdb_id: record.tmdb_id.clone(),
+        genres: record.genres.clone(),
+        countries: record.countries.clone(),
+        imdb_rating: record.imdb_rating,
+        synopsis_short: record.synopsis_short.clone(),
+        poster_path: record.poster_path.clone(),
+        has_dub: record.has_dub,
+        has_hardsub: record.has_hardsub,
+        has_sub: record.has_sub,
+        latest_season: record.latest_season,
+        latest_episode: record.latest_episode,
+        seasons,
+        directors: record.directors.clone(),
+        cast,
+        synopsis_full: record.synopsis_full.clone(),
+        banner_path: record.banner_path.clone(),
+        versions,
+        qualities,
+    }
 }
 
 async fn load_seasons(pool: &SqlitePool, title_id: &str) -> Vec<CatalogSeasonInfo> {
@@ -784,27 +974,7 @@ async fn identify_with_pool(
             let seasons = load_seasons(pool, &record.id).await;
             result.episode_known =
                 episode_is_known(&seasons, effective_season, effective_episode);
-            result.title = Some(IdentifiedTitle {
-                id: record.id.clone(),
-                kind: record.kind.clone(),
-                title_fa: record.title_fa.clone(),
-                title_en: record.title_en.clone(),
-                aka: record.aka.clone(),
-                year: record.year,
-                imdb_id: record.imdb_id.clone(),
-                tmdb_id: record.tmdb_id.clone(),
-                genres: record.genres.clone(),
-                countries: record.countries.clone(),
-                imdb_rating: record.imdb_rating,
-                synopsis_short: record.synopsis_short.clone(),
-                poster_path: record.poster_path.clone(),
-                has_dub: record.has_dub,
-                has_hardsub: record.has_hardsub,
-                has_sub: record.has_sub,
-                latest_season: record.latest_season,
-                latest_episode: record.latest_episode,
-                seasons,
-            });
+            result.title = Some(build_identified_title(pool, record).await);
         }
     } else if result.state == CATALOG_STATE_NEEDS_REVIEW && result.reason.is_empty() {
         result.reason = "شناسایی قطعی نیست و به بازبینی نیاز دارد.".to_string();
@@ -841,6 +1011,7 @@ pub struct OrganizerScanResult {
     pub skipped_other: usize,
     pub errors: Vec<String>,
     pub truncated: bool,
+    pub cancelled: bool,
 }
 
 /// سقف تعداد فایل‌های اسکن برای جلوگیری از مصرف حافظه در دیسک‌های بسیار بزرگ.
@@ -899,7 +1070,18 @@ fn unix_ms(modified: Option<std::time::SystemTime>) -> Option<u64> {
 
 /// اسکن فقط‌خواندنی منابع: فقط مسیر، نام، حجم و زمان تغییر. هیچ فایلی تغییر نمی‌کند.
 pub fn scan_sources_blocking(roots: &[String], excludes: &[String]) -> OrganizerScanResult {
+    scan_sources_with(roots, excludes, None, |_, _| {})
+}
+
+/// مانند `scan_sources_blocking` با گزارش پیشرفت و امکان توقف.
+pub fn scan_sources_with<F: FnMut(usize, &Path)>(
+    roots: &[String],
+    excludes: &[String],
+    cancel: Option<&AtomicBool>,
+    mut on_progress: F,
+) -> OrganizerScanResult {
     let mut result = OrganizerScanResult::default();
+    let is_cancelled = || cancel.map(|flag| flag.load(AtomicOrdering::Relaxed)).unwrap_or(false);
     let excludes_norm: Vec<String> = excludes
         .iter()
         .map(|value| normalize_scan_path(Path::new(value.trim())))
@@ -968,6 +1150,10 @@ pub fn scan_sources_blocking(roots: &[String], excludes: &[String]) -> Organizer
             },
         );
         for entry in walker.into_iter().flatten() {
+            if is_cancelled() {
+                result.cancelled = true;
+                break;
+            }
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -1011,8 +1197,9 @@ pub fn scan_sources_blocking(roots: &[String], excludes: &[String]) -> Organizer
                 size_bytes,
                 modified_ms,
             });
+            on_progress(result.files.len(), &path);
         }
-        if result.truncated {
+        if result.truncated || result.cancelled {
             break;
         }
     }
@@ -1152,6 +1339,20 @@ pub async fn catalog_info_at(db_path: &Path) -> OrganizerCatalogInfo {
     info.people = count_rows(&pool, "SELECT COUNT(*) FROM people").await;
     info.sources = count_rows(&pool, "SELECT COUNT(*) FROM sources").await;
     info.fts_available = has_fts(&pool).await;
+    info.posters = count_rows(&pool, "SELECT COUNT(*) FROM assets WHERE kind = 'poster' AND status = 'ok'").await;
+    info.banners = count_rows(&pool, "SELECT COUNT(*) FROM assets WHERE kind = 'banner' AND status = 'ok'").await;
+    info.versions = count_rows(&pool, "SELECT COUNT(*) FROM versions").await;
+    info.titles_with_poster = count_rows(
+        &pool,
+        "SELECT COUNT(DISTINCT title_id) FROM assets WHERE kind = 'poster' AND status = 'ok' AND COALESCE(file_path, '') <> ''",
+    )
+    .await;
+    info.titles_with_fa = count_rows(&pool, "SELECT COUNT(*) FROM titles WHERE TRIM(COALESCE(title_fa, '')) <> ''").await;
+    info.titles_with_en = count_rows(&pool, "SELECT COUNT(*) FROM titles WHERE TRIM(COALESCE(title_en, '')) <> ''").await;
+    info.titles_with_genres = count_rows(&pool, "SELECT COUNT(*) FROM titles WHERE COALESCE(TRIM(genres), '') NOT IN ('', '[]')").await;
+    if let Some(dir) = db_path.parent() {
+        info.catalog_dir = dir.to_string_lossy().to_string();
+    }
     info.schema_version = sqlx::query_scalar::<_, Option<String>>(
         "SELECT value FROM meta WHERE key = 'schema_version' LIMIT 1",
     )
@@ -1227,8 +1428,7 @@ pub async fn organizer_identify_media(
     state: tauri::State<'_, AppState>,
     request: IdentifyMediaRequest,
 ) -> Result<IdentifyMediaResult, String> {
-    let settings = super::settings::load_settings(&state.app_dir);
-    let catalog_dir = super::settings::catalog_storage_dir(&state.app_dir, &settings);
+    let catalog_dir = catalog_dir_for(&state);
     let db_path = catalog_dir.join(super::catalog::CATALOG_DB);
     identify_media_at(&db_path, &catalog_dir, &request).await
 }
@@ -1236,13 +1436,44 @@ pub async fn organizer_identify_media(
 /// Scan source folders for video files. Read-only: no file is changed.
 #[tauri::command]
 pub async fn organizer_scan_sources(
+    app: tauri::AppHandle,
     request: OrganizerScanRequest,
 ) -> Result<OrganizerScanResult, String> {
+    ORGANIZER_SCAN_CANCEL.store(false, AtomicOrdering::SeqCst);
     tauri::async_runtime::spawn_blocking(move || {
-        scan_sources_blocking(&request.roots, &request.excludes)
+        let mut last_emit = Instant::now();
+        let result = scan_sources_with(
+            &request.roots,
+            &request.excludes,
+            Some(&ORGANIZER_SCAN_CANCEL),
+            |count, path| {
+                if last_emit.elapsed() >= std::time::Duration::from_millis(150) {
+                    last_emit = Instant::now();
+                    let _ = app.emit(
+                        "organizer-scan-progress",
+                        serde_json::json!({
+                            "scanned": count,
+                            "path": path.to_string_lossy(),
+                            "done": false
+                        }),
+                    );
+                }
+            },
+        );
+        let _ = app.emit(
+            "organizer-scan-progress",
+            serde_json::json!({"scanned": result.files.len(), "done": true}),
+        );
+        result
     })
     .await
     .map_err(|error| format!("اسکن پوشه‌ها ناموفق بود: {error}"))
+}
+
+/// Stop the read-only scan that is running now.
+#[tauri::command]
+pub fn organizer_scan_cancel() {
+    ORGANIZER_SCAN_CANCEL.store(true, AtomicOrdering::SeqCst);
 }
 
 /// Identify a batch of file names against the offline catalog. Read-only.
@@ -1251,10 +1482,484 @@ pub async fn organizer_identify_batch(
     state: tauri::State<'_, AppState>,
     request: OrganizerIdentifyBatchRequest,
 ) -> Result<OrganizerBatchIdentifyResult, String> {
-    let settings = super::settings::load_settings(&state.app_dir);
-    let catalog_dir = super::settings::catalog_storage_dir(&state.app_dir, &settings);
+    let catalog_dir = catalog_dir_for(&state);
     let db_path = catalog_dir.join(super::catalog::CATALOG_DB);
     Ok(identify_batch_at(&db_path, &catalog_dir, &request.files).await)
+}
+
+// ---------------------------------------------------------------------------
+// Catalog search and detail (offline, read-only)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizerCatalogSearchRequest {
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub year: Option<i64>,
+    #[serde(default)]
+    pub page: Option<u32>,
+    #[serde(default)]
+    pub page_size: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizerCatalogSearchItem {
+    pub id: String,
+    pub kind: String,
+    pub title_fa: String,
+    pub title_en: String,
+    pub aka: Vec<String>,
+    pub year: Option<i64>,
+    pub genres: Vec<String>,
+    pub countries: Vec<String>,
+    pub imdb_rating: Option<f64>,
+    pub imdb_id: Option<String>,
+    pub tmdb_id: Option<String>,
+    pub synopsis_short: String,
+    pub poster_path: Option<String>,
+    pub has_dub: bool,
+    pub has_hardsub: bool,
+    pub has_sub: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizerCatalogSearchResult {
+    pub available: bool,
+    pub items: Vec<OrganizerCatalogSearchItem>,
+    pub total: u32,
+    pub page: u32,
+    pub page_size: u32,
+    pub query: String,
+    pub took_ms: u64,
+    pub message: String,
+}
+
+fn split_year_query(raw: &str, explicit_year: Option<i64>) -> (String, Option<i64>, bool) {
+    let normalized = normalize::latin_digits(&normalize::unify_persian(raw));
+    let mut year = explicit_year;
+    let mut year_only = false;
+    let mut words: Vec<&str> = Vec::new();
+    let raw_tokens: Vec<&str> = normalized
+        .split(|ch: char| ch.is_whitespace() || ch == ',' || ch == '،')
+        .filter(|token| !token.is_empty())
+        .collect();
+    for token in &raw_tokens {
+        if token.len() == 4 && token.chars().all(|ch| ch.is_ascii_digit()) {
+            if let Ok(parsed) = token.parse::<i64>() {
+                if (1800..=2099).contains(&parsed) && year.is_none() {
+                    year = Some(parsed);
+                    if raw_tokens.len() == 1 {
+                        year_only = true;
+                    }
+                    continue;
+                }
+            }
+        }
+        words.push(token);
+    }
+    (words.join(" "), year, year_only)
+}
+
+/// Search the local catalog offline: Persian title, English title, original
+/// title/aka and release year. Read-only, with real pagination.
+pub async fn catalog_search_at(
+    db_path: &Path,
+    catalog_dir: &Path,
+    request: &OrganizerCatalogSearchRequest,
+) -> OrganizerCatalogSearchResult {
+    let started = Instant::now();
+    let page = request.page.unwrap_or(1).max(1);
+    let page_size = request.page_size.unwrap_or(24).clamp(1, 60);
+    let mut outcome = OrganizerCatalogSearchResult {
+        page,
+        page_size,
+        query: request.query.trim().to_string(),
+        ..Default::default()
+    };
+    if !db_path.is_file() {
+        outcome.message = "پایگاه‌داده کاتالوگ هنوز ساخته نشده است.".to_string();
+        return outcome;
+    }
+    let pool = match super::catalog::open_catalog_ro(db_path).await {
+        Ok(pool) => pool,
+        Err(error) => {
+            outcome.message = error;
+            return outcome;
+        }
+    };
+    let result = search_with_pool(&pool, catalog_dir, request, page, page_size).await;
+    pool.close().await;
+    match result {
+        Ok(mut res) => {
+            res.took_ms = started.elapsed().as_millis() as u64;
+            res
+        }
+        Err(error) => {
+            outcome.message = error;
+            outcome.took_ms = started.elapsed().as_millis() as u64;
+            outcome
+        }
+    }
+}
+
+async fn search_with_pool(
+    pool: &SqlitePool,
+    catalog_dir: &Path,
+    request: &OrganizerCatalogSearchRequest,
+    page: u32,
+    page_size: u32,
+) -> Result<OrganizerCatalogSearchResult, String> {
+    let columns = load_title_columns(pool).await?;
+    let fts_available = has_fts(pool).await;
+    let (text, year, year_only) = split_year_query(&request.query, request.year);
+    let kind = request
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_lowercase)
+        .filter(|value| value == "movie" || value == "series");
+    let key = normalize::title_norm(&text);
+    let poster_expr = "(SELECT a.file_path FROM assets a WHERE a.title_id = t.id AND a.kind = 'poster' \
+         AND a.status = 'ok' AND COALESCE(a.file_path, '') <> '' LIMIT 1)";
+    let base_select = format!(
+        "SELECT t.id AS id, t.type AS type, {} AS title_fa, {} AS title_en, {} AS aka, \
+                {} AS year, {} AS genres, {} AS countries, {} AS imdb_rating, {} AS imdb_id, \
+                {} AS tmdb_id, {} AS synopsis_short, {} AS has_dub, {} AS has_hardsub, \
+                {} AS has_sub, {} AS poster_rel \
+         FROM titles t",
+        col_expr(&columns, "title_fa"),
+        col_expr(&columns, "title_en"),
+        col_expr(&columns, "aka"),
+        col_expr(&columns, "year"),
+        col_expr(&columns, "genres"),
+        col_expr(&columns, "countries"),
+        col_expr(&columns, "imdb_rating"),
+        col_expr(&columns, "imdb_id"),
+        col_expr(&columns, "tmdb_id"),
+        col_expr(&columns, "synopsis_short"),
+        col_expr(&columns, "has_dub"),
+        col_expr(&columns, "has_hardsub"),
+        col_expr(&columns, "has_sub"),
+        poster_expr,
+    );
+
+    let mut items: Vec<OrganizerCatalogSearchItem> = Vec::new();
+    let total: u32;
+
+    if key.is_empty() {
+        // Browse mode (empty query or only a year): real pagination directly in SQL.
+        let mut where_parts: Vec<String> = Vec::new();
+        if let Some(kind) = &kind {
+            where_parts.push(format!("t.type = '{}'", kind));
+        }
+        if let Some(year) = year {
+            if year_only {
+                let mut year_clauses = vec![format!("t.year = {year}")];
+                if columns.contains("title_en") {
+                    year_clauses.push(format!("COALESCE(t.title_en, '') LIKE '%{year}%'"));
+                }
+                if columns.contains("title_fa") {
+                    year_clauses.push(format!("COALESCE(t.title_fa, '') LIKE '%{year}%'"));
+                }
+                where_parts.push(format!("({})", year_clauses.join(" OR ")));
+            } else {
+                where_parts.push(format!("t.year = {year}"));
+            }
+        }
+        if columns.contains("year") && columns.contains("imdb_rating") {
+            // ORDER BY uses real columns.
+        }
+        let where_sql = if where_parts.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", where_parts.join(" AND "))
+        };
+        let count_sql = format!("SELECT COUNT(*) FROM titles t{where_sql}");
+        let count: i64 = sqlx::query_scalar(&count_sql)
+            .fetch_one(pool)
+            .await
+            .map_err(|error| format!("شمارش نتایج کاتالوگ ناموفق بود: {error}"))?;
+        total = count.max(0) as u32;
+        let order_sql = if columns.contains("year") && columns.contains("imdb_rating") {
+            " ORDER BY COALESCE(t.year, 0) DESC, COALESCE(t.imdb_rating, 0) DESC, COALESCE(t.title_en, t.title_fa) COLLATE NOCASE ASC"
+        } else {
+            " ORDER BY t.id ASC"
+        };
+        let sql = format!("{base_select}{where_sql}{order_sql} LIMIT ? OFFSET ?");
+        let rows = sqlx::query(&sql)
+            .bind(page_size as i64)
+            .bind(((page - 1) * page_size) as i64)
+            .fetch_all(pool)
+            .await
+            .map_err(|error| format!("جستجوی کاتالوگ ناموفق بود: {error}"))?;
+        for row in rows {
+            items.push(search_item_from_row(&row, catalog_dir));
+        }
+    } else {
+        // Text/year search: collect candidate ids from FTS and substring LIKE.
+        let mut ids: Vec<String> = Vec::new();
+        let mut push_id = |id: String, ids: &mut Vec<String>| {
+            if !id.is_empty() && !ids.contains(&id) && ids.len() < 600 {
+                ids.push(id);
+            }
+        };
+        if !key.is_empty() {
+            if fts_available {
+                let fts_query = key
+                    .split_whitespace()
+                    .filter(|token| !token.is_empty())
+                    .map(|token| format!("{token}*"))
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                if !fts_query.is_empty() {
+                    let rows = sqlx::query(
+                        "SELECT t.id AS id FROM titles t WHERE t.rowid IN \
+                         (SELECT rowid FROM titles_fts WHERE titles_fts MATCH ?) LIMIT 500",
+                    )
+                    .bind(&fts_query)
+                    .fetch_all(pool)
+                    .await
+                    .unwrap_or_default();
+                    for row in rows {
+                        push_id(text_of(&row, "id"), &mut ids);
+                    }
+                }
+            }
+            if key.chars().count() >= 2 {
+                let like_fields = ["title_fa", "title_en", "aka", "title_en_norm"];
+                let mut clauses: Vec<String> = Vec::new();
+                for field in like_fields {
+                    if columns.contains(field) {
+                        clauses.push(format!("LOWER(COALESCE(t.{field}, '')) LIKE ?"));
+                    }
+                }
+                if !clauses.is_empty() {
+                    let sql = format!(
+                        "SELECT t.id AS id FROM titles t WHERE {} LIMIT 500",
+                        clauses.join(" OR ")
+                    );
+                    let mut query = sqlx::query(&sql);
+                    for _ in &clauses {
+                        query = query.bind(format!("%{}%", key.to_lowercase()));
+                    }
+                    let rows = query.fetch_all(pool).await.unwrap_or_default();
+                    for row in rows {
+                        push_id(text_of(&row, "id"), &mut ids);
+                    }
+                }
+            }
+        }
+        let mut scored: Vec<(i64, OrganizerCatalogSearchItem)> = Vec::new();
+        for chunk in ids.chunks(200) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let sql = format!("{base_select} WHERE t.id IN ({placeholders}) LIMIT {}", chunk.len());
+            let mut query = sqlx::query(&sql);
+            for id in chunk {
+                query = query.bind(id);
+            }
+            let rows = query.fetch_all(pool).await.unwrap_or_default();
+            for row in rows {
+                let item = search_item_from_row(&row, catalog_dir);
+                if let Some(kind) = &kind {
+                    if !item.kind.eq_ignore_ascii_case(kind) {
+                        continue;
+                    }
+                }
+                if let Some(wanted) = year {
+                    if year_only {
+                        let contains_year = item
+                            .title_en
+                            .to_lowercase()
+                            .contains(&wanted.to_string());
+                        if item.year != Some(wanted) && !contains_year {
+                            continue;
+                        }
+                    } else if item.year != Some(wanted) {
+                        continue;
+                    }
+                }
+                let mut score = 0i64;
+                let fa = normalize::title_norm(&item.title_fa);
+                let en = normalize::title_norm(&item.title_en);
+                let en_norm = normalize::title_norm(&item.title_en);
+                if !key.is_empty() {
+                    for value in [fa.as_str(), en.as_str(), en_norm.as_str()] {
+                        if value == key {
+                            score = score.max(3);
+                        } else if value.starts_with(&key) {
+                            score = score.max(2);
+                        } else if value.contains(&key) {
+                            score = score.max(1);
+                        }
+                    }
+                    if item.aka.iter().any(|alias| {
+                        let alias_norm = normalize::title_norm(alias);
+                        alias_norm == key || alias_norm.starts_with(&key)
+                    }) {
+                        score = score.max(2);
+                    }
+                }
+                if year.is_some() && item.year == year {
+                    score += 1;
+                }
+                scored.push((score, item));
+            }
+        }
+        scored.sort_by(|left, right| {
+            right
+                .0
+                .cmp(&left.0)
+                .then_with(|| right.1.year.unwrap_or(0).cmp(&left.1.year.unwrap_or(0)))
+                .then_with(|| left.1.title_en.cmp(&right.1.title_en))
+        });
+        total = scored.len() as u32;
+        let start = ((page - 1) * page_size) as usize;
+        items = scored
+            .into_iter()
+            .skip(start)
+            .take(page_size as usize)
+            .map(|(_, item)| item)
+            .collect();
+    }
+
+    let message = if items.is_empty() {
+        if request.query.trim().is_empty() {
+            "در کاتالوگ آفلاین عنوانی نیست.".to_string()
+        } else {
+            "موردی در کاتالوگ آفلاین پیدا نشد.".to_string()
+        }
+    } else {
+        format!("{} نتیجه از کاتالوگ آفلاین.", total)
+    };
+    Ok(OrganizerCatalogSearchResult {
+        available: true,
+        items,
+        total,
+        page,
+        page_size,
+        query: request.query.trim().to_string(),
+        took_ms: 0,
+        message,
+    })
+}
+
+fn search_item_from_row(
+    row: &sqlx::sqlite::SqliteRow,
+    catalog_dir: &Path,
+) -> OrganizerCatalogSearchItem {
+    let poster_rel = opt_text_of(row, "poster_rel");
+    OrganizerCatalogSearchItem {
+        id: text_of(row, "id"),
+        kind: text_of(row, "type"),
+        title_fa: text_of(row, "title_fa"),
+        title_en: text_of(row, "title_en"),
+        aka: parse_text_list(opt_text_of(row, "aka")),
+        year: int_of(row, "year"),
+        genres: parse_text_list(opt_text_of(row, "genres")),
+        countries: parse_text_list(opt_text_of(row, "countries")),
+        imdb_rating: real_of(row, "imdb_rating"),
+        imdb_id: opt_text_of(row, "imdb_id"),
+        tmdb_id: opt_text_of(row, "tmdb_id"),
+        synopsis_short: text_of(row, "synopsis_short"),
+        poster_path: poster_rel.and_then(|rel| resolve_asset_path(catalog_dir, &rel)),
+        has_dub: flag_of(row, "has_dub"),
+        has_hardsub: flag_of(row, "has_hardsub"),
+        has_sub: flag_of(row, "has_sub"),
+    }
+}
+
+/// Load one full catalog title by id. Read-only.
+pub async fn catalog_title_at(
+    db_path: &Path,
+    catalog_dir: &Path,
+    title_id: &str,
+) -> Result<Option<IdentifiedTitle>, String> {
+    if !db_path.is_file() {
+        return Ok(None);
+    }
+    let pool = super::catalog::open_catalog_ro(db_path).await?;
+    let outcome = async {
+        let columns = load_title_columns(&pool).await?;
+        match load_title(&pool, &columns, catalog_dir, title_id).await? {
+            Some(record) => Ok(Some(build_identified_title(&pool, &record).await)),
+            None => Ok(None),
+        }
+    }
+    .await;
+    pool.close().await;
+    outcome
+}
+
+#[tauri::command]
+pub async fn organizer_catalog_search(
+    state: tauri::State<'_, AppState>,
+    request: OrganizerCatalogSearchRequest,
+) -> Result<OrganizerCatalogSearchResult, String> {
+    let catalog_dir = catalog_dir_for(&state);
+    let db_path = catalog_dir.join(super::catalog::CATALOG_DB);
+    Ok(catalog_search_at(&db_path, &catalog_dir, &request).await)
+}
+
+#[tauri::command]
+pub async fn organizer_catalog_title(
+    state: tauri::State<'_, AppState>,
+    title_id: String,
+) -> Result<Option<IdentifiedTitle>, String> {
+    let catalog_dir = catalog_dir_for(&state);
+    let db_path = catalog_dir.join(super::catalog::CATALOG_DB);
+    catalog_title_at(&db_path, &catalog_dir, title_id.trim()).await
+}
+
+// ---------------------------------------------------------------------------
+// Organizer state (decisions, manual overrides, last scan) — separate file
+// ---------------------------------------------------------------------------
+
+const ORGANIZER_STATE_FILE: &str = "organizer_state.json";
+const ORGANIZER_STATE_LIMIT: usize = 32 * 1024 * 1024;
+
+fn organizer_state_path(app_dir: &Path) -> PathBuf {
+    app_dir.join(ORGANIZER_STATE_FILE)
+}
+
+fn load_organizer_state_at(app_dir: &Path) -> String {
+    std::fs::read_to_string(organizer_state_path(app_dir)).unwrap_or_else(|_| "{}".to_string())
+}
+
+fn save_organizer_state_at(app_dir: &Path, data: &str) -> Result<(), String> {
+    if data.len() > ORGANIZER_STATE_LIMIT {
+        return Err("حجم داده Organizer بیش از حد مجاز است.".to_string());
+    }
+    let parsed: serde_json::Value = serde_json::from_str(data)
+        .map_err(|error| format!("داده Organizer معتبر نیست: {error}"))?;
+    std::fs::create_dir_all(app_dir)
+        .map_err(|error| format!("ساخت پوشه داده برنامه ناموفق بود: {error}"))?;
+    let temporary = app_dir.join(format!("{ORGANIZER_STATE_FILE}.{}.tmp", uuid::Uuid::new_v4()));
+    std::fs::write(&temporary, parsed.to_string())
+        .map_err(|error| format!("نوشتن وضعیت Organizer ناموفق بود: {error}"))?;
+    let target = organizer_state_path(app_dir);
+    std::fs::rename(&temporary, &target).map_err(|error| {
+        let _ = std::fs::remove_file(&temporary);
+        format!("ذخیره وضعیت Organizer ناموفق بود: {error}")
+    })
+}
+
+#[tauri::command]
+pub fn organizer_load_state(state: tauri::State<'_, AppState>) -> Result<String, String> {
+    Ok(load_organizer_state_at(&state.app_dir))
+}
+
+#[tauri::command]
+pub fn organizer_save_state(
+    state: tauri::State<'_, AppState>,
+    data: String,
+) -> Result<(), String> {
+    save_organizer_state_at(&state.app_dir, &data)
 }
 
 #[cfg(test)]
@@ -1452,6 +2157,228 @@ mod tests {
         assert!(!paths.iter().any(|path| path.contains("Hidden")));
         assert!(!paths.iter().any(|path| path.ends_with(".part")));
         assert!(movie.is_file() && episode.is_file() && excluded_movie.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn real_catalog_copy() -> Option<(PathBuf, PathBuf)> {
+        let source_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("catalog");
+        let source_db = source_dir.join("catalog.sqlite3");
+        if !source_db.is_file() {
+            return None;
+        }
+        let dir = std::env::temp_dir().join(format!("exo-organizer-real-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("catalog.sqlite3");
+        std::fs::copy(&source_db, &db_path).unwrap();
+        Some((dir, source_dir))
+    }
+
+    async fn real_search(
+        db_path: &Path,
+        catalog_dir: &Path,
+        query: &str,
+        page: u32,
+        page_size: u32,
+    ) -> OrganizerCatalogSearchResult {
+        catalog_search_at(
+            db_path,
+            catalog_dir,
+            &OrganizerCatalogSearchRequest {
+                query: query.to_string(),
+                page: Some(page),
+                page_size: Some(page_size),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn real_catalog_search_persian_english_original_and_year() {
+        let Some((dir, catalog_dir)) = real_catalog_copy() else {
+            return;
+        };
+        let db_path = dir.join("catalog.sqlite3");
+        let before = std::fs::read(&db_path).unwrap();
+
+        // 1) Persian title.
+        let fa = real_search(&db_path, &catalog_dir, "وریتی", 1, 10).await;
+        assert!(fa.available);
+        assert!(fa.items.iter().any(|item| item.title_fa == "وریتی"));
+        let movie = fa.items.iter().find(|item| item.title_fa == "وریتی").unwrap();
+        assert_eq!(movie.kind, "movie");
+        assert_eq!(movie.year, Some(2026));
+        assert!(!movie.genres.is_empty());
+        assert!(!movie.countries.is_empty());
+        assert!(movie.poster_path.as_deref().map(Path::new).unwrap_or_else(|| Path::new("")).is_file());
+
+        // 2) English title.
+        let en = real_search(&db_path, &catalog_dir, "Verity", 1, 10).await;
+        assert!(en.items.iter().any(|item| item.id == movie.id));
+
+        // 3) Original title (stored as title_en).
+        let original = real_search(&db_path, &catalog_dir, "Primeval", 1, 10).await;
+        assert!(original.items.iter().any(|item| item.title_fa == "دوران کهن"));
+
+        // 4) Release year.
+        let year = real_search(&db_path, &catalog_dir, "2026", 1, 10).await;
+        assert!(year.items.iter().any(|item| item.id == movie.id));
+
+        // Pagination: page 1 and page 2 do not overlap.
+        let page1 = real_search(&db_path, &catalog_dir, "", 1, 2).await;
+        let page2 = real_search(&db_path, &catalog_dir, "", 2, 2).await;
+        assert_eq!(page1.total, 5);
+        assert_eq!(page1.items.len(), 2);
+        assert_eq!(page2.items.len(), 2);
+        let ids1: Vec<&String> = page1.items.iter().map(|item| &item.id).collect();
+        assert!(page2.items.iter().all(|item| !ids1.contains(&&item.id)));
+
+        // Catalog is read-only: the copied database file is byte-identical.
+        let after = std::fs::read(&db_path).unwrap();
+        assert_eq!(before, after);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn real_catalog_identify_matches_movie_series_and_details() {
+        let Some((dir, catalog_dir)) = real_catalog_copy() else {
+            return;
+        };
+        let db_path = dir.join("catalog.sqlite3");
+
+        // Movie matched with genres, countries and real poster.
+        let movie = identify_media_at(
+            &db_path,
+            &catalog_dir,
+            &IdentifyMediaRequest {
+                raw_name: Some("Verity.2026.1080p.WEB-DL.Farsi.Dubbed.mkv".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(movie.state, "matched");
+        let title = movie.title.unwrap();
+        assert_eq!(title.title_fa, "وریتی");
+        assert_eq!(title.genres, vec!["جنایی", "درام", "معمایی"]);
+        assert_eq!(title.countries, vec!["United States"]);
+        assert!(!title.synopsis_short.is_empty());
+        assert_eq!(title.qualities, vec![480, 720]);
+        assert!(title.poster_path.as_deref().map(Path::new).unwrap_or_else(|| Path::new("")).is_file());
+
+        // A series episode against a catalog that has duplicate rows.
+        let episode = identify_media_at(
+            &db_path,
+            &catalog_dir,
+            &IdentifyMediaRequest {
+                raw_name: Some("Falling.Skies.S01E02.720p.WEB-DL.Farsi.Sub.Film2Media.mkv".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        // The real catalog has two rows for Falling Skies (one duplicate from the
+        // scraper). The Organizer must not guess between them: it asks the user.
+        assert_eq!(episode.state, "needs_review");
+        assert!(episode.title.is_none());
+        let linked = episode
+            .candidates
+            .iter()
+            .find(|candidate| candidate.title_id == "347c3c81-7797-58fc-ae85-c0082dc08832")
+            .expect("candidate with real episode links");
+        assert_eq!(linked.kind, "series");
+        assert_eq!(linked.matched_by, "filename");
+        let series = catalog_title_at(&db_path, &catalog_dir, &linked.title_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(series.kind, "series");
+        assert!(series.seasons.iter().any(|season| season.season == 1 && season.episodes.contains(&2)));
+
+        // Same title with a very different release year must not auto-match.
+        let wrong_year = identify_media_at(
+            &db_path,
+            &catalog_dir,
+            &IdentifyMediaRequest {
+                raw_name: Some("Verity.2020.mkv".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(wrong_year.state, "needs_review");
+        assert!(wrong_year.title.is_none());
+
+        // A movie name with a season/episode marker must not match as series.
+        let wrong_kind = identify_media_at(
+            &db_path,
+            &catalog_dir,
+            &IdentifyMediaRequest {
+                raw_name: Some("Verity.S01E01.mkv".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_ne!(wrong_kind.state, "matched");
+
+        // Unknown file stays unmatched (no false match).
+        let unknown = identify_media_at(
+            &db_path,
+            &catalog_dir,
+            &IdentifyMediaRequest {
+                raw_name: Some("Some.Unknown.Film.1999.mkv".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(unknown.state, "unmatched");
+
+        // Full details by id.
+        let detail = catalog_title_at(&db_path, &catalog_dir, &title.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(detail.id, title.id);
+        assert!(detail.synopsis_full.len() >= detail.synopsis_short.len());
+        assert!(detail.banner_path.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn real_catalog_info_reports_posters_and_coverage() {
+        let Some((dir, catalog_dir)) = real_catalog_copy() else {
+            return;
+        };
+        let db_path = dir.join("catalog.sqlite3");
+        let info = catalog_info_at(&db_path).await;
+        assert!(info.exists);
+        assert_eq!(info.titles, 5);
+        assert_eq!(info.posters, 5);
+        assert_eq!(info.titles_with_poster, 5);
+        assert!(info.titles_with_fa >= 4);
+        assert!(info.titles_with_en >= 5);
+        assert!(info.fts_available);
+        assert!(Path::new(&info.catalog_dir).is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn organizer_state_file_keeps_manual_decisions() {
+        let dir = std::env::temp_dir().join(format!("exo-organizer-state-{}", uuid::Uuid::new_v4()));
+        assert_eq!(load_organizer_state_at(&dir), "{}");
+        let data = r#"{"decisions":{"c:/movies/verity.mkv":{"action":"confirm","manual":true,"title":{"id":"t-verity"}}}}"#;
+        save_organizer_state_at(&dir, data).unwrap();
+        let loaded = load_organizer_state_at(&dir);
+        let parsed: serde_json::Value = serde_json::from_str(&loaded).unwrap();
+        assert_eq!(
+            parsed["decisions"]["c:/movies/verity.mkv"]["title"]["id"],
+            "t-verity"
+        );
+        assert!(save_organizer_state_at(&dir, "not json").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -38,8 +38,12 @@ import type {
   OrganizerBatchFile,
   OrganizerBatchIdentifyResult,
   OrganizerCatalogInfo,
+  OrganizerCatalogSearchRequest,
+  OrganizerCatalogSearchResult,
+  OrganizerIdentifiedTitle,
   OrganizerIdentifyRequest,
   OrganizerIdentifyResult,
+  OrganizerScanProgress,
   OrganizerScanResult,
   ParsedHtmlPayload,
   PathStatus,
@@ -466,11 +470,67 @@ export async function scanOrganizerSources(
   excludes: string[]
 ): Promise<OrganizerScanResult> {
   if (!isDesktop()) {
-    return { files: [], skippedExcluded: 0, skippedOther: 0, errors: [], truncated: false };
+    return { files: [], skippedExcluded: 0, skippedOther: 0, errors: [], truncated: false, cancelled: false };
   }
   return invokeCommand<OrganizerScanResult>('organizer_scan_sources', {
     request: { roots, excludes },
   });
+}
+
+/** توقف اسکن فقط‌خواندنی در حال اجرا. */
+export async function cancelOrganizerScan(): Promise<void> {
+  if (!isDesktop()) return;
+  await invokeCommand<void>('organizer_scan_cancel');
+}
+
+/** پیشرفت لحظه‌ای اسکن منابع. */
+export function listenOrganizerScanProgress(
+  handler: (progress: OrganizerScanProgress) => void
+): Promise<() => void> {
+  return listenDesktopEvent<OrganizerScanProgress>('organizer-scan-progress', handler);
+}
+
+/** جستجوی آفلاین در کاتالوگ محلی (فارسی، انگلیسی، عنوان اصلی، سال) با صفحه‌بندی. */
+export async function searchOrganizerCatalog(
+  request: OrganizerCatalogSearchRequest
+): Promise<OrganizerCatalogSearchResult> {
+  if (!isDesktop()) {
+    return {
+      available: false,
+      items: [],
+      total: 0,
+      page: 1,
+      pageSize: 24,
+      query: request.query,
+      tookMs: 0,
+      message: 'فقط در نسخه دسکتاپ در دسترس است.',
+    };
+  }
+  return invokeCommand<OrganizerCatalogSearchResult>('organizer_catalog_search', { request });
+}
+
+/** جزئیات کامل یک عنوان کاتالوگ با شناسه داخلی (فقط‌خواندنی). */
+export async function getOrganizerCatalogTitle(
+  titleId: string
+): Promise<OrganizerIdentifiedTitle | null> {
+  if (!isDesktop() || !titleId) return null;
+  return invokeCommand<OrganizerIdentifiedTitle | null>('organizer_catalog_title', { titleId });
+}
+
+/** خواندن وضعیت ذخیره‌شده Organizer (تصمیم‌ها و Manual Override). */
+export async function loadOrganizerState(): Promise<string | null> {
+  if (!isDesktop()) return null;
+  try {
+    return await invokeCommand<string>('organizer_load_state');
+  } catch {
+    return null;
+  }
+}
+
+/** ذخیره وضعیت Organizer در فایل جدا از دیتابیس کاتالوگ. */
+export async function saveOrganizerState(data: string): Promise<void> {
+  if (!isDesktop()) return;
+  await invokeCommand<void>('organizer_save_state', { data });
 }
 
 /** شناسایی دسته‌ای نام فایل‌ها با کاتالوگ آفلاین (فقط‌خواندنی). */

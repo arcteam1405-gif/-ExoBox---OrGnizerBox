@@ -4,8 +4,12 @@ import {
   CheckCircle2,
   CircleHelp,
   Copy,
+  Database,
   FolderOpen,
   FolderPlus,
+  LayoutDashboard,
+  Layers,
+  ListVideo,
   Loader2,
   PlayCircle,
   RefreshCw,
@@ -16,30 +20,55 @@ import {
   X,
 } from 'lucide-react';
 import {
+  cancelOrganizerScan,
   enqueueTransferJob,
+  getOrganizerCatalogInfo,
   getStorageOverview,
-  identifyMediaInCatalog,
   identifyOrganizerBatch,
   inspectPaths,
+  listTransferJobs,
+  listenOrganizerScanProgress,
+  loadOrganizerState,
   revealPath,
+  saveOrganizerState,
   scanOrganizerSources,
   startTransferQueue,
   upsertLibraryItem,
   type StorageOverview,
+  type TransferJobView,
 } from '../lib/desktop/api';
 import { pickDirectory } from '../lib/desktop/media';
-import { toDisplayError } from '../lib/desktop/tauri';
+import { listenDesktopEvent, toDisplayError } from '../lib/desktop/tauri';
 import type {
-  OrganizerIdentifyCandidate,
-  OrganizerIdentifyResult,
-  OrganizerIdentifiedTitle,
+  OrganizerCatalogInfo,
   OrganizerScanResult,
-  OrganizerScannedFile,
 } from '../lib/desktop/types';
 import type { MediaItem, RoutingPlan, StorageDrive } from '../types/media';
 import { computeRoutingPlan } from '../utils/driveOrganizer';
+import { CatalogPoster } from './organizer/CatalogPoster';
+import { CatalogDetailPanel } from './organizer/CatalogDetailPanel';
+import {
+  AUDIO_LABELS,
+  MATCH_METHOD_LABELS,
+  SEARCH_SECTIONS,
+  STATUS_LABELS,
+  STATUS_TONES,
+  analyzeVersions,
+  buildMediaItem,
+  humanBytes,
+  mediaIdForPath,
+  normalizePath,
+  parseTech,
+  resolveEntry,
+  titleIsInLibrary,
+  type Classification,
+  type Decision,
+  type Entry,
+  type OrganizerRawEntry,
+  type OrganizerSection,
+} from './organizer/model';
 
-export type OrganizerSection = 'scan' | 'review' | 'preview';
+export type { OrganizerSection } from './organizer/model';
 
 interface OrganizerWorkspaceProps {
   section: OrganizerSection;
@@ -50,209 +79,68 @@ interface OrganizerWorkspaceProps {
   onOpenQueue: () => void;
 }
 
-type Classification =
-  | 'identified'
-  | 'multiple_matches'
-  | 'unknown'
-  | 'needs_review'
-  | 'technical_error'
-  | 'already_organized';
-
-interface Decision {
-  action: 'confirm' | 'reject' | 'ignore';
-  title?: OrganizerIdentifiedTitle;
-  at: number;
-}
-
-interface Entry {
-  file: OrganizerScannedFile;
-  status: Classification;
-  result: OrganizerIdentifyResult | null;
-  error: string | null;
-  decision: Decision | null;
-  chosen: OrganizerIdentifiedTitle | null;
-  queuedJobId: string | null;
-  queueError: string | null;
-}
-
-const SOURCES_KEY = 'exobox_organizer_sources_v1';
-const DECISIONS_KEY = 'exobox_organizer_decisions_v1';
+const LOCAL_STATE_KEY = 'exobox_organizer_state_v1';
 const CHUNK_SIZE = 40;
-const STATUS_LABELS: Record<Classification, string> = {
-  identified: 'شناسایی‌شده',
-  multiple_matches: 'چند تطبیق',
-  unknown: 'نامشخص',
-  needs_review: 'نیازمند بازبینی',
-  technical_error: 'خطای فنی',
-  already_organized: 'مرتب‌شده',
-};
-const STATUS_TONES: Record<Classification, string> = {
-  identified: 'exo-badge-success',
-  multiple_matches: 'exo-badge-warning',
-  unknown: 'exo-badge',
-  needs_review: 'exo-badge-warning',
-  technical_error: 'exo-badge-danger',
-  already_organized: 'exo-badge-accent',
+
+const JOB_STATE_LABELS: Record<string, string> = {
+  queued: 'منتظر',
+  delayed: 'منتظر',
+  running: 'در حال اجرا',
+  finalizing: 'در حال نهایی‌سازی',
+  paused: 'متوقف',
+  completed: 'موفق',
+  failed: 'ناموفق',
+  cancelled: 'لغوشده',
+  skipped: 'نادیده‌گرفته',
+  interrupted: 'نیازمند بررسی',
+  recovered: 'نیازمند بررسی',
 };
 
-function normalizePath(value: string): string {
-  return value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+const JOB_STATE_TONES: Record<string, string> = {
+  queued: 'exo-badge',
+  delayed: 'exo-badge',
+  running: 'exo-badge-accent',
+  finalizing: 'exo-badge-accent',
+  paused: 'exo-badge-warning',
+  completed: 'exo-badge-success',
+  failed: 'exo-badge-danger',
+  cancelled: 'exo-badge',
+  skipped: 'exo-badge',
+  interrupted: 'exo-badge-warning',
+  recovered: 'exo-badge-warning',
+};
+
+function strList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
 }
 
-function humanBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '۰';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(value >= 100 || unit === 0 ? 0 : 1)} ${units[unit]}`;
-}
-
-function hashPath(value: string): string {
-  let hash = 2166136261;
-  const normalized = normalizePath(value);
-  for (let i = 0; i < normalized.length; i += 1) {
-    hash ^= normalized.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}
-
-function loadSources(): { roots: string[]; excludes: string[] } {
+function readLocalState(): Record<string, unknown> | null {
   try {
-    const raw = localStorage.getItem(SOURCES_KEY);
+    const raw = localStorage.getItem(LOCAL_STATE_KEY);
     const parsed = raw ? JSON.parse(raw) : null;
-    const roots = Array.isArray(parsed?.roots)
-      ? parsed.roots.filter((value: unknown): value is string => typeof value === 'string')
-      : [];
-    const excludes = Array.isArray(parsed?.excludes)
-      ? parsed.excludes.filter((value: unknown): value is string => typeof value === 'string')
-      : [];
-    return { roots, excludes };
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
   } catch {
-    return { roots: [], excludes: [] };
+    return null;
   }
 }
 
-function loadDecisions(): Record<string, Decision> {
-  try {
-    const raw = localStorage.getItem(DECISIONS_KEY);
-    const parsed = raw ? JSON.parse(raw) : null;
-    if (parsed && typeof parsed === 'object') return parsed as Record<string, Decision>;
-  } catch {
-    // ignore broken storage
+function sectionIcon(id: OrganizerSection) {
+  switch (id) {
+    case 'dashboard':
+      return LayoutDashboard;
+    case 'scan':
+      return ScanSearch;
+    case 'review':
+      return CircleHelp;
+    case 'versions':
+      return Layers;
+    case 'preview':
+      return PlayCircle;
+    default:
+      return ListVideo;
   }
-  return {};
-}
-
-function saveDecisions(decisions: Record<string, Decision>): void {
-  try {
-    localStorage.setItem(DECISIONS_KEY, JSON.stringify(decisions));
-  } catch {
-    // ignore quota errors
-  }
-}
-
-function isAlreadyOrganized(file: OrganizerScannedFile, library: MediaItem[]): boolean {
-  const target = normalizePath(file.path);
-  return library.some((item) => {
-    if (item.organizationStatus !== 'moved') return false;
-    const candidates = [item.mediaFiles?.primaryFilePath, item.sourcePath, item.targetFolderPath];
-    return candidates.some((value) => value && normalizePath(value) === target);
-  });
-}
-
-function resolveEntry(
-  file: OrganizerScannedFile,
-  result: OrganizerIdentifyResult | null,
-  error: string | null,
-  decision: Decision | null,
-  library: MediaItem[]
-): { status: Classification; chosen: OrganizerIdentifiedTitle | null } {
-  if (decision?.action === 'confirm' && decision.title) {
-    return { status: 'identified', chosen: decision.title };
-  }
-  if (error) return { status: 'technical_error', chosen: null };
-  if (isAlreadyOrganized(file, library)) return { status: 'already_organized', chosen: null };
-  if (!result) return { status: 'technical_error', chosen: null };
-  if (result.state === 'matched' && result.title) {
-    return { status: 'identified', chosen: result.title };
-  }
-  if (result.state === 'needs_review') {
-    return {
-      status: result.candidates.length > 1 ? 'multiple_matches' : 'needs_review',
-      chosen: null,
-    };
-  }
-  if (result.state === 'unmatched') return { status: 'unknown', chosen: null };
-  return { status: 'technical_error', chosen: null };
-}
-
-function candidateTitle(candidate: OrganizerIdentifyCandidate): OrganizerIdentifiedTitle {
-  return {
-    id: candidate.titleId,
-    kind: candidate.kind,
-    titleFa: candidate.titleFa,
-    titleEn: candidate.titleEn,
-    aka: [],
-    year: candidate.year,
-    imdbId: null,
-    tmdbId: null,
-    genres: [],
-    countries: [],
-    imdbRating: null,
-    synopsisShort: '',
-    posterPath: null,
-    hasDub: false,
-    hasHardsub: false,
-    hasSub: false,
-    latestSeason: null,
-    latestEpisode: null,
-    seasons: [],
-  };
-}
-
-function buildMediaItem(entry: Entry, driveId: string | null, order: number): MediaItem | null {
-  const title = entry.chosen;
-  if (!title) return null;
-  const isSeries = title.kind === 'series';
-  return {
-    id: `org-${hashPath(entry.file.path)}`,
-    mediaType: isSeries ? 'series' : 'movie',
-    title: title.titleFa || title.titleEn || entry.file.fileName,
-    originalTitle: title.titleEn || title.titleFa || undefined,
-    year: title.year ?? null,
-    rating: title.imdbRating ?? 0,
-    director: '',
-    cast: [],
-    genres: title.genres,
-    countries: title.countries,
-    overview: title.synopsisShort || '',
-    posterUrl: '',
-    trailerUrl: '',
-    folderName: entry.file.fileName,
-    mediaFiles: {
-      primaryFileName: entry.file.fileName,
-      totalSizeBytes: entry.file.sizeBytes,
-      format: entry.file.fileName.split('.').pop()?.toLowerCase(),
-      sourcePathHint: entry.file.path,
-      posterPath: title.posterPath || undefined,
-    },
-    sourcePath: entry.file.path,
-    driveId,
-    organizationStatus: 'ready',
-    customOrder: order,
-    createdAt: Date.now(),
-  };
-}
-
-function dirNameOf(path: string): string {
-  const normalized = path.replace(/\\/g, '/');
-  const index = normalized.lastIndexOf('/');
-  return index > 0 ? normalized.slice(0, index) : normalized;
 }
 
 export function OrganizerWorkspace({
@@ -263,19 +151,20 @@ export function OrganizerWorkspace({
   onAddLibraryItems,
   onOpenQueue,
 }: OrganizerWorkspaceProps) {
-  const initialSources = useMemo(loadSources, []);
-  const [roots, setRoots] = useState<string[]>(initialSources.roots);
-  const [excludes, setExcludes] = useState<string[]>(initialSources.excludes);
-  const [entries, setEntries] = useState<Entry[]>([]);
+  const [hydrated, setHydrated] = useState(false);
+  const [roots, setRoots] = useState<string[]>([]);
+  const [excludes, setExcludes] = useState<string[]>([]);
+  const [rawEntries, setRawEntries] = useState<OrganizerRawEntry[]>([]);
   const [scanning, setScanning] = useState(false);
-  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const [scanProgress, setScanProgress] = useState(0);
+  const [identifyProgress, setIdentifyProgress] = useState({ done: 0, total: 0 });
   const [scanInfo, setScanInfo] = useState<OrganizerScanResult | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [catalogInfo, setCatalogInfo] = useState<OrganizerCatalogInfo | null>(null);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | Classification>('all');
-  const [manualQueries, setManualQueries] = useState<Record<string, string>>({});
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [busyPath, setBusyPath] = useState<string | null>(null);
-  const [expandedPath, setExpandedPath] = useState<string | null>(null);
   const [selectedDriveId, setSelectedDriveId] = useState('');
   const [deleteSource, setDeleteSource] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -284,19 +173,110 @@ export function OrganizerWorkspace({
   const [overview, setOverview] = useState<StorageOverview | null>(null);
   const [destStatus, setDestStatus] = useState<Record<string, boolean>>({});
   const [checkingDest, setCheckingDest] = useState(false);
+  const [jobs, setJobs] = useState<TransferJobView[]>([]);
 
   const cancelRef = useRef(false);
-  const decisionsRef = useRef<Record<string, Decision>>(loadDecisions());
+  const decisionsRef = useRef<Record<string, Decision>>({});
   const libraryRef = useRef(library);
   libraryRef.current = library;
+  const refreshedCatalogRef = useRef(false);
 
+  // Load saved decisions / manual overrides / last scan from the backend file.
   useEffect(() => {
+    let alive = true;
+    void (async () => {
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        const raw = await loadOrganizerState();
+        if (raw && raw.trim() !== '{}' && raw.trim() !== '') {
+          const value = JSON.parse(raw);
+          if (value && typeof value === 'object') parsed = value as Record<string, unknown>;
+        }
+      } catch {
+        parsed = null;
+      }
+      if (!parsed) parsed = readLocalState();
+      if (!alive) return;
+      if (parsed) {
+        if (Array.isArray(parsed.roots)) setRoots(strList(parsed.roots));
+        if (Array.isArray(parsed.excludes)) setExcludes(strList(parsed.excludes));
+        if (parsed.decisions && typeof parsed.decisions === 'object') {
+          decisionsRef.current = parsed.decisions as Record<string, Decision>;
+        }
+        if (Array.isArray(parsed.entries)) {
+          const restored: OrganizerRawEntry[] = [];
+          for (const item of parsed.entries as Array<Record<string, unknown>>) {
+            const file = item?.file as OrganizerRawEntry['file'] | undefined;
+            if (!file || typeof file.path !== 'string' || typeof file.fileName !== 'string') continue;
+            restored.push({
+              file: {
+                path: file.path,
+                fileName: file.fileName,
+                root: typeof file.root === 'string' ? file.root : '',
+                relativePath: typeof file.relativePath === 'string' ? file.relativePath : '',
+                sizeBytes: typeof file.sizeBytes === 'number' ? file.sizeBytes : 0,
+                modifiedMs: typeof file.modifiedMs === 'number' ? file.modifiedMs : null,
+              },
+              result: (item.result as OrganizerRawEntry['result']) ?? null,
+              error: typeof item.error === 'string' ? item.error : null,
+              decision: decisionsRef.current[normalizePath(file.path)] ?? null,
+              queuedJobId: typeof item.queuedJobId === 'string' ? item.queuedJobId : null,
+              queueError: typeof item.queueError === 'string' ? item.queueError : null,
+            });
+          }
+          setRawEntries(restored);
+        }
+      }
+      setHydrated(true);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Persist state (decisions stay across restarts and are never overwritten by a new scan).
+  useEffect(() => {
+    if (!hydrated) return;
+    const payload = JSON.stringify({
+      version: 1,
+      roots,
+      excludes,
+      decisions: decisionsRef.current,
+      entries: rawEntries.map((entry) => ({
+        file: entry.file,
+        result: entry.result,
+        error: entry.error,
+        queuedJobId: entry.queuedJobId,
+        queueError: entry.queueError,
+      })),
+    });
     try {
-      localStorage.setItem(SOURCES_KEY, JSON.stringify({ roots, excludes }));
+      localStorage.setItem(LOCAL_STATE_KEY, payload);
     } catch {
       // ignore quota errors
     }
-  }, [roots, excludes]);
+    const timer = window.setTimeout(() => {
+      void saveOrganizerState(payload).catch(() => undefined);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, roots, excludes, rawEntries]);
+
+  const refreshCatalogInfo = useCallback(() => {
+    void getOrganizerCatalogInfo()
+      .then((info) => setCatalogInfo(info))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    refreshCatalogInfo();
+  }, [refreshCatalogInfo]);
+
+  useEffect(() => {
+    if (section === 'dashboard' && !refreshedCatalogRef.current) {
+      refreshedCatalogRef.current = true;
+      refreshCatalogInfo();
+    }
+  }, [section, refreshCatalogInfo]);
 
   const refreshOverview = useCallback(() => {
     void getStorageOverview()
@@ -304,52 +284,88 @@ export function OrganizerWorkspace({
       .catch(() => setOverview(null));
   }, []);
 
+  const refreshJobs = useCallback(() => {
+    void listTransferJobs()
+      .then((rows) => setJobs(rows))
+      .catch(() => undefined);
+  }, []);
+
   useEffect(() => {
-    if (section === 'preview') refreshOverview();
-  }, [section, refreshOverview]);
+    if (section === 'preview' || section === 'report') refreshOverview();
+    if (section === 'report') refreshJobs();
+  }, [section, refreshOverview, refreshJobs]);
 
-  const updateDecision = (entryPath: string, decision: Decision) => {
-    decisionsRef.current[normalizePath(entryPath)] = decision;
-    saveDecisions(decisionsRef.current);
-    setEntries((prev) =>
-      prev.map((entry) =>
-        entry.file.path === entryPath
-          ? {
-              ...entry,
-              decision,
-              ...resolveEntry(entry.file, entry.result, entry.error, decision, libraryRef.current),
-            }
-          : entry
-      )
-    );
-  };
+  // Real scan progress from Rust.
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    void listenOrganizerScanProgress((progress) => {
+      if (typeof progress.scanned === 'number') setScanProgress(progress.scanned);
+    })
+      .then((unlisten) => {
+        stop = unlisten;
+      })
+      .catch(() => undefined);
+    return () => stop?.();
+  }, []);
 
-  const clearDecision = (entryPath: string) => {
-    delete decisionsRef.current[normalizePath(entryPath)];
-    saveDecisions(decisionsRef.current);
-    setEntries((prev) =>
-      prev.map((entry) =>
-        entry.file.path === entryPath
-          ? {
-              ...entry,
-              decision: null,
-              ...resolveEntry(entry.file, entry.result, entry.error, null, libraryRef.current),
-            }
-          : entry
-      )
+  // Live transfer queue updates for the report page.
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    void listenDesktopEvent<{ job: TransferJobView }>('transfer-queue', (payload) => {
+      const job = payload?.job;
+      if (!job) return;
+      setJobs((prev) => {
+        const index = prev.findIndex((item) => item.id === job.id);
+        if (index === -1) return [job, ...prev];
+        const next = [...prev];
+        next[index] = job;
+        return next;
+      });
+    })
+      .then((unlisten) => {
+        stop = unlisten;
+      })
+      .catch(() => undefined);
+    return () => stop?.();
+  }, []);
+
+  const entries = useMemo<Entry[]>(
+    () =>
+      rawEntries.map((raw) => {
+        const resolved = resolveEntry(raw, library);
+        return { ...raw, ...resolved };
+      }),
+    [rawEntries, library]
+  );
+
+  const selectedEntry = useMemo(
+    () => entries.find((entry) => entry.file.path === selectedPath) ?? null,
+    [entries, selectedPath]
+  );
+
+  const updateDecision = useCallback((entryPath: string, decision: Decision | null) => {
+    const key = normalizePath(entryPath);
+    if (decision) decisionsRef.current[key] = decision;
+    else delete decisionsRef.current[key];
+    setRawEntries((prev) =>
+      prev.map((entry) => (entry.file.path === entryPath ? { ...entry, decision } : entry))
     );
-  };
+  }, []);
 
   const addRoot = async () => {
     const picked = await pickDirectory('انتخاب پوشه منبع برای اسکن');
     if (!picked) return;
-    setRoots((prev) => (prev.some((p) => normalizePath(p) === normalizePath(picked)) ? prev : [...prev, picked]));
+    setRoots((prev) =>
+      prev.some((p) => normalizePath(p) === normalizePath(picked)) ? prev : [...prev, picked]
+    );
   };
 
   const addExclude = async () => {
     const picked = await pickDirectory('انتخاب پوشه استثنا');
     if (!picked) return;
-    setExcludes((prev) => (prev.some((p) => normalizePath(p) === normalizePath(picked)) ? prev : [...prev, picked]));
+    setExcludes((prev) =>
+      prev.some((p) => normalizePath(p) === normalizePath(picked)) ? prev : [...prev, picked]
+    );
   };
 
   const handleScan = async () => {
@@ -361,59 +377,54 @@ export function OrganizerWorkspace({
     cancelRef.current = false;
     setNotice(null);
     setExecResult(null);
-    setEntries([]);
     setScanInfo(null);
-    setProgress({ done: 0, total: 0 });
+    setScanProgress(0);
+    setIdentifyProgress({ done: 0, total: 0 });
     try {
       const scan = await scanOrganizerSources(roots, excludes);
       setScanInfo(scan);
-      const base: Entry[] = scan.files.map((file) => ({
+      const base: OrganizerRawEntry[] = scan.files.map((file) => ({
         file,
-        status: 'technical_error',
         result: null,
         error: null,
         decision: decisionsRef.current[normalizePath(file.path)] ?? null,
-        chosen: null,
         queuedJobId: null,
         queueError: null,
       }));
-      setEntries(base);
-      setProgress({ done: 0, total: base.length });
+      setRawEntries(base);
+      setIdentifyProgress({ done: 0, total: base.length });
       if (base.length === 0) {
-        setNotice(scan.errors[0] || 'فایل ویدیویی در مسیرهای انتخاب‌شده پیدا نشد.');
+        setNotice(
+          scan.errors[0] ||
+            (scan.cancelled ? 'اسکن متوقف شد؛ هیچ فایلی ثبت نشد.' : 'فایل ویدیویی در مسیرهای انتخاب‌شده پیدا نشد.')
+        );
         return;
       }
       let catalogMessage = '';
       for (let offset = 0; offset < scan.files.length; offset += CHUNK_SIZE) {
-        if (cancelRef.current) break;
+        if (cancelRef.current || scan.cancelled) break;
         const chunk = scan.files.slice(offset, offset + CHUNK_SIZE);
         const outcome = await identifyOrganizerBatch(
           chunk.map((file) => ({ path: file.path, fileName: file.fileName }))
         );
         catalogMessage = outcome.catalogAvailable ? '' : outcome.message;
         const byPath = new Map(outcome.items.map((item) => [item.path, item]));
-        setEntries((prev) =>
+        setRawEntries((prev) =>
           prev.map((entry) => {
             const found = byPath.get(entry.file.path);
             if (!found) return entry;
-            return {
-              ...entry,
-              result: found.result,
-              error: found.error,
-              ...resolveEntry(
-                entry.file,
-                found.result,
-                found.error,
-                entry.decision,
-                libraryRef.current
-              ),
-            };
+            return { ...entry, result: found.result, error: found.error };
           })
         );
-        setProgress({ done: Math.min(offset + CHUNK_SIZE, scan.files.length), total: scan.files.length });
+        setIdentifyProgress({
+          done: Math.min(offset + CHUNK_SIZE, scan.files.length),
+          total: scan.files.length,
+        });
       }
       if (catalogMessage) setNotice(catalogMessage);
-      if (cancelRef.current) setNotice('شناسایی متوقف شد؛ موارد انجام‌شده حفظ شدند.');
+      if (cancelRef.current || scan.cancelled) {
+        setNotice('شناسایی متوقف شد؛ موارد انجام‌شده حفظ شدند. برای ادامه همان پوشه‌ها را دوباره اسکن کنید.');
+      }
     } catch (error) {
       setNotice(toDisplayError(error, 'اسکن پوشه‌ها ناموفق بود.'));
     } finally {
@@ -421,22 +432,9 @@ export function OrganizerWorkspace({
     }
   };
 
-  const confirmCandidate = async (entryPath: string, candidate: OrganizerIdentifyCandidate) => {
-    setBusyPath(entryPath);
-    let title = candidateTitle(candidate);
-    try {
-      const full = await identifyMediaInCatalog({
-        title: candidate.titleEn || candidate.titleFa,
-        year: candidate.year,
-        kind: candidate.kind,
-      });
-      if (full?.title && full.title.id === candidate.titleId) title = full.title;
-    } catch {
-      // keep candidate fallback
-    } finally {
-      setBusyPath(null);
-    }
-    updateDecision(entryPath, { action: 'confirm', title, at: Date.now() });
+  const handleCancelScan = () => {
+    cancelRef.current = true;
+    void cancelOrganizerScan().catch(() => undefined);
   };
 
   const retryEntry = async (entry: Entry) => {
@@ -446,17 +444,12 @@ export function OrganizerWorkspace({
         { path: entry.file.path, fileName: entry.file.fileName },
       ]);
       const found = outcome.items[0];
-      setEntries((prev) =>
+      setRawEntries((prev) =>
         prev.map((item) => {
           if (item.file.path !== entry.file.path) return item;
           const result = found?.result ?? item.result;
           const error = found?.error ?? (found?.result ? null : item.error);
-          return {
-            ...item,
-            result,
-            error,
-            ...resolveEntry(item.file, result, error, item.decision, libraryRef.current),
-          };
+          return { ...item, result, error };
         })
       );
       if (!outcome.catalogAvailable && outcome.message) setNotice(outcome.message);
@@ -467,76 +460,78 @@ export function OrganizerWorkspace({
     }
   };
 
-  const manualSearch = async (entry: Entry) => {
-    const text = (manualQueries[entry.file.path] || '').trim();
-    if (!text) return;
-    setBusyPath(entry.file.path);
-    try {
-      const result = await identifyMediaInCatalog({ rawName: entry.file.fileName, title: text });
-      if (!result) return;
-      setEntries((prev) =>
-        prev.map((item) => {
-          if (item.file.path !== entry.file.path) return item;
-          const decision = item.decision?.action === 'confirm' ? null : item.decision;
-          if (item.decision?.action === 'confirm') {
-            delete decisionsRef.current[normalizePath(item.file.path)];
-            saveDecisions(decisionsRef.current);
-          }
-          return {
-            ...item,
-            result,
-            error: null,
-            decision,
-            ...resolveEntry(item.file, result, null, decision, libraryRef.current),
-          };
-        })
-      );
-    } catch (error) {
-      setNotice(toDisplayError(error, 'جستجوی دستی ناموفق بود.'));
-    } finally {
-      setBusyPath(null);
-    }
-  };
-
   const counts = useMemo(() => {
     const base: Record<Classification, number> = {
       identified: 0,
       multiple_matches: 0,
-      unknown: 0,
       needs_review: 0,
+      unknown: 0,
+      pending: 0,
       technical_error: 0,
       already_organized: 0,
+      ignored: 0,
     };
     for (const entry of entries) base[entry.status] += 1;
     return base;
   }, [entries]);
 
-  const filteredEntries = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return entries.filter((entry) => {
-      if (statusFilter !== 'all' && entry.status !== statusFilter) return false;
-      if (q && !entry.file.fileName.toLowerCase().includes(q) && !entry.file.path.toLowerCase().includes(q)) {
-        return false;
-      }
-      return true;
-    });
-  }, [entries, query, statusFilter]);
-
-  const reviewEntries = useMemo(
-    () =>
-      entries.filter(
-        (entry) =>
-          entry.decision?.action !== 'ignore' &&
-          entry.decision?.action !== 'confirm' &&
-          ['multiple_matches', 'needs_review', 'unknown', 'technical_error'].includes(entry.status)
-      ),
-    [entries]
-  );
-
   const identifiedEntries = useMemo(
     () => entries.filter((entry) => entry.status === 'identified' && entry.chosen),
     [entries]
   );
+
+  const stats = useMemo(() => {
+    const movieIds = new Set<string>();
+    const seriesIds = new Set<string>();
+    let episodes = 0;
+    for (const entry of identifiedEntries) {
+      const chosen = entry.chosen;
+      if (!chosen) continue;
+      if (chosen.kind === 'series') {
+        seriesIds.add(chosen.id);
+        const tech = parseTech(entry.file.fileName, entry.result);
+        if (tech.episode !== null) episodes += 1;
+      } else {
+        movieIds.add(chosen.id);
+      }
+    }
+    return {
+      scanned: entries.length,
+      movies: movieIds.size,
+      series: seriesIds.size,
+      episodes,
+      unmatched: counts.unknown,
+      needsReview: counts.needs_review + counts.multiple_matches + counts.technical_error,
+      ready: identifiedEntries.filter((entry) => !entry.queuedJobId).length,
+      duplicateCount: analyzeVersions(entries).duplicateCount,
+    };
+  }, [entries, identifiedEntries, counts]);
+
+  const versionData = useMemo(() => analyzeVersions(entries), [entries]);
+
+  const openReview = (filter: 'all' | Classification) => {
+    setStatusFilter(filter);
+    onSectionChange('review');
+  };
+
+  const listEntries = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return entries.filter((entry) => {
+      if (statusFilter !== 'all' && entry.status !== statusFilter) return false;
+      if (statusFilter === 'all' && entry.status === 'ignored') return false;
+      if (!q) return true;
+      const haystack = [
+        entry.file.fileName,
+        entry.file.path,
+        entry.chosen?.titleFa ?? '',
+        entry.chosen?.titleEn ?? '',
+        entry.result?.parsedTitle ?? '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [entries, query, statusFilter]);
 
   const previewRows = useMemo(() => {
     return identifiedEntries
@@ -546,7 +541,9 @@ export function OrganizerWorkspace({
         const plan = computeRoutingPlan(item, drives);
         const separator = plan.fullDisplayPath.includes('\\') ? '\\' : '/';
         const destinationFolder = plan.fullDisplayPath;
-        const destinationFile = destinationFolder ? `${destinationFolder.replace(/[\\/]+$/, '')}${separator}${entry.file.fileName}` : '';
+        const destinationFile = destinationFolder
+          ? `${destinationFolder.replace(/[\\/]+$/, '')}${separator}${entry.file.fileName}`
+          : '';
         return { entry, item, plan, destinationFile };
       })
       .filter((row): row is NonNullable<typeof row> => row !== null);
@@ -554,18 +551,14 @@ export function OrganizerWorkspace({
 
   const pendingRows = previewRows.filter((row) => !row.entry.queuedJobId);
   const totalPendingBytes = pendingRows.reduce((sum, row) => sum + row.entry.file.sizeBytes, 0);
-  const reviewCount = entries.filter(
-    (entry) =>
-      ['multiple_matches', 'needs_review', 'technical_error'].includes(entry.status) &&
-      entry.decision?.action !== 'ignore' &&
-      entry.decision?.action !== 'confirm'
-  ).length;
 
   const checkDestinations = async () => {
     if (previewRows.length === 0) return;
     setCheckingDest(true);
     try {
-      const folders = Array.from(new Set(previewRows.map((row) => row.plan.fullDisplayPath).filter(Boolean)));
+      const folders = Array.from(
+        new Set(previewRows.map((row) => row.plan.fullDisplayPath).filter(Boolean))
+      );
       const statuses = await inspectPaths(folders);
       const next: Record<string, boolean> = {};
       for (const status of statuses) next[status.path] = Boolean(status.exists);
@@ -609,7 +602,7 @@ export function OrganizerWorkspace({
       for (const row of pendingRows) {
         const drive = row.plan.drive;
         if (!drive) {
-          setEntries((prev) =>
+          setRawEntries((prev) =>
             prev.map((entry) =>
               entry.file.path === row.entry.file.path
                 ? { ...entry, queueError: row.plan.reason || 'هارد مقصد مشخص نیست.' }
@@ -634,7 +627,7 @@ export function OrganizerWorkspace({
             sourcePath: row.entry.file.path,
             priority: 0,
           });
-          setEntries((prev) =>
+          setRawEntries((prev) =>
             prev.map((entry) =>
               entry.file.path === row.entry.file.path
                 ? { ...entry, queuedJobId: job.id, queueError: null }
@@ -645,7 +638,7 @@ export function OrganizerWorkspace({
           ok += 1;
         } catch (error) {
           const message = toDisplayError(error, 'افزودن به صف انتقال ناموفق بود.');
-          setEntries((prev) =>
+          setRawEntries((prev) =>
             prev.map((entry) =>
               entry.file.path === row.entry.file.path
                 ? { ...entry, queueError: message }
@@ -658,6 +651,7 @@ export function OrganizerWorkspace({
       if (ok > 0) {
         await startTransferQueue();
         onAddLibraryItems(addedItems);
+        refreshJobs();
       }
     } catch (error) {
       setNotice(toDisplayError(error, 'اجرای سازمان‌دهی ناموفق بود.'));
@@ -667,31 +661,939 @@ export function OrganizerWorkspace({
     }
   };
 
-  const sections: Array<{ id: OrganizerSection; label: string; count: number; icon: typeof ScanSearch }> = [
-    { id: 'scan', label: 'اسکن و شناسایی', count: entries.length, icon: ScanSearch },
-    { id: 'review', label: 'بازبینی تطبیق‌ها', count: reviewCount, icon: CircleHelp },
-    { id: 'preview', label: 'پیش‌نمایش و اجرا', count: pendingRows.length, icon: PlayCircle },
-  ];
+  const reportRows = useMemo(() => {
+    const byMedia = new Map(jobs.map((job) => [job.mediaId, job]));
+    const rows: Array<{
+      key: string;
+      fileName: string;
+      title: string;
+      job: TransferJobView | null;
+      entry: Entry | null;
+    }> = [];
+    const seen = new Set<string>();
+    for (const entry of entries) {
+      if (!entry.queuedJobId) continue;
+      const mediaId = mediaIdForPath(entry.file.path);
+      const job = byMedia.get(mediaId) ?? null;
+      seen.add(mediaId);
+      rows.push({
+        key: entry.file.path,
+        fileName: entry.file.fileName,
+        title: entry.chosen?.titleFa || entry.chosen?.titleEn || job?.title || entry.file.fileName,
+        job,
+        entry,
+      });
+    }
+    for (const job of jobs) {
+      if (!job.mediaId.startsWith('org-') || seen.has(job.mediaId)) continue;
+      rows.push({
+        key: job.id,
+        fileName: job.sourcePath
+          ? job.sourcePath.split(/[\\/]/).pop() || job.sourcePath
+          : '—',
+        title: job.title,
+        job,
+        entry: null,
+      });
+    }
+    return rows;
+  }, [jobs, entries]);
+
+  const reportSummary = useMemo(() => {
+    const summary = { queued: 0, running: 0, paused: 0, success: 0, failed: 0, review: 0 };
+    for (const row of reportRows) {
+      const state = row.job?.state ?? 'queued';
+      if (state === 'queued' || state === 'delayed') summary.queued += 1;
+      else if (state === 'running' || state === 'finalizing') summary.running += 1;
+      else if (state === 'paused') summary.paused += 1;
+      else if (state === 'completed') summary.success += 1;
+      else if (state === 'failed' || state === 'cancelled') summary.failed += 1;
+      else summary.review += 1;
+    }
+    return summary;
+  }, [reportRows]);
+
+  const tabCounts: Record<OrganizerSection, number> = {
+    dashboard: stats.ready,
+    scan: entries.length,
+    review: stats.needsReview + stats.unmatched,
+    versions: versionData.groups.length,
+    preview: pendingRows.length,
+    report: reportRows.length,
+  };
+
+  const catalogReady = Boolean(catalogInfo?.exists && catalogInfo.titles > 0);
+
+  // -------------------------------------------------------------------------
+  // Sections
+  // -------------------------------------------------------------------------
+
+  const renderDashboard = () => {
+    const cards: Array<{
+      label: string;
+      value: number;
+      hint: string;
+      icon: typeof ScanSearch;
+      onClick: () => void;
+      tone?: string;
+    }> = [
+      {
+        label: 'فایل‌های اسکن‌شده',
+        value: stats.scanned,
+        hint: 'ویدیوهای قابل بررسی در آخرین اسکن',
+        icon: ScanSearch,
+        onClick: () => onSectionChange('scan'),
+      },
+      {
+        label: 'فیلم‌های شناسایی‌شده',
+        value: stats.movies,
+        hint: 'عنوان فیلم یکتا از کاتالوگ',
+        icon: Database,
+        onClick: () => openReview('identified'),
+      },
+      {
+        label: 'سریال‌های شناسایی‌شده',
+        value: stats.series,
+        hint: 'عنوان سریال یکتا از کاتالوگ',
+        icon: Layers,
+        onClick: () => openReview('identified'),
+      },
+      {
+        label: 'قسمت‌های شناسایی‌شده',
+        value: stats.episodes,
+        hint: 'قسمت‌های سریال دارای فصل و شماره قسمت',
+        icon: ListVideo,
+        onClick: () => openReview('identified'),
+      },
+      {
+        label: 'نسخه‌های تکراری',
+        value: stats.duplicateCount,
+        hint: 'کیفیت و زبان یکسان برای یک قسمت؛ هیچ‌کدام حذف نمی‌شود',
+        icon: Copy,
+        onClick: () => onSectionChange('versions'),
+      },
+      {
+        label: 'بدون تطبیق',
+        value: stats.unmatched,
+        hint: 'در کاتالوگ آفلاین پیدا نشد',
+        icon: CircleHelp,
+        onClick: () => openReview('unknown'),
+      },
+      {
+        label: 'نیازمند بررسی',
+        value: stats.needsReview,
+        hint: 'تطبیق قطعی نیست یا خطای فنی دارد',
+        icon: AlertTriangle,
+        onClick: () => openReview('needs_review'),
+        tone: stats.needsReview > 0 ? 'var(--warning)' : undefined,
+      },
+      {
+        label: 'آماده سازمان‌دهی',
+        value: stats.ready,
+        hint: 'شناسایی‌شده و هنوز به صف نرفته',
+        icon: PlayCircle,
+        onClick: () => onSectionChange('preview'),
+        tone: stats.ready > 0 ? 'var(--accent)' : undefined,
+      },
+    ];
+
+    return (
+      <div className="space-y-4">
+        <div className="exo-surface p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Database className="h-4 w-4" style={{ color: 'var(--accent)' }} />
+              <h2 className="text-[13.5px] font-semibold">کاتالوگ محلی آفلاین</h2>
+              {catalogReady ? (
+                <span className="exo-badge exo-badge-success">متصل</span>
+              ) : (
+                <span className="exo-badge exo-badge-warning">در دسترس نیست</span>
+              )}
+            </div>
+            <button type="button" className="exo-btn" onClick={refreshCatalogInfo}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              بررسی دوباره
+            </button>
+          </div>
+          {catalogInfo ? (
+            <>
+              <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1.5 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                <span>عنوان: <strong className="font-mono-num">{catalogInfo.titles.toLocaleString('fa-IR')}</strong></span>
+                <span>فیلم: <strong className="font-mono-num">{catalogInfo.movies.toLocaleString('fa-IR')}</strong></span>
+                <span>سریال: <strong className="font-mono-num">{catalogInfo.series.toLocaleString('fa-IR')}</strong></span>
+                <span>پوستر: <strong className="font-mono-num">{catalogInfo.posters.toLocaleString('fa-IR')}</strong></span>
+                <span>عنوان با پوستر: <strong className="font-mono-num">{catalogInfo.titlesWithPoster.toLocaleString('fa-IR')}</strong></span>
+                <span>لینک فصل/قسمت: <strong className="font-mono-num">{catalogInfo.links.toLocaleString('fa-IR')}</strong></span>
+                <span>نسخه ثبت‌شده: <strong className="font-mono-num">{catalogInfo.versions.toLocaleString('fa-IR')}</strong></span>
+                <span>جستجوی متنی FTS: {catalogInfo.ftsAvailable ? 'فعال' : 'غیرفعال'}</span>
+              </div>
+              <p className="mt-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {catalogInfo.message} · فقط‌خواندنی؛ هیچ تغییری در کاتالوگ یا کتابخانه ثبت نمی‌شود.
+              </p>
+              <p className="font-mono-num mt-1 break-all text-[10.5px]" dir="ltr" style={{ color: 'var(--text-muted)' }}>
+                {catalogInfo.dbPath}
+              </p>
+            </>
+          ) : (
+            <p className="mt-2 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              اطلاعات کاتالوگ هنوز خوانده نشده است.
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {cards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <button
+                key={card.label}
+                type="button"
+                onClick={card.onClick}
+                className="exo-surface p-3.5 text-right transition-colors hover:bg-white/[0.03]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    {card.label}
+                  </span>
+                  <Icon className="h-4 w-4" style={{ color: card.tone || 'var(--text-muted)' }} />
+                </div>
+                <p className="font-mono-num mt-1 text-[24px] font-semibold" style={{ color: card.tone || 'var(--text)' }}>
+                  {card.value.toLocaleString('fa-IR')}
+                </p>
+                <p className="mt-0.5 text-[10.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                  {card.hint}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="exo-surface flex flex-wrap items-center justify-between gap-2 p-3.5">
+          <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+            مسیر پیشنهادی: اسکن منابع ← شناسایی و تطبیق ← مدیریت نسخه‌ها ← پیش‌نمایش ← اجرا و گزارش.
+            {' '}هیچ عملیاتی بدون تأیید شما اجرا نمی‌شود.
+          </p>
+          <div className="flex gap-1.5">
+            <button type="button" className="exo-btn" onClick={() => onSectionChange('scan')}>
+              <ScanSearch className="h-3.5 w-3.5" />
+              اسکن منابع
+            </button>
+            <button type="button" className="exo-btn exo-btn-primary" onClick={() => onSectionChange('review')}>
+              شناسایی و تطبیق
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderScan = () => (
+    <div className="space-y-4">
+      <div className="exo-surface p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[13.5px] font-semibold">اسکن منابع (فقط‌خواندنی)</h2>
+            <p className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              اسکن هیچ فایلی را تغییر، جابه‌جا یا حذف نمی‌کند. می‌توانید چند پوشه یا هارد را هم‌زمان اضافه کنید.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className="exo-btn" onClick={() => void addRoot()}>
+              <FolderPlus className="h-3.5 w-3.5" />
+              افزودن پوشه یا هارد
+            </button>
+            <button type="button" className="exo-btn" onClick={() => void addExclude()}>
+              <FolderOpen className="h-3.5 w-3.5" />
+              افزودن مسیر مستثنا
+            </button>
+          </div>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          <div>
+            <p className="exo-section-label mb-1.5">مسیرهای منبع ({roots.length})</p>
+            {roots.length === 0 ? (
+              <p className="rounded-md border border-dashed px-3 py-3 text-[11.5px]" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+                هنوز پوشه‌ای انتخاب نشده است.
+              </p>
+            ) : (
+              <ul className="space-y-1">
+                {roots.map((root) => (
+                  <li key={root} className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[11.5px]" style={{ background: 'var(--elevated)' }}>
+                    <span className="min-w-0 break-all" dir="ltr">{root}</span>
+                    <button type="button" onClick={() => setRoots((prev) => prev.filter((item) => item !== root))} className="shrink-0 rounded p-1 hover:bg-white/10" title="حذف">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div>
+            <p className="exo-section-label mb-1.5">مسیرهای مستثنا ({excludes.length})</p>
+            {excludes.length === 0 ? (
+              <p className="rounded-md border border-dashed px-3 py-3 text-[11.5px]" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+                پوشه‌ای مستثنا نشده است.
+              </p>
+            ) : (
+              <ul className="space-y-1">
+                {excludes.map((item) => (
+                  <li key={item} className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[11.5px]" style={{ background: 'var(--elevated)' }}>
+                    <span className="min-w-0 break-all" dir="ltr">{item}</span>
+                    <button type="button" onClick={() => setExcludes((prev) => prev.filter((value) => value !== item))} className="shrink-0 rounded p-1 hover:bg-white/10" title="حذف">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="exo-btn exo-btn-primary"
+            onClick={() => void handleScan()}
+            disabled={scanning || roots.length === 0}
+          >
+            {scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanSearch className="h-3.5 w-3.5" />}
+            {scanning ? 'در حال اسکن و شناسایی...' : stats.scanned > 0 ? 'شروع دوباره اسکن' : 'شروع اسکن و شناسایی'}
+          </button>
+          {scanning ? (
+            <button type="button" className="exo-btn" onClick={handleCancelScan}>
+              توقف اسکن
+            </button>
+          ) : null}
+          {scanning ? (
+            <span className="font-mono-num text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+              {scanProgress.toLocaleString('fa-IR')} فایل اسکن شد
+              {identifyProgress.total > 0
+                ? ` · شناسایی ${identifyProgress.done.toLocaleString('fa-IR')} از ${identifyProgress.total.toLocaleString('fa-IR')}`
+                : ''}
+            </span>
+          ) : null}
+        </div>
+
+        {scanning && identifyProgress.total > 0 ? (
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--border)' }}>
+            <div
+              className="h-full rounded-full transition-[width]"
+              style={{
+                width: `${Math.round((identifyProgress.done / Math.max(1, identifyProgress.total)) * 100)}%`,
+                background: 'var(--accent)',
+              }}
+            />
+          </div>
+        ) : null}
+
+        {scanInfo ? (
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+            <span>فایل ویدیویی: {scanInfo.files.length.toLocaleString('fa-IR')}</span>
+            <span>نادیده (تریلر/نمونه/غیرویدیو): {scanInfo.skippedOther.toLocaleString('fa-IR')}</span>
+            <span>مستثنا: {scanInfo.skippedExcluded.toLocaleString('fa-IR')}</span>
+            {scanInfo.truncated ? <span style={{ color: 'var(--warning)' }}>سقف ۲۰٬۰۰۰ فایل رسید؛ اسکن متوقف شد.</span> : null}
+            {scanInfo.cancelled ? <span style={{ color: 'var(--warning)' }}>اسکن به درخواست شما متوقف شد.</span> : null}
+            {scanInfo.errors.map((error) => (
+              <span key={error} style={{ color: 'var(--danger)' }}>{error}</span>
+            ))}
+          </div>
+        ) : null}
+        {!scanning && stats.scanned > 0 ? (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-md px-3 py-2 text-[11.5px]" style={{ background: 'var(--elevated)', color: 'var(--text-secondary)' }}>
+            <span>
+              نتیجه: {stats.scanned.toLocaleString('fa-IR')} فایل اسکن‌شده، {counts.identified.toLocaleString('fa-IR')} شناسایی‌شده، {stats.needsReview.toLocaleString('fa-IR')} نیازمند بررسی، {stats.unmatched.toLocaleString('fa-IR')} بدون تطبیق.
+            </span>
+            <button type="button" className="exo-btn" onClick={() => onSectionChange('review')}>
+              مشاهده شناسایی و تطبیق
+            </button>
+          </div>
+        ) : null}
+        {!scanning && stats.scanned === 0 ? (
+          <p className="mt-3 rounded-md border border-dashed px-3 py-3 text-[11.5px]" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+            برای شروع، یک پوشه منبع انتخاب کنید و «شروع اسکن و شناسایی» را بزنید. تصمیم‌ها و نتایج اسکن قبلی ذخیره می‌مانند و با شروع اسکن جدید جایگزین می‌شوند.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+
+  const renderReview = () => (
+    <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_420px]">
+      <div className="min-w-0 space-y-2">
+        <div className="exo-surface p-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className="exo-btn"
+              style={statusFilter === 'all' ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
+              onClick={() => setStatusFilter('all')}
+            >
+              همه <span className="font-mono-num">{entries.length}</span>
+            </button>
+            {(Object.keys(STATUS_LABELS) as Classification[]).map((status) =>
+              counts[status] > 0 ? (
+                <button
+                  key={status}
+                  type="button"
+                  className="exo-btn"
+                  style={statusFilter === status ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
+                  onClick={() => setStatusFilter(status)}
+                >
+                  {STATUS_LABELS[status]} <span className="font-mono-num">{counts[status]}</span>
+                </button>
+              ) : null
+            )}
+          </div>
+          <div className="exo-input mt-2 flex h-8 items-center gap-2 px-2.5">
+            <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="جستجو در نام فایل، مسیر یا عنوان..."
+              className="w-full bg-transparent text-[12px] outline-none"
+              style={{ color: 'var(--text)' }}
+            />
+          </div>
+        </div>
+
+        {entries.length === 0 ? (
+          <div className="exo-surface p-6 text-center text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+            هنوز فایلی اسکن نشده است. از بخش «اسکن منابع» شروع کنید.
+          </div>
+        ) : listEntries.length === 0 ? (
+          <div className="exo-surface p-6 text-center text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+            موردی با این فیلتر پیدا نشد.
+          </div>
+        ) : (
+          <div className="max-h-[66vh] space-y-1.5 overflow-y-auto exo-scroll">
+            {listEntries.slice(0, 400).map((entry) => {
+              const selected = selectedPath === entry.file.path;
+              const chosen = entry.chosen;
+              const tech = parseTech(entry.file.fileName, entry.result);
+              const inLib = titleIsInLibrary(chosen, library);
+              return (
+                <button
+                  key={entry.file.path}
+                  type="button"
+                  onClick={() => setSelectedPath(entry.file.path)}
+                  className="flex w-full items-start gap-2.5 border px-2.5 py-2 text-right transition-colors hover:bg-white/[0.04]"
+                  style={{
+                    borderColor: selected ? 'rgba(41,151,213,0.55)' : 'var(--border)',
+                    background: selected ? 'var(--accent-soft)' : 'var(--surface, var(--elevated))',
+                    borderRadius: 8,
+                  }}
+                >
+                  <CatalogPoster
+                    path={chosen?.posterPath}
+                    title={chosen?.titleFa || chosen?.titleEn || entry.file.fileName}
+                    kind={chosen?.kind}
+                    className="h-[62px] w-[42px] shrink-0 rounded object-cover"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[12.5px] font-medium">
+                        {chosen ? chosen.titleFa || chosen.titleEn : entry.result?.parsedTitle || 'بدون عنوان'}
+                      </span>
+                      {chosen?.titleEn && chosen.titleEn !== chosen.titleFa ? (
+                        <span className="font-latin text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          {chosen.titleEn}
+                        </span>
+                      ) : null}
+                      {chosen?.year ? <span className="font-mono-num text-[11px]" style={{ color: 'var(--text-secondary)' }}>{chosen.year}</span> : null}
+                      {chosen ? (
+                        <span className="exo-badge">{chosen.kind === 'series' ? 'سریال' : 'فیلم'}</span>
+                      ) : null}
+                    </span>
+                    <span className="mt-0.5 block truncate font-latin text-[10.5px]" dir="ltr" style={{ color: 'var(--text-muted)' }}>
+                      {entry.file.fileName}
+                    </span>
+                    {chosen ? (
+                      <span className="mt-0.5 block truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {chosen.genres.slice(0, 3).join('، ')}
+                        {chosen.countries.length ? ` · ${chosen.countries.slice(0, 2).join('، ')}` : ''}
+                        {tech.quality ? ` · ${tech.quality}p` : ''}
+                        {tech.season ? ` · S${String(tech.season).padStart(2, '0')}${tech.episode ? `E${String(tech.episode).padStart(2, '0')}` : ''}` : ''}
+                      </span>
+                    ) : entry.result?.reason ? (
+                      <span className="mt-0.5 block truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {entry.result.reason}
+                      </span>
+                    ) : null}
+                    {entry.result || entry.decision ? (
+                      <span className="mt-0.5 flex flex-wrap gap-x-2.5 text-[10px]">
+                        {entry.result && entry.result.confidence > 0 ? (
+                          <span className="font-mono-num" style={{ color: 'var(--text-secondary)' }}>
+                            اطمینان {Math.round(entry.confidence * 100)}٪
+                          </span>
+                        ) : null}
+                        {entry.result?.matchedBy ? (
+                          <span style={{ color: 'var(--text-muted)' }}>
+                            {MATCH_METHOD_LABELS[entry.result.matchedBy] ?? entry.result.matchedBy}
+                          </span>
+                        ) : null}
+                        {chosen ? (
+                          inLib ? (
+                            <span style={{ color: 'var(--success, #4ade80)' }}>در کتابخانه</span>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)' }}>در کتابخانه نیست</span>
+                          )
+                        ) : null}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="flex shrink-0 flex-col items-end gap-1">
+                    <span className={`exo-badge ${STATUS_TONES[entry.status]}`}>{STATUS_LABELS[entry.status]}</span>
+                    <span className="font-mono-num text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      {humanBytes(entry.file.sizeBytes)}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+            {listEntries.length > 400 ? (
+              <p className="px-2 py-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                نمایش ۴۰۰ مورد از {listEntries.length.toLocaleString('fa-IR')} مورد؛ از جستجو یا فیلتر وضعیت استفاده کنید.
+              </p>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      <div className="min-w-0 lg:sticky lg:top-0 lg:self-start">
+        <CatalogDetailPanel
+          entry={selectedEntry}
+          library={library}
+          catalogAvailable={catalogReady}
+          busy={Boolean(selectedEntry && busyPath === selectedEntry.file.path)}
+          onDecision={updateDecision}
+          onRetry={(entry) => void retryEntry(entry)}
+          onReveal={(path) => void revealPath(path).catch(() => undefined)}
+        />
+      </div>
+    </div>
+  );
+
+  const renderVersions = () => (
+    <div className="space-y-3">
+      <div className="exo-surface p-3.5 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+        نسخه‌های مختلف یک فیلم یا قسمت کنار هم نمایش داده می‌شوند. هیچ نسخه‌ای فقط به دلیل شباهت عنوان حذف نمی‌شود؛
+        موارد تکراری واقعی (کیفیت و زبان یکسان برای یک قسمت) فقط علامت‌گذاری می‌شوند.
+        {' '}گروه‌ها: <span className="font-mono-num">{versionData.groups.length.toLocaleString('fa-IR')}</span>
+        {' '}· نسخه‌های اضافی تکراری: <span className="font-mono-num">{versionData.duplicateCount.toLocaleString('fa-IR')}</span>
+      </div>
+      {versionData.groups.length === 0 ? (
+        <div className="exo-surface p-6 text-center text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+          هنوز اثر شناسایی‌شده‌ای برای مقایسه نسخه‌ها نیست.
+        </div>
+      ) : (
+        versionData.groups.map((group) => (
+          <div key={group.key} className="exo-surface overflow-hidden">
+            <div className="flex flex-wrap items-center gap-3 border-b p-3" style={{ borderColor: 'var(--border)' }}>
+              <CatalogPoster
+                path={group.title.posterPath}
+                title={group.title.titleFa || group.title.titleEn}
+                kind={group.title.kind}
+                className="h-[68px] w-[46px] shrink-0 rounded object-cover"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold">
+                  {group.title.titleFa || group.title.titleEn}
+                  {group.title.year ? <span className="font-mono-num text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>{group.title.year}</span> : null}
+                  <span className="exo-badge">{group.title.kind === 'series' ? 'سریال' : 'فیلم'}</span>
+                  {group.season !== null ? (
+                    <span className="font-mono-num exo-badge exo-badge-accent">
+                      فصل {group.season}{group.episode !== null ? ` · قسمت ${group.episode}` : ''}
+                    </span>
+                  ) : null}
+                  {group.hasDuplicates ? (
+                    <span className="exo-badge exo-badge-warning">نسخه تکراری دارد</span>
+                  ) : group.qualities.length > 1 || group.audios.length > 1 ? (
+                    <span className="exo-badge exo-badge-success">چند نسخه متفاوت</span>
+                  ) : null}
+                </p>
+                <p className="mt-0.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                  کیفیت‌های موجود در فایل‌ها: {group.qualities.length ? group.qualities.map((q) => `${q}p`).join('، ') : 'نامشخص'}
+                  {' · '}زبان‌ها: {group.audios.map((audio) => AUDIO_LABELS[audio]).join('، ')}
+                  {group.title.qualities.length ? ` · کیفیت کاتالوگ: ${group.title.qualities.map((q) => `${q}p`).join('، ')}` : ''}
+                </p>
+              </div>
+            </div>
+            <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+              {group.items.map((item) => (
+                <div key={item.entry.file.path} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[12px] font-medium" dir="ltr">{item.entry.file.fileName}</p>
+                    <p className="mt-0.5 flex flex-wrap gap-x-2.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                      <span>{item.quality ? `${item.quality}p` : 'کیفیت نامشخص'}</span>
+                      <span>{AUDIO_LABELS[item.audio]}</span>
+                      <span className="font-mono-num">{humanBytes(item.entry.file.sizeBytes)}</span>
+                      <span className={`exo-badge ${STATUS_TONES[item.entry.status]}`}>{STATUS_LABELS[item.entry.status]}</span>
+                      {item.entry.queuedJobId ? <span className="exo-badge exo-badge-accent">در صف انتقال</span> : null}
+                      {item.duplicate ? <span className="exo-badge exo-badge-warning">نسخه تکراری واقعی</span> : null}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      className="exo-btn"
+                      onClick={() => {
+                        setStatusFilter('all');
+                        setSelectedPath(item.entry.file.path);
+                        onSectionChange('review');
+                      }}
+                    >
+                      بررسی تطبیق
+                    </button>
+                    {!item.entry.decision || item.entry.decision.action !== 'ignore' ? (
+                      <button
+                        type="button"
+                        className="exo-btn"
+                        onClick={() => updateDecision(item.entry.file.path, { action: 'ignore', at: Date.now() })}
+                      >
+                        نادیده گرفتن
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="exo-btn"
+                        onClick={() => updateDecision(item.entry.file.path, null)}
+                      >
+                        بازگردانی
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  );
+
+  const renderPreview = () => (
+    <div className="space-y-4">
+      <div className="exo-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-[13.5px] font-semibold">پیش‌نمایش سازمان‌دهی</h2>
+            <p className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              فقط موارد شناسایی‌شده یا تأییدشده وارد صف انتقال می‌شوند؛ انتقال واقعی با همان موتور انتقال موجود انجام می‌شود.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              value={selectedDriveId}
+              onChange={(event) => setSelectedDriveId(event.target.value)}
+              className="exo-input h-8 px-2 text-[12px]"
+            >
+              <option value="">هارد مقصد: خودکار</option>
+              {drives.map((drive) => (
+                <option key={drive.id} value={drive.id}>
+                  {drive.name} ({drive.rootLabel})
+                </option>
+              ))}
+            </select>
+            <button type="button" className="exo-btn" onClick={refreshOverview}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              بررسی فضای واقعی
+            </button>
+            <button type="button" className="exo-btn" disabled={checkingDest || previewRows.length === 0} onClick={() => void checkDestinations()}>
+              {checkingDest ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldAlert className="h-3.5 w-3.5" />}
+              بررسی مقصد
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+          <span>آماده اجرا: <span className="font-mono-num">{pendingRows.length.toLocaleString('fa-IR')}</span></span>
+          <span>حجم کل: <span className="font-mono-num">{humanBytes(totalPendingBytes)}</span></span>
+          <span>نوع عملیات: {deleteSource ? 'انتقال (حذف مبدأ فقط پس از تأیید موفق)' : 'کپی (مبدأ دست‌نخورده)'}</span>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={deleteSource}
+              onChange={(event) => setDeleteSource(event.target.checked)}
+            />
+            حذف فایل مبدأ فقط پس از تأیید موفق انتقال (حالت انتقال)
+          </label>
+        </div>
+        {overview ? (
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            {overview.drives.map((drive) => (
+              <span key={drive.driveId} className={drive.online ? '' : 'text-red-300'}>
+                {drive.name}: آزاد {humanBytes(drive.freeBytes)}، قابل تخصیص {humanBytes(drive.allocatableBytes)}
+                {drive.online ? '' : ' (آفلاین)'}
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {previewRows.length === 0 ? (
+        <div className="exo-surface p-6 text-center text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+          هنوز موردی آماده اجرا نیست. ابتدا در بخش «شناسایی و تطبیق» فایل‌ها را بررسی و تأیید کنید.
+        </div>
+      ) : (
+        <div className="exo-surface overflow-hidden">
+          <div className="max-h-[54vh] overflow-y-auto exo-scroll">
+            {previewRows.map((row) => {
+              const warnings = warningsFor(row);
+              const done = Boolean(row.entry.queuedJobId);
+              const tech = parseTech(row.entry.file.fileName, row.entry.result);
+              return (
+                <div key={row.entry.file.path} className="border-b px-3 py-2.5" style={{ borderColor: 'var(--border)' }}>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <CatalogPoster
+                        path={row.entry.chosen?.posterPath}
+                        title={row.entry.chosen?.titleFa || row.entry.file.fileName}
+                        kind={row.entry.chosen?.kind}
+                        className="h-[58px] w-[40px] shrink-0 rounded object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[12.5px] font-medium">
+                          {row.entry.chosen?.titleFa || row.entry.chosen?.titleEn}
+                          {row.entry.chosen?.year ? ` (${row.entry.chosen.year})` : ''}
+                          {tech.quality ? ` · ${tech.quality}p` : ''}
+                        </p>
+                        <p className="truncate font-latin text-[10.5px]" dir="ltr" style={{ color: 'var(--text-muted)' }}>
+                          {row.entry.file.path}
+                        </p>
+                        <p className="mt-1 flex flex-wrap items-center gap-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          <span>مسیر پیشنهادی:</span>
+                          <span className="break-all" dir="ltr">{row.plan.fullDisplayPath || '—'}</span>
+                        </p>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                          <span>هارد: {row.plan.drive?.name || 'نامشخص'}</span>
+                          <span className="font-mono-num">{humanBytes(row.entry.file.sizeBytes)}</span>
+                          <span>
+                            تطبیق: {row.entry.decision?.manual ? 'دستی' : MATCH_METHOD_LABELS[row.entry.result?.matchedBy ?? ''] ?? 'خودکار'}
+                            {` (${Math.round((row.entry.confidence || 0) * 100)}٪)`}
+                          </span>
+                          <span>نوع: {deleteSource ? 'انتقال' : 'کپی'}</span>
+                          <span>فضای آزاد مقصد: {row.plan.drive ? humanBytes(overview?.drives.find((d) => d.driveId === row.plan.drive?.id)?.allocatableBytes ?? 0) : '—'}</span>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      {done ? (
+                        <span className="exo-badge exo-badge-accent">
+                          <CheckCircle2 className="h-3 w-3" />
+                          در صف انتقال
+                        </span>
+                      ) : row.entry.queueError ? (
+                        <span className="exo-badge exo-badge-danger">خطا در صف</span>
+                      ) : warnings.length > 0 ? (
+                        <span className="exo-badge exo-badge-warning">هشدار</span>
+                      ) : (
+                        <span className="exo-badge exo-badge-success">آماده</span>
+                      )}
+                      {!done ? (
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            className="exo-btn"
+                            onClick={() => {
+                              setSelectedPath(row.entry.file.path);
+                              onSectionChange('review');
+                            }}
+                          >
+                            اصلاح / تغییر
+                          </button>
+                          <button
+                            type="button"
+                            className="exo-btn"
+                            onClick={() => updateDecision(row.entry.file.path, { action: 'reject', at: Date.now() })}
+                          >
+                            رد
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                  {row.entry.queueError ? (
+                    <p className="mt-1.5 text-[11px]" style={{ color: 'var(--danger)' }}>{row.entry.queueError}</p>
+                  ) : null}
+                  {warnings.map((warning) => (
+                    <p key={warning} className="mt-1 flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--warning)' }}>
+                      <AlertTriangle className="h-3 w-3 shrink-0" />
+                      {warning}
+                    </p>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3" style={{ borderColor: 'var(--border)' }}>
+            <div className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+              {executing
+                ? 'در حال ثبت کارها در صف انتقال...'
+                : execResult
+                ? `${execResult.ok.toLocaleString('fa-IR')} کار در صف ثبت شد، ${execResult.failed.toLocaleString('fa-IR')} مورد ناموفق.`
+                : 'پس از تأیید، فایل‌ها با موتور انتقال (رزرو فضا، SHA-256، بازیابی) کپی یا منتقل می‌شوند.'}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {execResult && execResult.ok > 0 ? (
+                <>
+                  <button type="button" className="exo-btn" onClick={() => onSectionChange('report')}>
+                    مشاهده گزارش اجرا
+                  </button>
+                  <button type="button" className="exo-btn" onClick={onOpenQueue}>
+                    صف انتقال
+                  </button>
+                </>
+              ) : null}
+              <button
+                type="button"
+                className="exo-btn exo-btn-primary"
+                disabled={executing || pendingRows.length === 0}
+                onClick={() => setConfirmOpen(true)}
+              >
+                {executing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlayCircle className="h-3.5 w-3.5" />}
+                سازمان‌دهی {pendingRows.length.toLocaleString('fa-IR')} مورد
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const renderReport = () => (
+    <div className="space-y-3">
+      <div className="exo-surface p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[13.5px] font-semibold">اجرای عملیات و گزارش</h2>
+            <p className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              وضعیت واقعی کارهای Organizer در موتور انتقال؛ پیشرفت بر اساس بایت واقعی است.
+            </p>
+          </div>
+          <div className="flex gap-1.5">
+            <button type="button" className="exo-btn" onClick={refreshJobs}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              به‌روزرسانی
+            </button>
+            <button type="button" className="exo-btn" onClick={onOpenQueue}>
+              <ListVideo className="h-3.5 w-3.5" />
+              صف کامل انتقال
+            </button>
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2 text-[11.5px]">
+          <span className="exo-badge">منتظر: <span className="font-mono-num">{reportSummary.queued}</span></span>
+          <span className="exo-badge exo-badge-accent">در حال اجرا: <span className="font-mono-num">{reportSummary.running}</span></span>
+          <span className="exo-badge exo-badge-warning">متوقف: <span className="font-mono-num">{reportSummary.paused}</span></span>
+          <span className="exo-badge exo-badge-success">موفق: <span className="font-mono-num">{reportSummary.success}</span></span>
+          <span className="exo-badge exo-badge-danger">ناموفق: <span className="font-mono-num">{reportSummary.failed}</span></span>
+          <span className="exo-badge">نیازمند بررسی: <span className="font-mono-num">{reportSummary.review}</span></span>
+        </div>
+      </div>
+
+      {reportRows.length === 0 ? (
+        <div className="exo-surface p-6 text-center text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+          هنوز عملیاتی از Organizer اجرا نشده است. پس از تأیید در «پیش‌نمایش»، کارها اینجا نمایش داده می‌شوند.
+        </div>
+      ) : (
+        reportRows.map((row) => {
+          const job = row.job;
+          const state = job?.state ?? 'queued';
+          const percent = Math.max(0, Math.min(100, Math.round(job?.percent ?? 0)));
+          const tone = JOB_STATE_TONES[state] ?? 'exo-badge';
+          return (
+            <div key={row.key} className="exo-surface p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[12.5px] font-medium">{row.title}</p>
+                  <p className="truncate font-latin text-[10.5px]" dir="ltr" style={{ color: 'var(--text-muted)' }}>
+                    {row.fileName}
+                  </p>
+                  {job?.destinationRoot ? (
+                    <p className="mt-0.5 truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                      مقصد: <span dir="ltr">{job.destinationRoot}</span>
+                    </p>
+                  ) : null}
+                </div>
+                <span className={`exo-badge shrink-0 ${tone}`}>
+                  {JOB_STATE_LABELS[state] ?? state}
+                </span>
+              </div>
+              {job ? (
+                <>
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--border)' }}>
+                    <div
+                      className="h-full rounded-full transition-[width]"
+                      style={{
+                        width: `${percent}%`,
+                        background: state === 'failed' ? 'var(--danger)' : state === 'completed' ? 'var(--success, #4ade80)' : 'var(--accent)',
+                      }}
+                    />
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                    <span className="font-mono-num">
+                      {humanBytes(job.copiedBytes)} از {humanBytes(job.totalBytes)} ({percent}٪)
+                    </span>
+                    <span className="font-mono-num">
+                      فایل {job.filesDone}/{job.filesTotal}
+                    </span>
+                    {job.speedBps > 0 && (state === 'running' || state === 'finalizing') ? (
+                      <span className="font-mono-num">{humanBytes(job.speedBps)}/ثانیه</span>
+                    ) : null}
+                    {job.etaSeconds > 0 && (state === 'running' || state === 'finalizing') ? (
+                      <span className="font-mono-num">زمان تقریبی: {job.etaSeconds} ثانیه</span>
+                    ) : null}
+                    {job.message ? <span>{job.message}</span> : null}
+                  </div>
+                  {job.error ? (
+                    <p className="mt-1 text-[11px]" style={{ color: 'var(--danger)' }}>{job.error}</p>
+                  ) : null}
+                </>
+              ) : (
+                <p className="mt-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  کار در صف ثبت شده؛ جزئیات پیشرفت پس از شروع موتور انتقال نمایش داده می‌شود.
+                </p>
+              )}
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+
+  const sectionBody =
+    section === 'dashboard'
+      ? renderDashboard()
+      : section === 'scan'
+      ? renderScan()
+      : section === 'review'
+      ? renderReview()
+      : section === 'versions'
+      ? renderVersions()
+      : section === 'preview'
+      ? renderPreview()
+      : renderReport();
 
   return (
     <div className="exo-scroll min-h-0 flex-1 overflow-y-auto" style={{ background: 'var(--bg)' }}>
-      <div className="mx-auto max-w-[1300px] px-5 py-5 lg:px-7">
+      <div className="mx-auto max-w-[1400px] px-5 py-5 lg:px-7">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-[19px] font-semibold">سازمان‌دهنده هوشمند</h1>
             <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-              اسکن فقط‌خواندنی، شناسایی از کاتالوگ آفلاین، بازبینی دستی و اجرای امن با موتور انتقال
+              اتصال واقعی به کاتالوگ آفلاین: شناسایی، بازبینی دستی، مدیریت نسخه‌ها، پیش‌نمایش و اجرای امن با موتور انتقال
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {sections.map((tab) => {
-              const Icon = tab.icon;
-              const active = section === tab.id;
+          <nav className="flex flex-wrap items-center gap-1.5">
+            {SEARCH_SECTIONS.map((item) => {
+              const Icon = sectionIcon(item.id);
+              const active = section === item.id;
               return (
                 <button
-                  key={tab.id}
+                  key={item.id}
                   type="button"
-                  onClick={() => onSectionChange(tab.id)}
+                  onClick={() => onSectionChange(item.id)}
                   className="exo-btn"
                   style={
                     active
@@ -700,14 +1602,16 @@ export function OrganizerWorkspace({
                   }
                 >
                   <Icon className="h-3.5 w-3.5" />
-                  {tab.label}
-                  <span className="font-mono-num text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                    {tab.count}
-                  </span>
+                  {item.label}
+                  {tabCounts[item.id] > 0 ? (
+                    <span className="font-mono-num text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                      {tabCounts[item.id].toLocaleString('fa-IR')}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
-          </div>
+          </nav>
         </div>
 
         {notice ? (
@@ -719,501 +1623,12 @@ export function OrganizerWorkspace({
           </div>
         ) : null}
 
-        {section === 'scan' ? (
-          <div className="space-y-4">
-            <div className="exo-surface p-4">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-[13.5px] font-semibold">۱. انتخاب منابع</h2>
-                  <p className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                    اسکن هیچ فایلی را تغییر، جابه‌جا یا حذف نمی‌کند.
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <button type="button" className="exo-btn" onClick={() => void addRoot()}>
-                    <FolderPlus className="h-3.5 w-3.5" />
-                    افزودن پوشه منبع
-                  </button>
-                  <button type="button" className="exo-btn" onClick={() => void addExclude()}>
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    افزودن پوشه استثنا
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid gap-3 md:grid-cols-2">
-                <div>
-                  <p className="exo-section-label mb-1.5">پوشه‌های منبع ({roots.length})</p>
-                  {roots.length === 0 ? (
-                    <p className="rounded-md border border-dashed px-3 py-3 text-[11.5px]" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                      هنوز پوشه‌ای انتخاب نشده است.
-                    </p>
-                  ) : (
-                    <ul className="space-y-1">
-                      {roots.map((root) => (
-                        <li key={root} className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[11.5px]" style={{ background: 'var(--elevated)' }}>
-                          <span className="min-w-0 break-all" dir="ltr">{root}</span>
-                          <button type="button" onClick={() => setRoots((prev) => prev.filter((item) => item !== root))} className="shrink-0 rounded p-1 hover:bg-white/10" title="حذف">
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-                <div>
-                  <p className="exo-section-label mb-1.5">پوشه‌های استثنا ({excludes.length})</p>
-                  {excludes.length === 0 ? (
-                    <p className="rounded-md border border-dashed px-3 py-3 text-[11.5px]" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-                      پوشه‌ای مستثنا نشده است.
-                    </p>
-                  ) : (
-                    <ul className="space-y-1">
-                      {excludes.map((item) => (
-                        <li key={item} className="flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[11.5px]" style={{ background: 'var(--elevated)' }}>
-                          <span className="min-w-0 break-all" dir="ltr">{item}</span>
-                          <button type="button" onClick={() => setExcludes((prev) => prev.filter((value) => value !== item))} className="shrink-0 rounded p-1 hover:bg-white/10" title="حذف">
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  className="exo-btn exo-btn-primary"
-                  onClick={() => void handleScan()}
-                  disabled={scanning || roots.length === 0}
-                >
-                  {scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanSearch className="h-3.5 w-3.5" />}
-                  {scanning ? 'در حال اسکن و شناسایی...' : 'شروع اسکن و شناسایی'}
-                </button>
-                {scanning ? (
-                  <button
-                    type="button"
-                    className="exo-btn"
-                    onClick={() => {
-                      cancelRef.current = true;
-                    }}
-                  >
-                    توقف
-                  </button>
-                ) : null}
-                {progress.total > 0 ? (
-                  <span className="font-mono-num text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-                    {progress.done.toLocaleString('fa-IR')} از {progress.total.toLocaleString('fa-IR')} فایل
-                  </span>
-                ) : null}
-              </div>
-              {progress.total > 0 ? (
-                <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--border)' }}>
-                  <div
-                    className="h-full rounded-full transition-[width]"
-                    style={{ width: `${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%`, background: 'var(--accent)' }}
-                  />
-                </div>
-              ) : null}
-              {scanInfo ? (
-                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                  <span>فایل ویدیویی: {scanInfo.files.length.toLocaleString('fa-IR')}</span>
-                  <span>نادیده (تریلر/نمونه/غیرویدیو): {scanInfo.skippedOther.toLocaleString('fa-IR')}</span>
-                  <span>مستثنا: {scanInfo.skippedExcluded.toLocaleString('fa-IR')}</span>
-                  {scanInfo.truncated ? <span style={{ color: 'var(--warning)' }}>سقف ۲۰٬۰۰۰ فایل رسید؛ اسکن متوقف شد.</span> : null}
-                  {scanInfo.errors.map((error) => (
-                    <span key={error} style={{ color: 'var(--danger)' }}>{error}</span>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-
-            {entries.length > 0 ? (
-              <div className="exo-surface overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b p-3" style={{ borderColor: 'var(--border)' }}>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      className="exo-btn"
-                      style={statusFilter === 'all' ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
-                      onClick={() => setStatusFilter('all')}
-                    >
-                      همه <span className="font-mono-num">{entries.length}</span>
-                    </button>
-                    {(Object.keys(STATUS_LABELS) as Classification[]).map((status) =>
-                      counts[status] > 0 ? (
-                        <button
-                          key={status}
-                          type="button"
-                          className="exo-btn"
-                          style={statusFilter === status ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
-                          onClick={() => setStatusFilter(status)}
-                        >
-                          {STATUS_LABELS[status]} <span className="font-mono-num">{counts[status]}</span>
-                        </button>
-                      ) : null
-                    )}
-                  </div>
-                  <div className="exo-input flex h-8 w-[240px] items-center gap-2 px-2.5">
-                    <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                    <input
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                      placeholder="جستجو در نام یا مسیر فایل..."
-                      className="w-full bg-transparent text-[12px] outline-none"
-                      style={{ color: 'var(--text)' }}
-                    />
-                  </div>
-                </div>
-                <div className="max-h-[56vh] overflow-y-auto exo-scroll">
-                  {filteredEntries.slice(0, 600).map((entry) => (
-                    <button
-                      key={entry.file.path}
-                      type="button"
-                      onClick={() => {
-                        if (['multiple_matches', 'needs_review', 'unknown', 'technical_error'].includes(entry.status)) {
-                          setExpandedPath(entry.file.path);
-                          onSectionChange('review');
-                        }
-                      }}
-                      className="flex w-full items-center gap-3 border-b px-3 py-2 text-right transition-colors hover:bg-white/[0.03]"
-                      style={{ borderColor: 'var(--border)' }}
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12.5px] font-medium" dir="ltr">{entry.file.fileName}</span>
-                        <span className="block truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }} dir="ltr">
-                          {dirNameOf(entry.file.path)}
-                        </span>
-                      </span>
-                      {entry.chosen ? (
-                        <span className="hidden max-w-[260px] truncate text-[11.5px] sm:block" style={{ color: 'var(--text-secondary)' }}>
-                          {entry.chosen.titleFa || entry.chosen.titleEn}
-                          {entry.chosen.year ? ` (${entry.chosen.year})` : ''}
-                        </span>
-                      ) : null}
-                      <span className="font-mono-num hidden w-[74px] shrink-0 text-left text-[10.5px] md:block" style={{ color: 'var(--text-muted)' }}>
-                        {humanBytes(entry.file.sizeBytes)}
-                      </span>
-                      <span className={`exo-badge shrink-0 ${STATUS_TONES[entry.status]}`}>{STATUS_LABELS[entry.status]}</span>
-                    </button>
-                  ))}
-                  {filteredEntries.length > 600 ? (
-                    <p className="px-3 py-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      نمایش ۶۰۰ مورد از {filteredEntries.length.toLocaleString('fa-IR')} مورد؛ از جستجو یا فیلتر وضعیت استفاده کنید.
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-            ) : (
-              <div className="exo-surface p-6 text-center text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
-                برای شروع، یک پوشه منبع انتخاب کنید و «شروع اسکن و شناسایی» را بزنید.
-              </div>
-            )}
-          </div>
-        ) : null}
-
-        {section === 'review' ? (
-          <div className="space-y-3">
-            <div className="exo-surface p-3 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-              مواردی که شناسایی قطعی نیستند در این بخش می‌آیند. هیچ عنوانی بدون تأیید شما ثبت نمی‌شود.
-              {' '}موارد باز ({reviewEntries.length.toLocaleString('fa-IR')})
-            </div>
-            {reviewEntries.length === 0 ? (
-              <div className="exo-surface p-6 text-center text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
-                موردی برای بازبینی نیست.
-              </div>
-            ) : (
-              reviewEntries.map((entry) => {
-                const open = expandedPath === entry.file.path;
-                const busy = busyPath === entry.file.path;
-                const candidates = entry.result?.candidates ?? [];
-                const confidence = entry.result?.confidence ?? 0;
-                return (
-                  <div key={entry.file.path} className="exo-surface p-3">
-                    <button
-                      type="button"
-                      onClick={() => setExpandedPath(open ? null : entry.file.path)}
-                      className="flex w-full items-center gap-3 text-right"
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12.5px] font-medium" dir="ltr">{entry.file.fileName}</span>
-                        <span className="block truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }} dir="ltr">
-                          {entry.file.path}
-                        </span>
-                      </span>
-                      <span className={`exo-badge shrink-0 ${STATUS_TONES[entry.status]}`}>{STATUS_LABELS[entry.status]}</span>
-                    </button>
-
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {entry.error ? <span style={{ color: 'var(--danger)' }}>{entry.error}</span> : null}
-                      {entry.result?.reason ? <span>{entry.result.reason}</span> : null}
-                      {entry.result ? <span className="font-mono-num">اطمینان: {confidence.toFixed(2)}</span> : null}
-                      {entry.result?.parsedTitle ? <span dir="ltr">عنوان استخراج‌شده: {entry.result.parsedTitle}</span> : null}
-                      {entry.result?.parsedYear ? <span className="font-mono-num">{entry.result.parsedYear}</span> : null}
-                      {entry.decision?.action === 'reject' ? <span style={{ color: 'var(--warning)' }}>ردشده توسط شما</span> : null}
-                    </div>
-
-                    {open ? (
-                      <div className="mt-3 space-y-3">
-                        {candidates.length > 0 ? (
-                          <div className="space-y-1.5">
-                            {candidates.map((candidate) => (
-                              <div
-                                key={candidate.titleId}
-                                className="flex flex-wrap items-center justify-between gap-2 rounded-md px-2.5 py-2"
-                                style={{ background: 'var(--elevated)' }}
-                              >
-                                <div className="min-w-0">
-                                  <p className="truncate text-[12px] font-medium">
-                                    {candidate.titleFa || candidate.titleEn}
-                                    {candidate.titleEn && candidate.titleFa ? (
-                                      <span className="font-latin" style={{ color: 'var(--text-secondary)' }}> — {candidate.titleEn}</span>
-                                    ) : null}
-                                  </p>
-                                  <p className="mt-0.5 flex flex-wrap gap-x-3 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                                    <span>{candidate.kind === 'series' ? 'سریال' : 'فیلم'}</span>
-                                    {candidate.year ? <span className="font-mono-num">{candidate.year}</span> : null}
-                                    <span className="font-mono-num">امتیاز تطبیق: {candidate.score.toFixed(2)}</span>
-                                    <span>روش: {candidate.matchedBy}</span>
-                                    <span className="font-mono-num" dir="ltr">{candidate.titleId}</span>
-                                  </p>
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    className="exo-btn exo-btn-primary"
-                                    disabled={busy}
-                                    onClick={() => void confirmCandidate(entry.file.path, candidate)}
-                                  >
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
-                                    تأیید این عنوان
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="exo-btn"
-                                    disabled={busy}
-                                    onClick={() => updateDecision(entry.file.path, { action: 'reject', at: Date.now() })}
-                                  >
-                                    رد
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                            هیچ کاندیدی از کاتالوگ برنگشت. می‌توانید عنوان را دستی جستجو کنید یا این فایل را تلاش دوباره کنید.
-                          </p>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <input
-                            value={manualQueries[entry.file.path] || ''}
-                            onChange={(event) =>
-                              setManualQueries((prev) => ({ ...prev, [entry.file.path]: event.target.value }))
-                            }
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter') void manualSearch(entry);
-                            }}
-                            placeholder="جستجوی دستی عنوان (فارسی یا انگلیسی)..."
-                            className="exo-input h-8 min-w-[220px] flex-1 px-2.5 text-[12px]"
-                          />
-                          <button type="button" className="exo-btn" disabled={busy} onClick={() => void manualSearch(entry)}>
-                            <Search className="h-3.5 w-3.5" />
-                            جستجوی دستی
-                          </button>
-                          <button type="button" className="exo-btn" disabled={busy} onClick={() => void retryEntry(entry)}>
-                            <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
-                            تلاش دوباره
-                          </button>
-                          <button
-                            type="button"
-                            className="exo-btn"
-                            onClick={() => updateDecision(entry.file.path, { action: 'ignore', at: Date.now() })}
-                          >
-                            نادیده گرفتن
-                          </button>
-                          <button
-                            type="button"
-                            className="exo-btn"
-                            onClick={() => void revealPath(dirNameOf(entry.file.path)).catch(() => undefined)}
-                          >
-                            <FolderOpen className="h-3.5 w-3.5" />
-                            باز کردن پوشه
-                          </button>
-                        </div>
-                        {entry.decision ? (
-                          <button type="button" className="exo-btn" onClick={() => clearDecision(entry.file.path)}>
-                            پاک کردن تصمیم قبلی
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        ) : null}
-
-        {section === 'preview' ? (
-          <div className="space-y-4">
-            <div className="exo-surface p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-[13.5px] font-semibold">۳. پیش‌نمایش سازمان‌دهی</h2>
-                  <p className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                    فقط موارد شناسایی‌شده یا تأییدشده وارد صف انتقال می‌شوند؛ انتقال واقعی با موتور انتقال انجام می‌شود.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <select
-                    value={selectedDriveId}
-                    onChange={(event) => setSelectedDriveId(event.target.value)}
-                    className="exo-input h-8 px-2 text-[12px]"
-                  >
-                    <option value="">هارد مقصد: خودکار</option>
-                    {drives.map((drive) => (
-                      <option key={drive.id} value={drive.id}>
-                        {drive.name} ({drive.rootLabel})
-                      </option>
-                    ))}
-                  </select>
-                  <button type="button" className="exo-btn" onClick={refreshOverview}>
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    بررسی فضای واقعی
-                  </button>
-                  <button type="button" className="exo-btn" disabled={checkingDest || previewRows.length === 0} onClick={() => void checkDestinations()}>
-                    {checkingDest ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldAlert className="h-3.5 w-3.5" />}
-                    بررسی مقصد
-                  </button>
-                </div>
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-                <span>آماده اجرا: <span className="font-mono-num">{pendingRows.length.toLocaleString('fa-IR')}</span></span>
-                <span>حجم کل: <span className="font-mono-num">{humanBytes(totalPendingBytes)}</span></span>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={deleteSource}
-                    onChange={(event) => setDeleteSource(event.target.checked)}
-                  />
-                  حذف فایل مبدأ فقط پس از تأیید موفق انتقال (حالت انتقال)
-                </label>
-              </div>
-              {overview ? (
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  {overview.drives.map((drive) => (
-                    <span key={drive.driveId} className={drive.online ? '' : 'text-red-300'}>
-                      {drive.name}: آزاد {humanBytes(drive.freeBytes)}، قابل تخصیص {humanBytes(drive.allocatableBytes)}
-                      {drive.online ? '' : ' (آفلاین)'}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-
-            {previewRows.length === 0 ? (
-              <div className="exo-surface p-6 text-center text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
-                هنوز موردی آماده اجرا نیست. ابتدا در بخش «اسکن و شناسایی» فایل‌ها را شناسایی کنید یا در «بازبینی تطبیق‌ها» عنوان را تأیید کنید.
-              </div>
-            ) : (
-              <div className="exo-surface overflow-hidden">
-                <div className="max-h-[52vh] overflow-y-auto exo-scroll">
-                  {previewRows.map((row) => {
-                    const warnings = warningsFor(row);
-                    const done = Boolean(row.entry.queuedJobId);
-                    return (
-                      <div key={row.entry.file.path} className="border-b px-3 py-2.5" style={{ borderColor: 'var(--border)' }}>
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-[12.5px] font-medium" dir="ltr">{row.entry.file.fileName}</p>
-                            <p className="truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }} dir="ltr">
-                              {dirNameOf(row.entry.file.path)}
-                            </p>
-                            <p className="mt-1 flex flex-wrap items-center gap-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                              <span>مقصد:</span>
-                              <span className="break-all" dir="ltr">{row.plan.fullDisplayPath || '—'}</span>
-                            </p>
-                            <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                              <span>هارد: {row.plan.drive?.name || 'نامشخص'}</span>
-                              <span className="font-mono-num">{humanBytes(row.entry.file.sizeBytes)}</span>
-                              {row.entry.chosen ? (
-                                <span>
-                                  عنوان: {row.entry.chosen.titleFa || row.entry.chosen.titleEn}
-                                  {row.entry.chosen.year ? ` (${row.entry.chosen.year})` : ''}
-                                </span>
-                              ) : null}
-                            </p>
-                          </div>
-                          <div className="flex shrink-0 flex-col items-end gap-1">
-                            {done ? (
-                              <span className="exo-badge exo-badge-accent">
-                                <CheckCircle2 className="h-3 w-3" />
-                                در صف انتقال
-                              </span>
-                            ) : row.entry.queueError ? (
-                              <span className="exo-badge exo-badge-danger">خطا در صف</span>
-                            ) : warnings.length > 0 ? (
-                              <span className="exo-badge exo-badge-warning">هشدار</span>
-                            ) : (
-                              <span className="exo-badge exo-badge-success">آماده</span>
-                            )}
-                          </div>
-                        </div>
-                        {row.entry.queueError ? (
-                          <p className="mt-1.5 text-[11px]" style={{ color: 'var(--danger)' }}>{row.entry.queueError}</p>
-                        ) : null}
-                        {warnings.map((warning) => (
-                          <p key={warning} className="mt-1 flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--warning)' }}>
-                            <AlertTriangle className="h-3 w-3 shrink-0" />
-                            {warning}
-                          </p>
-                        ))}
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3" style={{ borderColor: 'var(--border)' }}>
-                  <div className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-                    {executing
-                      ? 'در حال ثبت کارها در صف انتقال...'
-                      : execResult
-                      ? `${execResult.ok.toLocaleString('fa-IR')} کار در صف ثبت شد، ${execResult.failed.toLocaleString('fa-IR')} مورد ناموفق.`
-                      : 'پس از تأیید، فایل‌ها با موتور انتقال (رزرو فضا، SHA-256، بازیابی) کپی یا منتقل می‌شوند.'}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {execResult && execResult.ok > 0 ? (
-                      <button type="button" className="exo-btn" onClick={onOpenQueue}>
-                        مشاهده صف انتقال
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="exo-btn exo-btn-primary"
-                      disabled={executing || pendingRows.length === 0}
-                      onClick={() => setConfirmOpen(true)}
-                    >
-                      {executing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlayCircle className="h-3.5 w-3.5" />}
-                      سازمان‌دهی {pendingRows.length.toLocaleString('fa-IR')} مورد
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : null}
+        {sectionBody}
       </div>
 
       {confirmOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={() => setConfirmOpen(false)}>
-          <div
-            className="exo-surface w-full max-w-[520px] p-4"
-            onClick={(event) => event.stopPropagation()}
-          >
+          <div className="exo-surface w-full max-w-[520px] p-4" onClick={(event) => event.stopPropagation()}>
             <h3 className="text-[14px] font-semibold">تأیید سازمان‌دهی</h3>
             <p className="mt-2 text-[12px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
               {pendingRows.length.toLocaleString('fa-IR')} فایل با حجم {humanBytes(totalPendingBytes)} به صف انتقال اضافه می‌شود.
