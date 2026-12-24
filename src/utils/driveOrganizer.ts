@@ -244,15 +244,26 @@ export function buildPlanForDrive(
   const titleFolder = item.year ? `${baseTitle} (${item.year})` : baseTitle;
 
   const template = drive?.pathTemplate || '{type}/{subtype}/{country}/{title}';
-  const built = template
+  const seriesLike =
+    item.mediaType === 'series' ||
+    (item.mediaType === 'animation' && item.animationFormat === 'series');
+  const seasonFolder =
+    seriesLike && item.seasonNumber && item.seasonNumber > 0
+      ? `Season ${String(item.seasonNumber).padStart(2, '0')}`
+      : '';
+  const hasSeasonToken = template.includes('{season}');
+  const builtSegments = template
     .replace(/\{type\}/g, typeFolder)
     .replace(/\{subtype\}/g, subtypeFolder)
     .replace(/\{country\}/g, primaryCountry)
     .replace(/\{title\}/g, titleFolder)
+    .replace(/\{season\}/g, seasonFolder)
     .split('/')
     .map((seg) => sanitizePathPart(seg))
-    .filter(Boolean)
-    .join('/');
+    .filter(Boolean);
+  // Never invent a season folder when the season is unknown.
+  if (!hasSeasonToken && seasonFolder) builtSegments.push(seasonFolder);
+  const built = builtSegments.join('/');
 
   const root = drive?.rootLabel?.replace(/[\\/]+$/, '') || 'Archive';
   const separator = root.includes('\\') ? '\\' : '/';

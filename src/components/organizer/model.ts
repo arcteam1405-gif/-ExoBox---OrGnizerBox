@@ -22,6 +22,9 @@ export interface Decision {
   title?: OrganizerIdentifiedTitle;
   at: number;
   manual?: boolean;
+  season?: number | null;
+  episode?: number | null;
+  mediaRole?: string;
 }
 
 export interface OrganizerRawEntry {
@@ -166,11 +169,87 @@ export function normalizeTitle(title: OrganizerIdentifiedTitle): OrganizerIdenti
   };
 }
 
+const PERSIAN_NUMBERS: Record<string, number> = {
+  اول: 1,
+  نخست: 1,
+  دوم: 2,
+  سوم: 3,
+  چهارم: 4,
+  پنجم: 5,
+  ششم: 6,
+  هفتم: 7,
+  هشتم: 8,
+  نهم: 9,
+  دهم: 10,
+  یازدهم: 11,
+  دوازدهم: 12,
+};
+
+function latinDigits(value: string): string {
+  return value
+    .replace(/[۰-۹]/g, (ch) => String(ch.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (ch) => String(ch.charCodeAt(0) - 0x0660));
+}
+
+function numberValue(token: string): number | null {
+  const normalized = latinDigits(token).trim().toLowerCase();
+  if (/^\d{1,3}$/.test(normalized)) return Number(normalized);
+  return PERSIAN_NUMBERS[normalized] ?? null;
+}
+
+export function seasonFromFolderName(folder: string): number | null {
+  const cleaned = latinDigits(folder).trim().toLowerCase().replace(/[_\-.]/g, ' ');
+  const compact = cleaned.replace(/\s+/g, ' ');
+  let match = compact.match(/^s(\d{1,2})$/);
+  if (match) return Number(match[1]);
+  match = compact.match(/^(?:season|series)\s+(.+)$/);
+  if (match) return numberValue(match[1]);
+  match = compact.match(/^فصل\s*(.+)$/);
+  if (match) return numberValue(match[1]);
+  match = compact.match(/^فصل(.+)$/);
+  if (match) return numberValue(match[1]);
+  return null;
+}
+
+function isExtrasFolder(folder: string): boolean {
+  return /^(extras?|bonus|behind[ ._-]*the[ ._-]*scenes|interviews?|deleted[ ._-]*scenes?|featurettes?|samples?|trailers?|artwork|posters?|subtitles?|metadata|downloads?|temporary|temp)$/i.test(
+    latinDigits(folder).trim()
+  ) || /اضافه|اضافات|پشت[\s_\-‌]*صحنه|مصاحبه|نمونه|تریلر/.test(folder);
+}
+
+export function folderContextForPath(path: string): {
+  season: number | null;
+  extra: boolean;
+} {
+  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean);
+  parts.pop();
+  let season: number | null = null;
+  let extra = false;
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index];
+    if (isExtrasFolder(part)) extra = true;
+    if (season === null) {
+      const parsed = seasonFromFolderName(part);
+      if (parsed !== null && parsed >= 1 && parsed <= 99) season = parsed;
+    }
+  }
+  return { season, extra };
+}
+
 export function parseTech(
   fileName: string,
-  result: OrganizerIdentifyResult | null
-): { quality: number | null; audio: AudioKind; season: number | null; episode: number | null } {
-  const lower = fileName.toLowerCase();
+  result: OrganizerIdentifyResult | null,
+  path = '',
+  decision?: Decision | null
+): {
+  quality: number | null;
+  audio: AudioKind;
+  season: number | null;
+  episode: number | null;
+  mediaRole: string;
+} {
+  const lower = latinDigits(fileName).toLowerCase();
+  const folder = folderContextForPath(path);
   let quality: number | null = null;
   if (/(2160p|\b4k\b)/i.test(lower)) quality = 2160;
   else if (/1080p/i.test(lower)) quality = 1080;
@@ -181,12 +260,22 @@ export function parseTech(
   else if (/(hardsub|zirnevis|زیرنویس|\.sub\.|\bsub\b|subbed)/i.test(lower)) audio = 'sub';
   let season = result?.parsedSeason ?? null;
   let episode = result?.parsedEpisode ?? null;
-  const match = lower.match(/s(\d{1,2})e(\d{1,3})/);
+  const match = lower.match(/s(\d{1,2})[ ._-]*e(\d{1,3})/);
   if (match) {
     if (season === null) season = Number(match[1]);
     if (episode === null) episode = Number(match[2]);
   }
-  return { quality, audio, season, episode };
+  if (season === null && folder.season !== null) season = folder.season;
+  if (episode === null) {
+    const bare = lower.replace(/\.[a-z0-9]{2,4}$/, '').trim();
+    if (/^\d{1,2}$/.test(bare) && season !== null) episode = Number(bare);
+  }
+  if (decision?.season !== undefined && decision.season !== null) season = decision.season;
+  if (decision?.episode !== undefined && decision.episode !== null) episode = decision.episode;
+  let mediaRole = decision?.mediaRole || result?.mediaRole || 'unknown';
+  if (folder.extra && !decision?.mediaRole) mediaRole = 'extra';
+  if (episode !== null && mediaRole === 'unknown') mediaRole = 'episode';
+  return { quality, audio, season, episode, mediaRole };
 }
 
 export function isAlreadyOrganized(file: OrganizerScannedFile, library: MediaItem[]): boolean {
@@ -257,6 +346,12 @@ export function buildMediaItem(
   const title = entry.chosen;
   if (!title) return null;
   const isSeries = title.kind === 'series';
+  const tech = parseTech(
+    entry.file.fileName,
+    entry.result,
+    entry.file.relativePath || entry.file.path,
+    entry.decision
+  );
   return {
     id: mediaIdForPath(entry.file.path),
     mediaType: isSeries ? 'series' : 'movie',
@@ -287,6 +382,22 @@ export function buildMediaItem(
     runtime: null,
     seasonsCount: isSeries ? title.latestSeason ?? null : null,
     episodesCount: isSeries ? title.latestEpisode ?? null : null,
+    seriesId: isSeries ? title.id : null,
+    seasonNumber: isSeries ? tech.season : null,
+    episodeNumber: isSeries ? tech.episode : null,
+    episodeTitle: null,
+    mediaRole: tech.mediaRole,
+    seasons:
+      isSeries && tech.season !== null
+        ? [
+            {
+              seasonNumber: tech.season,
+              episodeCount: 1,
+              folderName: `Season ${String(tech.season).padStart(2, '0')}`,
+              episodeFiles: [entry.file.fileName],
+            },
+          ]
+        : undefined,
   };
 }
 
@@ -298,7 +409,12 @@ export function analyzeVersions(entries: Entry[]): {
   for (const entry of entries) {
     if (!entry.chosen) continue;
     if (entry.status === 'ignored') continue;
-    const tech = parseTech(entry.file.fileName, entry.result);
+    const tech = parseTech(
+      entry.file.fileName,
+      entry.result,
+      entry.file.relativePath || entry.file.path,
+      entry.decision
+    );
     const key = `${entry.chosen.id}|${tech.season ?? ''}|${tech.episode ?? ''}`;
     let group = map.get(key);
     if (!group) {

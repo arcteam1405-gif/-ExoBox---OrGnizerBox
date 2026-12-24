@@ -167,6 +167,12 @@ async fn migrate_path_indexes(pool: &SqlitePool) -> Result<(), String> {
         ("media_items", "needs_review", "needs_review INTEGER NOT NULL DEFAULT 0"),
         ("media_items", "seasons_count", "seasons_count INTEGER"),
         ("media_items", "episodes_count", "episodes_count INTEGER"),
+        // Series/episode identity is additive and nullable; old movie rows stay readable.
+        ("media_items", "series_id", "series_id TEXT"),
+        ("media_items", "season_number", "season_number INTEGER"),
+        ("media_items", "episode_number", "episode_number INTEGER"),
+        ("media_items", "episode_title", "episode_title TEXT"),
+        ("media_items", "media_role", "media_role TEXT"),
         ("seasons", "folder_path", "folder_path TEXT"),
         // ستون‌های کاتالوگ کامل (فیلم‌۲مدیا + زردفیلم) برای نصب‌های قدیمی.
         ("f2m_items", "site", "site TEXT NOT NULL DEFAULT 'f2m'"),

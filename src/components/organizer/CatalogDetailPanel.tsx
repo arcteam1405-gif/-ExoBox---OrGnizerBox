@@ -99,6 +99,8 @@ export function CatalogDetailPanel({
   const [searchResult, setSearchResult] = useState<OrganizerCatalogSearchResult | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [seasonInput, setSeasonInput] = useState('');
+  const [episodeInput, setEpisodeInput] = useState('');
 
   const entryPath = entry?.file.path ?? '';
 
@@ -114,6 +116,20 @@ export function CatalogDetailPanel({
     const initial = entry.chosen;
     setDetailId(initial?.id ?? null);
     setDetail(initial ? normalizeTitle(initial) : null);
+    setSeasonInput(
+      entry.result?.parsedSeason != null
+        ? String(entry.result.parsedSeason)
+        : entry.decision?.season != null
+          ? String(entry.decision.season)
+          : ''
+    );
+    setEpisodeInput(
+      entry.result?.parsedEpisode != null
+        ? String(entry.result.parsedEpisode)
+        : entry.decision?.episode != null
+          ? String(entry.decision.episode)
+          : ''
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entryPath]);
 
@@ -173,11 +189,16 @@ export function CatalogDetailPanel({
 
   const confirmWithDetail = () => {
     if (!entry || !detail) return;
+    const seasonNumber = /^\d{1,2}$/.test(seasonInput.trim()) ? Number(seasonInput.trim()) : null;
+    const episodeNumber = /^\d{1,3}$/.test(episodeInput.trim()) ? Number(episodeInput.trim()) : null;
     onDecision(entry.file.path, {
       action: 'confirm',
       title: normalizeTitle(detail),
       at: Date.now(),
       manual: true,
+      season: seasonNumber,
+      episode: episodeNumber,
+      mediaRole: episodeNumber !== null ? 'episode' : 'movie',
     });
   };
 
@@ -417,7 +438,31 @@ export function CatalogDetailPanel({
               {entry.result?.episodeKnown === false ? (
                 <span style={{ color: 'var(--warning)' }}>این قسمت در کاتالوگ موجود نیست</span>
               ) : null}
+              {entry.result?.seasonSource ? (
+                <span>منبع فصل: {entry.result.seasonSource.startsWith('parent_folder') ? 'پوشه فصل' : entry.result.seasonSource === 'manual' ? 'دستی' : 'نام فایل'}</span>
+              ) : null}
+              {entry.result?.episodeSource ? (
+                <span>منبع قسمت: {entry.result.episodeSource === 'filename_number' ? 'شماره فایل' : entry.result.episodeSource === 'manual' ? 'دستی' : 'نام فایل'}</span>
+              ) : null}
+              {entry.result?.mediaRole === 'extra' ? (
+                <span className="exo-badge exo-badge-warning">محتوای اضافی</span>
+              ) : null}
             </div>
+            {entry.result?.explanation ? (
+              <p className="mt-1.5 text-[10.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                {entry.result.explanation}
+              </p>
+            ) : null}
+            {entry.result?.conflicts?.map((conflict) => (
+              <p key={conflict} className="mt-1 text-[10.5px]" style={{ color: 'var(--danger)' }}>
+                تضاد: {conflict}
+              </p>
+            ))}
+            {entry.result?.warnings?.map((warning) => (
+              <p key={warning} className="mt-1 text-[10.5px]" style={{ color: 'var(--warning)' }}>
+                هشدار: {warning}
+              </p>
+            ))}
             {entry.result ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px]">
                 <span className="font-mono-num" style={{ color: 'var(--text-secondary)' }}>
@@ -549,6 +594,31 @@ export function CatalogDetailPanel({
                 </div>
               ) : null}
 
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-[10.5px]" style={{ color: 'var(--text-secondary)' }}>
+                  فصل (اختیاری)
+                  <input
+                    value={seasonInput}
+                    onChange={(event) => setSeasonInput(event.target.value.replace(/[^0-9]/g, ''))}
+                    inputMode="numeric"
+                    className="exo-input mt-1 h-8 w-full px-2 text-[12px]"
+                    placeholder="مثلاً 2"
+                  />
+                </label>
+                <label className="text-[10.5px]" style={{ color: 'var(--text-secondary)' }}>
+                  قسمت (اختیاری)
+                  <input
+                    value={episodeInput}
+                    onChange={(event) => setEpisodeInput(event.target.value.replace(/[^0-9]/g, ''))}
+                    inputMode="numeric"
+                    className="exo-input mt-1 h-8 w-full px-2 text-[12px]"
+                    placeholder="مثلاً 5"
+                  />
+                </label>
+              </div>
+              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                این مقادیر با تصمیم دستی شما ذخیره می‌شوند و در پیش‌نمایش مقصد استفاده خواهند شد.
+              </p>
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"

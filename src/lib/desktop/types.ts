@@ -702,6 +702,9 @@ export interface OrganizerIdentifyRequest {
   imdbId?: string | null;
   tmdbId?: string | null;
   kind?: string | null;
+  path?: string | null;
+  root?: string | null;
+  relativePath?: string | null;
 }
 
 export interface OrganizerCatalogSeason {
@@ -816,6 +819,13 @@ export interface OrganizerIdentifyResult {
   parsedEpisode: number | null;
   episodeKnown: boolean | null;
   source: string;
+  titleSource?: string | null;
+  seasonSource?: string | null;
+  episodeSource?: string | null;
+  explanation: string;
+  warnings: string[];
+  conflicts: string[];
+  mediaRole: string;
 }
 
 export interface OrganizerScanRequest {
@@ -844,6 +854,8 @@ export interface OrganizerScanResult {
 export interface OrganizerBatchFile {
   path: string;
   fileName: string;
+  root?: string;
+  relativePath?: string;
 }
 
 export interface OrganizerBatchIdentifyItem {

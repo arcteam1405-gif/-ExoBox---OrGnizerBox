@@ -151,6 +151,25 @@ jobs:
             throw "cargo check failed with exit code $code"
           }
 
+      - name: Organizer, scanner and video-role Rust tests
+        shell: pwsh
+        run: |
+          $filters = @('organizer::', 'scanner::', 'video_role::')
+          foreach ($filter in $filters) {
+            $safe = $filter.Replace(':', '')
+            $log = Join-Path $env:RUNNER_TEMP "cargo-test-$safe.log"
+            cargo test --manifest-path src-tauri/Cargo.toml --locked --target x86_64-pc-windows-gnu --lib $filter 2>&1 | Tee-Object -FilePath $log
+            $code = $LASTEXITCODE
+            if ($code -ne 0) {
+              $lines = @(Get-Content $log)
+              $chunk = ($lines | Select-Object -Last 80) -join "`n"
+              if ($chunk.Length -gt 12000) { $chunk = $chunk.Substring($chunk.Length - 12000) }
+              $msg = ($chunk -replace '%','%25' -replace "`r",'' -replace "`n",'%0A')
+              Write-Host "::error title=Rust tests ($filter)::$msg"
+              throw "cargo test $filter failed with exit code $code"
+            }
+          }
+
       # Build from a drive without spaces: windres fails on paths with spaces.
       - name: Build Windows NSIS installer
         shell: pwsh

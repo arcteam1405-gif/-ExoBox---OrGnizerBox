@@ -110,6 +110,8 @@ pub struct RoleContext {
     pub source_confirmed_trailer: bool,
     /// تأیید دستی معتبر کاربر با نقش مشخص (فقط یکی).
     pub manual_role: Option<VideoRole>,
+    /// فایل داخل پوشه محتوای اضافی/پشت‌صحنه/تریلر است؛ هرگز قسمت عادی نیست.
+    pub in_extras_folder: bool,
     /// probe واقعی در دسترس بود. اگر false باشد، فقط شواهد نام و ساختار پوشه
     /// ملاک است و نام کوتاه/مبهم خودکار انتخاب نمی‌شود.
     pub probe_available: bool,
@@ -123,6 +125,7 @@ impl Default for RoleContext {
             allow_short_feature: false,
             source_confirmed_trailer: false,
             manual_role: None,
+            in_extras_folder: false,
             probe_available: true,
         }
     }
@@ -186,15 +189,135 @@ fn year_only_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^(19\d{2}|20[0-3]\d)$").unwrap())
 }
 
-fn series_folder_regex() -> &'static Regex {
+fn extras_folder_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)(?:^|[^a-z0-9])(?:season|series|s)[ ._-]*\d{1,2}(?:[^a-z0-9]|$)|فصل").unwrap())
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?:^|[^a-z0-9])(?:extras?|bonus|behind[ ._-]*the[ ._-]*scenes|interviews?|deleted[ ._-]*scenes?|featurettes?|samples?|trailers?|artwork|posters?|subtitles?|metadata|downloads?|temporary|temp|making[ ._-]*of)(?:[^a-z0-9]|$)|اضافه|اضافات|پشت[\s_\-‌]*صحنه|مصاحبه|صحنه[\s_\-‌]*های[\s_\-‌]*حذف|نمونه|تریلر|تیزر|زیرنویس|پوستر|فراداده|موقت",
+        )
+        .unwrap()
+    })
 }
 
-/// نام پوشه شبیه فصل سریال است؟
+fn irrelevant_folder_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^(?:\d{3,4}p|4k|8k|uhd|hdr|hdr10|bluray|blu-ray|web[ ._-]*dl|webrip|hdrip|dvdrip|remux|dubbed|dub|dual|subbed|sub|hardsub|softsub|farsi|persian|انگلیسی|دوبله|دوزبانه|زیرنویس|کیفیت|نسخه)$")
+            .unwrap()
+    })
+}
+
+fn persian_number_word(token: &str) -> Option<i64> {
+    let normalized = crate::fsutil::to_latin_digits(token).trim().to_lowercase();
+    match normalized.as_str() {
+        "اول" | "نخست" => Some(1),
+        "دوم" => Some(2),
+        "سوم" => Some(3),
+        "چهارم" => Some(4),
+        "پنجم" => Some(5),
+        "ششم" => Some(6),
+        "هفتم" => Some(7),
+        "هشتم" => Some(8),
+        "نهم" => Some(9),
+        "دهم" => Some(10),
+        "یازدهم" => Some(11),
+        "دوازدهم" => Some(12),
+        "سیزدهم" => Some(13),
+        "چهاردهم" => Some(14),
+        "پانزدهم" => Some(15),
+        "شانزدهم" => Some(16),
+        "هفدهم" => Some(17),
+        "هجدهم" => Some(18),
+        "نوزدهم" => Some(19),
+        "بیستم" => Some(20),
+        _ => normalized.parse::<i64>().ok(),
+    }
+}
+
+/// شماره صریح پوشه فصل را برمی‌گرداند؛ پوشه عددی تنها (مثل `01`) فصل نیست.
+/// الگوها: Season 1/Season 01/S01/S1/Series 1/فصل اول/فصل ۱/فصل ۲/فصل سوم.
+pub fn parse_season_folder_number(folder_name: &str) -> Option<i64> {
+    let digits = to_latin_digits(folder_name).trim().to_lowercase();
+    if digits.is_empty() || extras_folder_regex().is_match(&digits) || irrelevant_folder_regex().is_match(&digits) {
+        return None;
+    }
+    let cleaned = digits.replace(['_', '.', '-'], " ");
+    let tokens: Vec<&str> = cleaned.split_whitespace().collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    // S01 / S1 / S 01
+    if let Some(first) = tokens.first() {
+        if let Some(rest) = first.strip_prefix('s') {
+            if !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()) {
+                if let Ok(number) = rest.parse::<i64>() {
+                    return ((1..=99).contains(&number)).then_some(number);
+                }
+            }
+            if rest.is_empty() && tokens.len() == 2 {
+                if let Some(number) = persian_number_word(tokens[1]) {
+                    return ((1..=99).contains(&number)).then_some(number);
+                }
+            }
+        }
+        // فصل۱ / فصل ۱ / فصل اول
+        if let Some(rest) = first.strip_prefix("فصل") {
+            let value = if rest.is_empty() { tokens.get(1).copied() } else { Some(rest) };
+            if let Some(number) = value.and_then(persian_number_word) {
+                return ((1..=99).contains(&number)).then_some(number);
+            }
+        }
+        if matches!(*first, "season" | "series" | "فصل") && tokens.len() >= 2 {
+            if let Some(number) = persian_number_word(tokens[1]) {
+                return ((1..=99).contains(&number)).then_some(number);
+            }
+        }
+    }
+    None
+}
+
+/// نام پوشه صریحاً یک فصل سریال است؟ (پوشه عددی محض یا کیفیت، فصل نیست)
 pub fn is_series_folder_name(folder_name: &str) -> bool {
+    parse_season_folder_number(folder_name).is_some()
+}
+
+/// پوشه محتوای اضافی/پشت‌صحنه/تریلر/نمونه است؟ هرگز فصل یا قسمت عادی نیست.
+pub fn is_extras_folder_name(folder_name: &str) -> bool {
     let normalized = to_latin_digits(folder_name);
-    series_folder_regex().is_match(&normalized)
+    extras_folder_regex().is_match(&normalized)
+}
+
+/// پوشه‌ای مثل 1080p/Dubbed/Subbed که نه فصل است و نه نام سریال.
+pub fn is_irrelevant_folder_name(folder_name: &str) -> bool {
+    let digits = to_latin_digits(folder_name);
+    let normalized = digits.trim();
+    if normalized.is_empty() {
+        return true;
+    }
+    if normalized.chars().all(|ch| ch.is_ascii_digit()) {
+        return true;
+    }
+    irrelevant_folder_regex().is_match(&normalized.to_lowercase())
+        || req_tokens_are_technical(normalized)
+}
+
+fn req_tokens_are_technical(name: &str) -> bool {
+    let lowered = name.to_lowercase();
+    let tokens: Vec<&str> = lowered
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '\u{200C}')
+        .filter(|token| !token.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return true;
+    }
+    let technical = [
+        "480p", "720p", "1080p", "2160p", "4k", "8k", "uhd", "hdr", "hdr10", "webdl",
+        "webrip", "bluray", "brrip", "bdrip", "hdrip", "dvdrip", "remux", "x264", "x265",
+        "hevc", "aac", "ac3", "dts", "dubbed", "dub", "dual", "sub", "subbed", "hardsub",
+        "softsub", "farsi", "persian", "quality", "version", "دوبله", "دوزبانه", "زیرنویس",
+        "کیفیت", "نسخه",
+    ];
+    tokens.iter().all(|token| technical.contains(token))
 }
 
 /// نام خام فایل بدون پسوند و نرمال‌شده (ارقام لاتین، حروف کوچک).
@@ -309,6 +432,11 @@ pub fn classify(name: &str, size_bytes: u64, probe: &ProbeSummary, ctx: &RoleCon
             let (s, e) = parse_episode(name).map(|(s, e)| (s, e)).unwrap_or((None, None));
             return make(manual, reasons, false, s, e);
         }
+    }
+
+    if ctx.in_extras_folder {
+        reasons.push("فایل داخل پوشه محتوای اضافی/پشت‌صحنه است؛ قسمت عادی محسوب نمی‌شود".to_string());
+        return make(VideoRole::SampleExtra, reasons, false, None, None);
     }
 
     let trailer_name = has_trailer_marker(name);
@@ -497,8 +625,39 @@ mod tests {
             allow_short_feature: false,
             source_confirmed_trailer: false,
             manual_role: None,
+            in_extras_folder: false,
             probe_available: true,
         }
+    }
+
+    #[test]
+    fn folder_names_distinguish_seasons_from_noise() {
+        assert_eq!(parse_season_folder_number("Season 01"), Some(1));
+        assert_eq!(parse_season_folder_number("Season 1"), Some(1));
+        assert_eq!(parse_season_folder_number("S01"), Some(1));
+        assert_eq!(parse_season_folder_number("S1"), Some(1));
+        assert_eq!(parse_season_folder_number("فصل اول"), Some(1));
+        assert_eq!(parse_season_folder_number("فصل ۱"), Some(1));
+        assert_eq!(parse_season_folder_number("فصل دوم"), Some(2));
+        assert_eq!(parse_season_folder_number("فصل ۲"), Some(2));
+        assert_eq!(parse_season_folder_number("فصل سوم"), Some(3));
+        assert_eq!(parse_season_folder_number("فصل ۳"), Some(3));
+        assert_eq!(parse_season_folder_number("01"), None);
+        assert_eq!(parse_season_folder_number("1080p"), None);
+        assert_eq!(parse_season_folder_number("Dubbed"), None);
+        assert!(is_extras_folder_name("Extras"));
+        assert!(is_extras_folder_name("Behind the Scenes"));
+        assert!(is_extras_folder_name("پشت صحنه"));
+        assert!(is_irrelevant_folder_name("1080p"));
+        assert!(is_irrelevant_folder_name("Dubbed"));
+    }
+
+    #[test]
+    fn file_inside_extras_folder_is_not_an_episode() {
+        let mut ctx = series_ctx();
+        ctx.in_extras_folder = true;
+        let d = classify("01.mp4", 200_000_000, &probe(Some(600.0), true), &ctx);
+        assert_eq!(d.role, VideoRole::SampleExtra);
     }
 
     fn series_ctx() -> RoleContext {

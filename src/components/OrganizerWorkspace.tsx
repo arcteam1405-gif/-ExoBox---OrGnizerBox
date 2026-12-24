@@ -405,7 +405,12 @@ export function OrganizerWorkspace({
         if (cancelRef.current || scan.cancelled) break;
         const chunk = scan.files.slice(offset, offset + CHUNK_SIZE);
         const outcome = await identifyOrganizerBatch(
-          chunk.map((file) => ({ path: file.path, fileName: file.fileName }))
+          chunk.map((file) => ({
+            path: file.path,
+            fileName: file.fileName,
+            root: file.root,
+            relativePath: file.relativePath,
+          }))
         );
         catalogMessage = outcome.catalogAvailable ? '' : outcome.message;
         const byPath = new Map(outcome.items.map((item) => [item.path, item]));
@@ -441,7 +446,12 @@ export function OrganizerWorkspace({
     setBusyPath(entry.file.path);
     try {
       const outcome = await identifyOrganizerBatch([
-        { path: entry.file.path, fileName: entry.file.fileName },
+        {
+          path: entry.file.path,
+          fileName: entry.file.fileName,
+          root: entry.file.root,
+          relativePath: entry.file.relativePath,
+        },
       ]);
       const found = outcome.items[0];
       setRawEntries((prev) =>
@@ -489,7 +499,12 @@ export function OrganizerWorkspace({
       if (!chosen) continue;
       if (chosen.kind === 'series') {
         seriesIds.add(chosen.id);
-        const tech = parseTech(entry.file.fileName, entry.result);
+        const tech = parseTech(
+          entry.file.fileName,
+          entry.result,
+          entry.file.relativePath || entry.file.path,
+          entry.decision
+        );
         if (tech.episode !== null) episodes += 1;
       } else {
         movieIds.add(chosen.id);
@@ -556,10 +571,14 @@ export function OrganizerWorkspace({
     if (previewRows.length === 0) return;
     setCheckingDest(true);
     try {
-      const folders = Array.from(
-        new Set(previewRows.map((row) => row.plan.fullDisplayPath).filter(Boolean))
+      const paths = Array.from(
+        new Set(
+          previewRows
+            .flatMap((row) => [row.plan.fullDisplayPath, row.destinationFile])
+            .filter(Boolean)
+        )
       );
-      const statuses = await inspectPaths(folders);
+      const statuses = await inspectPaths(paths);
       const next: Record<string, boolean> = {};
       for (const status of statuses) next[status.path] = Boolean(status.exists);
       setDestStatus(next);
@@ -586,6 +605,19 @@ export function OrganizerWorkspace({
     }
     if (destStatus[row.plan.fullDisplayPath]) {
       warnings.push('پوشه مقصد از قبل وجود دارد؛ فایل‌ها با تأیید موتور انتقال در آن قرار می‌گیرند.');
+    }
+    const destinationFile = `${row.plan.fullDisplayPath.replace(/[\\/]+$/, '')}${row.plan.fullDisplayPath.includes('\\') ? '\\' : '/'}${row.entry.file.fileName}`;
+    if (destStatus[destinationFile]) {
+      warnings.push('فایل مقصد از قبل وجود دارد؛ هیچ فایلی بازنویسی نمی‌شود و انتقال باید متوقف یا به مقصد دیگر هدایت شود.');
+    }
+    const normalizedFile = destinationFile.toLowerCase();
+    const sameDestination = previewRows.filter((candidate) => {
+      const candidateFolder = candidate.plan.fullDisplayPath.replace(/[\\/]+$/, '');
+      const separator = candidate.plan.fullDisplayPath.includes('\\') ? '\\' : '/';
+      return `${candidateFolder}${separator}${candidate.entry.file.fileName}`.toLowerCase() === normalizedFile;
+    }).length;
+    if (sameDestination > 1) {
+      warnings.push('چند فایل همین مسیر مقصد را دارند؛ ابتدا نام یا فصل را اصلاح کنید.');
     }
     return warnings;
   };
@@ -1070,7 +1102,12 @@ export function OrganizerWorkspace({
             {listEntries.slice(0, 400).map((entry) => {
               const selected = selectedPath === entry.file.path;
               const chosen = entry.chosen;
-              const tech = parseTech(entry.file.fileName, entry.result);
+              const tech = parseTech(
+                entry.file.fileName,
+                entry.result,
+                entry.file.relativePath || entry.file.path,
+                entry.decision
+              );
               const inLib = titleIsInLibrary(chosen, library);
               return (
                 <button
@@ -1230,7 +1267,7 @@ export function OrganizerWorkspace({
                       <span className="font-mono-num">{humanBytes(item.entry.file.sizeBytes)}</span>
                       <span className={`exo-badge ${STATUS_TONES[item.entry.status]}`}>{STATUS_LABELS[item.entry.status]}</span>
                       {item.entry.queuedJobId ? <span className="exo-badge exo-badge-accent">در صف انتقال</span> : null}
-                      {item.duplicate ? <span className="exo-badge exo-badge-warning">نسخه تکراری واقعی</span> : null}
+                      {item.duplicate ? <span className="exo-badge exo-badge-warning">کیفیت/زبان یکسان (نیازمند بررسی هش)</span> : null}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
@@ -1341,7 +1378,12 @@ export function OrganizerWorkspace({
             {previewRows.map((row) => {
               const warnings = warningsFor(row);
               const done = Boolean(row.entry.queuedJobId);
-              const tech = parseTech(row.entry.file.fileName, row.entry.result);
+              const tech = parseTech(
+                row.entry.file.fileName,
+                row.entry.result,
+                row.entry.file.relativePath || row.entry.file.path,
+                row.entry.decision
+              );
               return (
                 <div key={row.entry.file.path} className="border-b px-3 py-2.5" style={{ borderColor: 'var(--border)' }}>
                   <div className="flex flex-wrap items-start justify-between gap-2">

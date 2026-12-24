@@ -180,22 +180,9 @@ pub fn is_animation_name(value: &str) -> bool {
 }
 
 pub fn parse_season_number(folder_name: &str, fallback: u32) -> u32 {
-    let normalized = to_latin_digits(folder_name);
-    if let Some(captures) = season_regex().captures(&normalized) {
-        if let Some(number) = captures.get(1).and_then(|m| m.as_str().parse::<u32>().ok()) {
-            if (1..=99).contains(&number) {
-                return number;
-            }
-        }
-    }
-    if let Some(captures) = bare_number_regex().captures(&normalized) {
-        if let Some(number) = captures.get(1).and_then(|m| m.as_str().parse::<u32>().ok()) {
-            if (1..=99).contains(&number) {
-                return number;
-            }
-        }
-    }
-    fallback
+    crate::commands::video_role::parse_season_folder_number(folder_name)
+        .map(|number| number as u32)
+        .unwrap_or(fallback)
 }
 
 fn file_name_of(path: &Path) -> String {
@@ -435,12 +422,22 @@ fn scan_folder_core(
             height: None,
             failed: false,
         });
+        let parents: Vec<&str> = parts.iter().take(parts.len().saturating_sub(1)).copied().collect();
+        let in_extras_folder = parents
+            .iter()
+            .any(|folder| crate::commands::video_role::is_extras_folder_name(folder));
+        let season_number = parents.iter().rev().find_map(|folder| {
+            crate::commands::video_role::parse_season_folder_number(folder)
+        });
+        let has_explicit_season_folder = season_number.is_some();
+        let series_context = root_series_context || has_explicit_season_folder || in_extras_folder;
         let ctx = RoleContext {
             series_context,
             work_identity_known: true,
             allow_short_feature: is_animation,
             source_confirmed_trailer: false,
             manual_role: None,
+            in_extras_folder,
             probe_available: probed.is_some(),
         };
         let decision = classify(&raw.file_name, raw.size, &probe, &ctx);
@@ -460,17 +457,23 @@ fn scan_folder_core(
             }
             VideoRole::MainMovie => {
                 main_files.push(scanned.clone());
-                if in_subfolder {
-                    let folder = folder_name.to_string();
-                    match season_groups.iter_mut().find(|(name, _)| name == &folder) {
-                        Some((_, bucket)) => bucket.push(scanned),
-                        None => season_groups.push((folder, vec![scanned])),
-                    }
-                }
             }
             VideoRole::Episode => {
-                if in_subfolder {
-                    let folder = folder_name.to_string();
+                // Explicit filename season wins; otherwise explicit folder season.
+                // Never invent Season 01 from alphabetical folder order.
+                let effective_season = decision
+                    .season_number
+                    .map(|value| value as i64)
+                    .or(season_number);
+                if let Some(season) = effective_season {
+                    let folder = parents
+                        .iter()
+                        .find(|folder| {
+                            crate::commands::video_role::parse_season_folder_number(folder)
+                                == Some(season)
+                        })
+                        .map(|folder| folder.to_string())
+                        .unwrap_or_else(|| format!("Season {season:02}"));
                     match season_groups.iter_mut().find(|(name, _)| name == &folder) {
                         Some((_, bucket)) => bucket.push(scanned),
                         None => season_groups.push((folder, vec![scanned])),
@@ -594,7 +597,9 @@ fn scan_folder_core(
         let number = if folder_name.is_empty() {
             1
         } else {
-            parse_season_number(&folder_name, index as u32 + 1)
+            crate::commands::video_role::parse_season_folder_number(&folder_name)
+                .map(|value| value as u32)
+                .unwrap_or_else(|| parse_season_number(&folder_name, index as u32 + 1))
         };
         let episode_files: Vec<String> = bucket.iter().map(|f| f.file_name.clone()).collect();
 
@@ -914,6 +919,37 @@ mod tests {
         assert_eq!(scan.kind, "movie_file");
         assert_eq!(scan.primary_file_name, "");
         assert!(scan.files[0].needs_review);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn season_folders_keep_same_episode_numbers_separate() {
+        let root = temp_root("two_seasons");
+        touch(&root.join("Season 01").join("01.mp4"), 2048);
+        touch(&root.join("Season 01").join("02.mp4"), 2048);
+        touch(&root.join("Season 02").join("01.mp4"), 2048);
+        let scan = scan_folder_impl(&root).unwrap();
+        assert_eq!(scan.kind, "series_folder");
+        assert_eq!(scan.seasons.len(), 2);
+        assert_eq!(scan.seasons[0].season_number, 1);
+        assert_eq!(scan.seasons[1].season_number, 2);
+        assert_eq!(scan.seasons[0].episode_count, 2);
+        assert_eq!(scan.seasons[1].episode_count, 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn extras_folder_is_not_a_season() {
+        let root = temp_root("extras_season");
+        touch(&root.join("Season 01").join("01.mp4"), 2048);
+        touch(&root.join("Extras").join("Behind the Scenes.mp4"), 2048);
+        touch(&root.join("Extras").join("02.mp4"), 2048);
+        let scan = scan_folder_impl(&root).unwrap();
+        assert_eq!(scan.kind, "series_folder");
+        assert_eq!(scan.seasons.len(), 1);
+        assert_eq!(scan.seasons[0].season_number, 1);
+        assert_eq!(scan.seasons[0].episode_count, 1);
+        assert!(scan.files.iter().any(|file| file.file_name == "Behind the Scenes.mp4" && file.role == "sample_extra"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

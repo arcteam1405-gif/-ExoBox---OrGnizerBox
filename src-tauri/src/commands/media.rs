@@ -355,6 +355,11 @@ pub fn row_to_media(row: &SqliteRow) -> MediaItem {
         tmdb_id: oi(row, "tmdb_id"),
         custom_order: i(row, "custom_order"),
         notes: os(row, "notes"),
+        series_id: os(row, "series_id"),
+        season_number: oi(row, "season_number"),
+        episode_number: oi(row, "episode_number"),
+        episode_title: os(row, "episode_title"),
+        media_role: os(row, "media_role"),
         created_at: i(row, "created_at"),
     }
 }
@@ -706,8 +711,9 @@ async fn insert_item(
             source_path, drive_id, target_folder_path, organization_status, total_size_bytes,
             custom_order, tmdb_id, folder_name, source_html_name, media_format,
             primary_file_name, primary_file_path, poster_path, trailer_path, metadata_path,
+            series_id, season_number, episode_number, episode_title, media_role,
             notes, created_at
-         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET
             media_type = excluded.media_type,
             animation_format = excluded.animation_format,
@@ -743,6 +749,11 @@ async fn insert_item(
             poster_path = excluded.poster_path,
             trailer_path = excluded.trailer_path,
             metadata_path = excluded.metadata_path,
+            series_id = excluded.series_id,
+            season_number = excluded.season_number,
+            episode_number = excluded.episode_number,
+            episode_title = excluded.episode_title,
+            media_role = excluded.media_role,
             notes = excluded.notes",
     )
     .bind(&item.id)
@@ -780,6 +791,11 @@ async fn insert_item(
     .bind(poster_path.as_deref())
     .bind(trailer_path.as_deref())
     .bind(metadata_path.as_deref())
+    .bind(item.series_id.as_deref())
+    .bind(item.season_number)
+    .bind(item.episode_number)
+    .bind(item.episode_title.as_deref())
+    .bind(item.media_role.as_deref())
     .bind(item.notes.as_deref())
     .bind(item.created_at)
     .execute(&mut **tx)

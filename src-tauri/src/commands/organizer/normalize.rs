@@ -195,7 +195,7 @@ pub fn filename_norm(input: &str) -> String {
     finish_filename_norm(&out)
 }
 
-/// Very small release-name parser (title, year, season/episode, quality, audio).
+/// Structured release-name parser. Every value keeps its evidence source.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedRelease {
     pub title: String,
@@ -205,6 +205,11 @@ pub struct ParsedRelease {
     pub quality: Option<i64>,
     pub audio: Option<String>,
     pub filename_norm: String,
+    pub season_source: Option<String>,
+    pub episode_source: Option<String>,
+    pub title_source: Option<String>,
+    pub is_extra: bool,
+    pub warnings: Vec<String>,
 }
 
 fn parse_sxxexx(token: &str) -> Option<(i64, i64)> {
@@ -247,6 +252,119 @@ fn parse_nxnn(token: &str) -> Option<(i64, i64)> {
     }
 }
 
+fn persian_ordinal(token: &str) -> Option<i64> {
+    let normalized = latin_digits(token).trim().to_lowercase();
+    let value = match normalized.as_str() {
+        "اول" | "نخست" => 1,
+        "دوم" => 2,
+        "سوم" => 3,
+        "چهارم" => 4,
+        "پنجم" => 5,
+        "ششم" => 6,
+        "هفتم" => 7,
+        "هشتم" => 8,
+        "نهم" => 9,
+        "دهم" => 10,
+        "یازدهم" => 11,
+        "دوازدهم" => 12,
+        "سیزدهم" => 13,
+        "چهاردهم" => 14,
+        "پانزدهم" => 15,
+        "شانزدهم" => 16,
+        "هفدهم" => 17,
+        "هجدهم" => 18,
+        "نوزدهم" => 19,
+        "بیستم" => 20,
+        other => other.parse::<i64>().ok()?,
+    };
+    (1..=999).contains(&value).then_some(value)
+}
+
+fn parse_e_token(token: &str) -> Option<i64> {
+    let lower = token.to_lowercase();
+    for prefix in ["episode", "ep", "e"] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            if !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()) {
+                let value = rest.parse::<i64>().ok()?;
+                if (1..=999).contains(&value) {
+                    return Some(value);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_s_token(token: &str) -> Option<i64> {
+    let lower = token.to_lowercase();
+    let rest = lower.strip_prefix('s')?;
+    if rest.is_empty() || !rest.chars().all(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    let value = rest.parse::<i64>().ok()?;
+    (1..=99).contains(&value).then_some(value)
+}
+
+/// A file stem that is only a small number (for example `01`). It is used as
+/// an episode number ONLY when an explicit season-folder supplies context.
+pub fn bare_episode_number(input: &str) -> Option<i64> {
+    let digits = latin_digits(input);
+    let stem = strip_extension(digits.trim());
+    if stem.is_empty() || !stem.chars().all(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    let value = stem.parse::<i64>().ok()?;
+    // Years (4 digits) and large numbers are not episode numbers.
+    if (1..=99).contains(&value) {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+fn has_extra_token(lower_name: &str) -> bool {
+    let phrase = lower_name.to_lowercase();
+    if [
+        "behind the scenes",
+        "behind.the.scenes",
+        "behind_the_scenes",
+        "making of",
+        "making.of",
+        "deleted scenes",
+        "پشت صحنه",
+        "پشت‌صحنه",
+        "صحنه‌های حذف",
+    ]
+    .iter()
+    .any(|needle| phrase.contains(needle))
+    {
+        return true;
+    }
+    let words = words_with_positions(&phrase.replace('_', "."));
+    words.iter().any(|word| {
+        matches!(
+            word.lower.as_str(),
+            "extras"
+                | "extra"
+                | "bonus"
+                | "interview"
+                | "interviews"
+                | "featurette"
+                | "featurettes"
+                | "sample"
+                | "samples"
+                | "trailer"
+                | "trailers"
+                | "اضافات"
+                | "اضافه"
+                | "مصاحبه"
+                | "نمونه"
+                | "تریلر"
+                | "تیزر"
+        )
+    })
+}
+
 /// Parse a release file name into identification hints.
 pub fn parse_release_name(input: &str) -> ParsedRelease {
     let digits = latin_digits(input);
@@ -256,43 +374,126 @@ pub fn parse_release_name(input: &str) -> ParsedRelease {
         filename_norm: filename_norm(input),
         ..Default::default()
     };
+    let mut head_end = stem.len();
+    let mut year_start: Option<usize> = None;
+    let mut extra_seen = false;
 
     for (index, word) in words.iter().enumerate() {
+        let lower = word.lower.as_str();
+        let next_value = |offset: usize| -> Option<i64> {
+            words.get(index + offset).and_then(|next| persian_ordinal(&next.lower))
+        };
+        let mut marker_start: Option<usize> = None;
+
         if parsed.season.is_none() {
-            if let Some((season, episode)) = parse_sxxexx(&word.lower) {
+            if let Some((season, episode)) = parse_sxxexx(lower) {
                 parsed.season = Some(season);
                 parsed.episode = Some(episode);
-            } else if let Some((season, episode)) = parse_nxnn(&word.lower) {
+                parsed.season_source = Some("filename".to_string());
+                parsed.episode_source = Some("filename".to_string());
+                marker_start = Some(word.start);
+            } else if let Some((season, episode)) = parse_nxnn(lower) {
                 parsed.season = Some(season);
                 parsed.episode = Some(episode);
-            } else if word.lower == "s" || word.lower == "season" {
+                parsed.season_source = Some("filename".to_string());
+                parsed.episode_source = Some("filename".to_string());
+                marker_start = Some(word.start);
+            } else if let Some(season) = parse_s_token(lower) {
+                parsed.season = Some(season);
+                parsed.season_source = Some("filename".to_string());
+                marker_start = Some(word.start);
                 if let Some(next) = words.get(index + 1) {
-                    if let Some(ep_word) = words.get(index + 2) {
-                        if let Some(episode) = ep_word.lower.strip_prefix('e') {
-                            if let (Ok(season), Ok(episode)) =
-                                (next.lower.parse::<i64>(), episode.parse::<i64>())
-                            {
-                                if (1..=99).contains(&season) && (1..=999).contains(&episode) {
-                                    parsed.season = Some(season);
+                    if let Some(episode) = parse_e_token(&next.lower) {
+                        parsed.episode = Some(episode);
+                        parsed.episode_source = Some("filename".to_string());
+                    } else if matches!(next.lower.as_str(), "e" | "ep" | "episode")
+                        && next_value(2).is_some()
+                    {
+                        parsed.episode = next_value(2);
+                        parsed.episode_source = Some("filename".to_string());
+                    }
+                }
+            } else if lower == "s" || lower == "season" || lower == "series" {
+                if let Some(season) = next_value(1) {
+                    if (1..=99).contains(&season) {
+                        parsed.season = Some(season);
+                        parsed.season_source = Some("filename".to_string());
+                        marker_start = Some(word.start);
+                        if let Some(next) = words.get(index + 2) {
+                            if let Some(episode) = parse_e_token(&next.lower) {
+                                parsed.episode = Some(episode);
+                                parsed.episode_source = Some("filename".to_string());
+                            } else if matches!(next.lower.as_str(), "e" | "ep" | "episode") {
+                                if let Some(episode) = next_value(3) {
                                     parsed.episode = Some(episode);
+                                    parsed.episode_source = Some("filename".to_string());
                                 }
                             }
                         }
                     }
                 }
+            } else if let Some(rest) = lower.strip_prefix("فصل") {
+                let season = if rest.is_empty() {
+                    next_value(1)
+                } else {
+                    persian_ordinal(rest)
+                };
+                if let Some(season) = season.filter(|value| (1..=99).contains(value)) {
+                    parsed.season = Some(season);
+                    parsed.season_source = Some("filename".to_string());
+                    marker_start = Some(word.start);
+                    let offset = if rest.is_empty() { 2 } else { 1 };
+                    if let Some(next) = words.get(index + offset) {
+                        if next.lower == "قسمت" {
+                            if let Some(episode) = next_value(offset + 1) {
+                                if (1..=999).contains(&episode) {
+                                    parsed.episode = Some(episode);
+                                    parsed.episode_source = Some("filename".to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if lower == "قسمت" {
+                if let Some(episode) = next_value(1) {
+                    if (1..=999).contains(&episode) {
+                        parsed.episode = Some(episode);
+                        parsed.episode_source = Some("filename".to_string());
+                        marker_start = Some(word.start);
+                    }
+                }
+            } else if lower == "e" || lower == "ep" || lower == "episode" {
+                if let Some(episode) = next_value(1) {
+                    if (1..=999).contains(&episode) {
+                        parsed.episode = Some(episode);
+                        parsed.episode_source = Some("filename".to_string());
+                        marker_start = Some(word.start);
+                    }
+                }
+            } else if let Some(episode) = parse_e_token(lower) {
+                parsed.episode = Some(episode);
+                parsed.episode_source = Some("filename".to_string());
+                marker_start = Some(word.start);
             }
         }
-        if parsed.year.is_none() && word.lower.len() == 4 {
-            if let Ok(year) = word.lower.parse::<i64>() {
+
+        if let Some(start) = marker_start {
+            head_end = head_end.min(start);
+        }
+
+        if parsed.year.is_none() && index > 0 && lower.len() == 4 {
+            if let Ok(year) = lower.parse::<i64>() {
                 if (1800..=2099).contains(&year) {
                     parsed.year = Some(year);
+                    year_start = Some(word.start);
+                    head_end = head_end.min(word.start);
                 }
             }
         }
         if parsed.quality.is_none() {
-            let digits = word.lower.trim_end_matches('p');
-            if digits != word.lower {
-                if let Ok(quality) = digits.parse::<i64>() {
+            let quality_digits = lower.trim_end_matches('p');
+            if quality_digits != lower {
+                if let Ok(quality) = quality_digits.parse::<i64>() {
                     if matches!(quality, 480 | 720 | 1080 | 2160) {
                         parsed.quality = Some(quality);
                     }
@@ -300,38 +501,39 @@ pub fn parse_release_name(input: &str) -> ParsedRelease {
             }
         }
         if parsed.audio.is_none() {
-            if matches!(
-                word.lower.as_str(),
-                "dubbed" | "dual" | "dublaj" | "دوبله"
-            ) {
+            if matches!(lower, "dubbed" | "dual" | "dublaj" | "دوبله") {
                 parsed.audio = Some("dubbed_dual".to_string());
-            } else if matches!(
-                word.lower.as_str(),
-                "sub" | "subbed" | "hardsub" | "zirnevis" | "زیرنویس"
-            ) {
+            } else if matches!(lower, "sub" | "subbed" | "hardsub" | "zirnevis" | "زیرنویس") {
                 parsed.audio = Some("hardsub".to_string());
             }
         }
-    }
-
-    let mut head_end = stem.len();
-    for word in &words {
-        let is_marker = parse_sxxexx(&word.lower).is_some()
-            || parse_nxnn(&word.lower).is_some()
-            || (word.lower.len() == 4
-                && word.lower.parse::<i64>().map(|year| (1800..=2099).contains(&year)).unwrap_or(false));
-        if is_marker {
+        if index > 0 && is_release_token(lower) && marker_start.is_none() {
             head_end = head_end.min(word.start);
         }
+        if matches!(lower, "extra" | "extras" | "bonus" | "featurette" | "featurettes" | "interview" | "interviews" | "sample" | "samples" | "trailer" | "trailers" | "اضافه" | "اضافات" | "مصاحبه" | "نمونه" | "تریلر" | "تیزر") {
+            extra_seen = true;
+        }
     }
+
     let head = stem[..head_end].trim_matches(|ch: char| {
-        ch == '.' || ch == '-' || ch == ' ' || ch == '_'
+        ch == '.' || ch == '-' || ch == ' ' || ch == '_' || ch == ',' || ch == '(' || ch == ')'
     });
     parsed.title = head
         .replace('.', " ")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
+    parsed.title_source = if parsed.title.is_empty() {
+        None
+    } else {
+        Some("filename".to_string())
+    };
+    // An explicit episode marker wins over an incidental word such as "Extras".
+    parsed.is_extra = has_extra_token(&stem) && parsed.episode.is_none();
+    if extra_seen && parsed.episode.is_some() {
+        parsed.warnings.push("نشانه محتوای اضافی همراه با شماره قسمت در نام فایل دیده شد.".to_string());
+    }
+    let _ = year_start;
     parsed
 }
 
@@ -435,5 +637,54 @@ mod tests {
         assert_eq!(find_imdb_id("Movie.2024.tt1234567.mkv"), Some("tt1234567".to_string()));
         assert_eq!(find_imdb_id("Movie.2024.mkv"), None);
         assert_eq!(normalize_tmdb_id(" tt 123 "), Some("123".to_string()));
+    }
+
+    #[test]
+    fn release_patterns_cover_standard_and_persian_forms() {
+        let cases = [
+            ("Show.S01E01.mkv", "Show", Some(1), Some(1)),
+            ("Show.S1E1.mkv", "Show", Some(1), Some(1)),
+            ("Show.S01.E01.mkv", "Show", Some(1), Some(1)),
+            ("Show.S01_E01.mkv", "Show", Some(1), Some(1)),
+            ("Show.S01.E01.1080p.mkv", "Show", Some(1), Some(1)),
+            ("Show.1x01.mkv", "Show", Some(1), Some(1)),
+            ("Show.01x01.mkv", "Show", Some(1), Some(1)),
+            ("Show.E01.mkv", "Show", None, Some(1)),
+            ("Show.Episode.01.mkv", "Show", None, Some(1)),
+            ("Show.Episode_01.mkv", "Show", None, Some(1)),
+            ("Show.Season.01.Episode.01.mkv", "Show", Some(1), Some(1)),
+            ("Show.Season 02 Episode 03.mkv", "Show", Some(2), Some(3)),
+            ("Show - قسمت ۱۳.mkv", "Show", None, Some(13)),
+            ("Show - فصل ۲ قسمت ۰۵.mkv", "Show", Some(2), Some(5)),
+            ("Show - فصل دوم قسمت پنجم.mkv", "Show", Some(2), Some(5)),
+        ];
+        for (input, title, season, episode) in cases {
+            let parsed = parse_release_name(input);
+            assert_eq!(parsed.title, title, "title for {input}");
+            assert_eq!(parsed.season, season, "season for {input}");
+            assert_eq!(parsed.episode, episode, "episode for {input}");
+        }
+    }
+
+    #[test]
+    fn parser_rejects_incidental_numbers_and_extra_content() {
+        let year = parse_release_name("Dune.Part.Two.2024.1080p.mkv");
+        assert_eq!(year.year, Some(2024));
+        assert_eq!(year.season, None);
+        assert_eq!(year.episode, None);
+        let movie = parse_release_name("1917.2019.1080p.mkv");
+        assert_eq!(movie.year, Some(2019));
+        assert_eq!(movie.episode, None);
+        let disc = parse_release_name("Movie.Disc.2.1080p.mkv");
+        assert_eq!(disc.episode, None);
+        let bare = parse_release_name("01.mkv");
+        assert_eq!(bare.episode, None);
+        assert_eq!(bare.season, None);
+        assert_eq!(bare_episode_number("01.mkv"), Some(1));
+        assert_eq!(bare_episode_number("2024.mkv"), None);
+        assert_eq!(bare_episode_number("101.mkv"), None);
+        let extra = parse_release_name("Behind the Scenes.mkv");
+        assert!(extra.is_extra);
+        assert_eq!(extra.episode, None);
     }
 }

@@ -90,6 +90,15 @@ pub struct IdentifyMediaRequest {
     /// `movie` or `series`, when already known.
     #[serde(default)]
     pub kind: Option<String>,
+    /// Absolute path on disk (read-only context).
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Scan root selected by the user.
+    #[serde(default)]
+    pub root: Option<String>,
+    /// Path relative to the scan root, including the filename.
+    #[serde(default)]
+    pub relative_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -199,6 +208,17 @@ pub struct IdentifyMediaResult {
     /// For a series: is the requested season/episode present in `links`?
     pub episode_known: Option<bool>,
     pub source: String,
+    /// Evidence source for title/season/episode (filename, parent_folder, manual).
+    pub title_source: Option<String>,
+    pub season_source: Option<String>,
+    pub episode_source: Option<String>,
+    /// Human-readable explanation of the decision.
+    pub explanation: String,
+    /// Non-fatal warnings and mandatory-review conflicts.
+    pub warnings: Vec<String>,
+    pub conflicts: Vec<String>,
+    /// `episode` | `movie` | `extra` | `unknown`.
+    pub media_role: String,
 }
 
 struct TitleRecord {
@@ -640,12 +660,115 @@ fn release_keys(parsed: &normalize::ParsedRelease, request: &IdentifyMediaReques
     if !parsed.title.is_empty() {
         push(&parsed.title);
     }
-    if let Some(raw) = request.raw_name.as_deref() {
-        if request.title.is_none() && parsed.title.is_empty() {
-            push(raw);
+    keys
+}
+
+#[derive(Debug, Default)]
+struct FolderContext {
+    title: Option<String>,
+    season: Option<i64>,
+    season_folder: Option<String>,
+    extra_folder: Option<String>,
+}
+
+fn split_path_parts(raw: &str) -> Vec<String> {
+    raw.split(['/', '\\'])
+        .map(|part| part.trim().trim_matches('"').to_string())
+        .filter(|part| !part.is_empty() && part != ".")
+        .collect()
+}
+
+fn is_file_leaf(value: &str, raw_name: &str) -> bool {
+    !raw_name.is_empty() && value.eq_ignore_ascii_case(raw_name)
+        || value.contains('.')
+}
+
+/// Build folder evidence from the relative path, or from the absolute path
+/// relative to the selected scan root. A folder is evidence, not truth.
+fn build_folder_context(request: &IdentifyMediaRequest, raw_name: &str) -> FolderContext {
+    let raw_file_name = request
+        .raw_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(raw_name);
+    let mut parents: Vec<String> = Vec::new();
+    let relative = request.relative_path.as_deref().unwrap_or_default().trim();
+    if !relative.is_empty() {
+        let mut parts = split_path_parts(relative);
+        if parts
+            .last()
+            .map(|leaf| is_file_leaf(leaf, raw_file_name))
+            .unwrap_or(false)
+        {
+            parts.pop();
+        }
+        parents = parts;
+    } else if let Some(path) = request.path.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        let mut parts = split_path_parts(path);
+        if parts
+            .last()
+            .map(|leaf| is_file_leaf(leaf, raw_file_name))
+            .unwrap_or(false)
+        {
+            parts.pop();
+        }
+        if let Some(root) = request.root.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            let root_parts = split_path_parts(root);
+            let prefix_matches = root_parts.len() <= parts.len()
+                && root_parts
+                    .iter()
+                    .zip(parts.iter())
+                    .all(|(left, right)| left.eq_ignore_ascii_case(right));
+            if prefix_matches {
+                parts.drain(0..root_parts.len());
+            }
+        }
+        parents = parts;
+    }
+
+    let mut context = FolderContext::default();
+    for folder in parents.iter().rev() {
+        let lower = folder.to_lowercase();
+        if lower.is_empty() || lower.ends_with(':') {
+            continue;
+        }
+        if super::video_role::is_extras_folder_name(folder) {
+            if context.extra_folder.is_none() {
+                context.extra_folder = Some(folder.clone());
+            }
+            continue;
+        }
+        if context.season.is_none() {
+            if let Some(season) = super::video_role::parse_season_folder_number(folder) {
+                context.season = Some(season);
+                context.season_folder = Some(folder.clone());
+                continue;
+            }
+        }
+        if super::video_role::is_irrelevant_folder_name(folder) {
+            continue;
+        }
+        if context.title.is_none() {
+            let parsed_folder = normalize::parse_release_name(folder);
+            let title = parsed_folder.title.trim();
+            if !title.is_empty() {
+                context.title = Some(title.to_string());
+            }
         }
     }
-    keys
+    context
+}
+
+fn source_label(source: &Option<String>) -> &str {
+    match source.as_deref() {
+        Some("manual") => "ورودی دستی",
+        Some("parent_folder") => "پوشه والد",
+        Some("filename_number") => "شماره در نام فایل",
+        Some(value) if value.starts_with("parent_folder:") => "پوشه فصل",
+        Some("filename") | None => "نام فایل",
+        Some(_) => "شواهد فایل",
+    }
 }
 
 async fn collect_seeds(
@@ -839,33 +962,112 @@ async fn identify_with_pool(
     request: &IdentifyMediaRequest,
 ) -> Result<IdentifyMediaResult, String> {
     let raw_name = request.raw_name.as_deref().unwrap_or_default();
-    let parsed = normalize::parse_release_name(raw_name);
-    let keys = release_keys(&parsed, request);
-    let fts_available = has_fts(pool).await;
+    let mut parsed = normalize::parse_release_name(raw_name);
+    let folder_ctx = build_folder_context(request, raw_name);
+    let mut warnings: Vec<String> = parsed.warnings.clone();
+    let mut conflicts: Vec<String> = Vec::new();
 
-    let effective_title = request
+    let request_title = request
         .title
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| parsed.title.clone());
-    let effective_year = request.year.or(parsed.year);
-    let effective_season = request.season.or(parsed.season);
-    let effective_episode = request.episode.or(parsed.episode);
-    let effective_kind = request
+        .map(str::to_string);
+    let mut effective_title = request_title.clone().unwrap_or_else(|| parsed.title.clone());
+    let mut title_source: Option<String> = if request_title.is_some() {
+        Some("manual".to_string())
+    } else {
+        parsed.title_source.clone()
+    };
+    let bare_stem = normalize::bare_episode_number(raw_name);
+    let title_is_bare_number = bare_stem.is_some()
+        && !effective_title.is_empty()
+        && effective_title.chars().all(|ch| ch.is_ascii_digit());
+    if (effective_title.is_empty() || title_is_bare_number)
+        && folder_ctx.title.is_some()
+        && (folder_ctx.season.is_some() || folder_ctx.extra_folder.is_some())
+    {
+        if let Some(folder_title) = folder_ctx.title.clone() {
+            effective_title = folder_title.clone();
+            parsed.title = folder_title;
+            parsed.title_source = Some("parent_folder".to_string());
+            title_source = Some("parent_folder".to_string());
+        }
+    }
+
+    let mut effective_season = request.season.or(parsed.season);
+    let mut effective_episode = request.episode.or(parsed.episode);
+    let mut season_source = if request.season.is_some() {
+        Some("manual".to_string())
+    } else {
+        parsed.season_source.clone()
+    };
+    let mut episode_source = if request.episode.is_some() {
+        Some("manual".to_string())
+    } else {
+        parsed.episode_source.clone()
+    };
+
+    // A bare number such as `01.mkv` becomes an episode ONLY with an explicit
+    // season folder. Without that context it stays ambiguous.
+    if request.episode.is_none() && effective_episode.is_none() && folder_ctx.season.is_some() {
+        if let Some(bare) = normalize::bare_episode_number(raw_name) {
+            effective_episode = Some(bare);
+            episode_source = Some("filename_number".to_string());
+        }
+    }
+
+    if request.season.is_none() {
+        if let Some(folder_season) = folder_ctx.season {
+            let folder_source = folder_ctx
+                .season_folder
+                .as_deref()
+                .map(|name| format!("parent_folder:{name}"))
+                .unwrap_or_else(|| "parent_folder".to_string());
+            match effective_season {
+                Some(file_season) if file_season != folder_season => {
+                    conflicts.push(format!(
+                        "فصل نام فایل ({file_season}) با پوشه فصل ({folder_season}) یکسان نیست"
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    // Only attach a season when there is episode evidence too.
+                    if effective_episode.is_some() || request.season.is_some() {
+                        effective_season = Some(folder_season);
+                        season_source = Some(folder_source);
+                    }
+                }
+            }
+        }
+    }
+
+    let has_episode_evidence = effective_season.is_some() || effective_episode.is_some();
+    let explicit_kind = request
         .kind
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(|value| value.to_lowercase())
-        .or_else(|| {
-            if effective_season.is_some() || effective_episode.is_some() {
-                Some("series".to_string())
-            } else {
-                None
-            }
-        });
+        .map(|value| value.to_lowercase());
+    if explicit_kind.as_deref() == Some("movie") && has_episode_evidence {
+        conflicts.push("فایل نشانه فصل/قسمت دارد اما نوع آن فیلم تعیین شده است".to_string());
+    }
+    let effective_kind = explicit_kind.or_else(|| {
+        if has_episode_evidence {
+            Some("series".to_string())
+        } else {
+            None
+        }
+    });
+    let effective_year = request.year.or(parsed.year);
+    let mut media_role = if has_episode_evidence {
+        "episode".to_string()
+    } else {
+        "unknown".to_string()
+    };
+
+    let keys = release_keys(&parsed, request);
+    let fts_available = has_fts(pool).await;
 
     let mut result = IdentifyMediaResult {
         state: "unmatched".to_string(),
@@ -880,9 +1082,52 @@ async fn identify_with_pool(
         parsed_episode: effective_episode,
         episode_known: None,
         source: "catalog.sqlite3".to_string(),
+        title_source,
+        season_source,
+        episode_source,
+        explanation: String::new(),
+        warnings: warnings.clone(),
+        conflicts: conflicts.clone(),
+        media_role: media_role.clone(),
     };
 
+    if let Some(extra_folder) = folder_ctx.extra_folder.clone().or_else(|| {
+        if parsed.is_extra {
+            Some("نام فایل".to_string())
+        } else {
+            None
+        }
+    }) {
+        result.state = CATALOG_STATE_NEEDS_REVIEW.to_string();
+        result.media_role = "extra".to_string();
+        result.reason = format!(
+            "محتوای اضافی/پشت‌صحنه/نمونه از پوشه یا نام «{extra_folder}» تشخیص داده شد؛ به‌عنوان قسمت عادی شناسایی نمی‌شود."
+        );
+        result.warnings = warnings.clone();
+        result.conflicts = conflicts.clone();
+        return Ok(result);
+    }
+
+    if bare_stem.is_some()
+        && folder_ctx.title.is_none()
+        && folder_ctx.season.is_none()
+        && folder_ctx.extra_folder.is_none()
+    {
+        result.state = CATALOG_STATE_NEEDS_REVIEW.to_string();
+        result.reason = "شماره تنها بدون پوشه سریال/فصل زمینه معتبر ندارد؛ برای شناسایی خودکار کافی نیست.".to_string();
+        result.warnings = warnings.clone();
+        result.conflicts = conflicts.clone();
+        return Ok(result);
+    }
+
     if keys.is_empty() && request.imdb_id.is_none() && request.tmdb_id.is_none() {
+        if has_episode_evidence {
+            result.state = CATALOG_STATE_NEEDS_REVIEW.to_string();
+            result.reason = "شماره فصل/قسمت بدون نام سریال یا زمینه معتبر کافی نیست؛ نیازمند بازبینی است.".to_string();
+            result.warnings = warnings.clone();
+            result.conflicts = conflicts.clone();
+            return Ok(result);
+        }
         result.reason = "نام یا عنوان برای شناسایی وجود ندارد.".to_string();
         return Ok(result);
     }
@@ -980,6 +1225,52 @@ async fn identify_with_pool(
         result.reason = "شناسایی قطعی نیست و به بازبینی نیاز دارد.".to_string();
     }
 
+    if !result.conflicts.is_empty() {
+        result.state = CATALOG_STATE_NEEDS_REVIEW.to_string();
+        result.title = None;
+        result.matched_by.clear();
+        result.episode_known = None;
+        result.reason = format!("تضاد شواهد؛ بازبینی دستی لازم است: {}", result.conflicts.join("؛ "));
+        result.explanation = result.reason.clone();
+        result.media_role = media_role.clone();
+        return Ok(result);
+    }
+
+    if let Some(title) = result.title.as_ref() {
+        if title.kind == "series" && effective_episode.is_some() {
+            media_role = "episode".to_string();
+        } else if title.kind == "movie" {
+            media_role = "movie".to_string();
+        }
+        let title_label = if !title.title_fa.trim().is_empty() {
+            title.title_fa.clone()
+        } else {
+            title.title_en.clone()
+        };
+        let season_text = effective_season
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "نامشخص".to_string());
+        let episode_text = effective_episode
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "نامشخص".to_string());
+        result.explanation = format!(
+            "عنوان «{}» از {}؛ فصل {} از {}؛ قسمت {} از {}.",
+            title_label,
+            source_label(&result.title_source),
+            season_text,
+            source_label(&result.season_source),
+            episode_text,
+            source_label(&result.episode_source)
+        );
+        if result.episode_known == Some(false) {
+            warnings.push("این قسمت در کاتالوگ ثبت نشده است؛ فایل محلی حذف نمی‌شود.".to_string());
+        }
+    } else if result.explanation.is_empty() {
+        result.explanation = result.reason.clone();
+    }
+    result.media_role = media_role;
+    result.warnings = warnings;
+
     Ok(result)
 }
 
@@ -1022,6 +1313,10 @@ pub const ORGANIZER_SCAN_LIMIT: usize = 20_000;
 pub struct OrganizerBatchFile {
     pub path: String,
     pub file_name: String,
+    #[serde(default)]
+    pub root: String,
+    #[serde(default)]
+    pub relative_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1231,6 +1526,17 @@ async fn identify_batch_with_pool(
         };
         let request = IdentifyMediaRequest {
             raw_name: Some(name.clone()),
+            path: Some(file.path.clone()),
+            root: if file.root.is_empty() {
+                None
+            } else {
+                Some(file.root.clone())
+            },
+            relative_path: if file.relative_path.is_empty() {
+                None
+            } else {
+                Some(file.relative_path.clone())
+            },
             ..Default::default()
         };
         match identify_with_pool(pool, columns, catalog_dir, &request).await {
@@ -2112,10 +2418,14 @@ mod tests {
             OrganizerBatchFile {
                 path: "C:/tmp/Verity.2026.1080p.mkv".to_string(),
                 file_name: "Verity.2026.1080p.mkv".to_string(),
+                root: "C:/tmp".to_string(),
+                relative_path: "Verity.2026.1080p.mkv".to_string(),
             },
             OrganizerBatchFile {
                 path: "C:/tmp/No.Such.Movie.1998.mkv".to_string(),
                 file_name: "No.Such.Movie.1998.mkv".to_string(),
+                root: "C:/tmp".to_string(),
+                relative_path: "No.Such.Movie.1998.mkv".to_string(),
             },
         ];
         let outcome = identify_batch_at(&db_path, &dir, &files).await;
@@ -2396,6 +2706,171 @@ mod tests {
         assert!(info.fts_available);
         assert!(info.indexes.iter().any(|name| name == "idx_links_filename"));
         assert!(info.missing_fields.iter().any(|name| name == "synopsis_full"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn series_catalog() -> (PathBuf, SqlitePool) {
+        let (dir, pool) = test_pool().await;
+        sqlx::raw_sql(
+            r#"
+            INSERT INTO titles (id, type, title_fa, title_en, title_en_norm, aka, year, latest_season, latest_episode) VALUES
+                ('t-dark', 'series', 'تاریک', 'Dark', 'dark', '[]', 2017, 3, 30),
+                ('t-dm1', 'series', 'ماده تاریک', 'Dark Matter', 'dark matter', '[]', 2015, 3, 39),
+                ('t-dm2', 'series', 'ماده تاریک', 'Dark Matter', 'dark matter', '[]', 2015, 3, 39),
+                ('t-empty', 'series', 'سریال بدون قسمت', 'Empty Show', 'empty show', '[]', 2020, 0, 0);
+            INSERT INTO links (id, title_id, season, episode, quality, filename_norm) VALUES
+                ('ld1', 't-dark', 1, 1, 1080, 'dark.s01e01'),
+                ('ld2', 't-dark', 1, 2, 1080, 'dark.s01e02'),
+                ('ld3', 't-dark', 2, 1, 1080, 'dark.s02e01'),
+                ('ldm1', 't-dm1', 1, 1, 1080, 'dark.matter.s01e01'),
+                ('ldm2', 't-dm2', 1, 1, 1080, 'dark.matter.s01e01');
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        (dir, pool)
+    }
+
+    async fn identify_relative(db_path: &Path, dir: &Path, relative: &str) -> IdentifyMediaResult {
+        let file_name = relative.rsplit('/').next().unwrap_or(relative).to_string();
+        identify_media_at(
+            db_path,
+            dir,
+            &IdentifyMediaRequest {
+                raw_name: Some(file_name),
+                path: Some(format!("C:/archive/{relative}")),
+                root: Some("C:/archive".to_string()),
+                relative_path: Some(relative.to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn numbered_episode_in_season_folders_keeps_two_seasons_apart() {
+        let (dir, pool) = series_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let first = identify_relative(&db_path, &dir, "Dark/Season 01/01.mkv").await;
+        assert_eq!(first.state, "matched", "reason: {}", first.reason);
+        assert_eq!(first.title.as_ref().unwrap().id, "t-dark");
+        assert_eq!(first.parsed_season, Some(1));
+        assert_eq!(first.parsed_episode, Some(1));
+        assert_eq!(first.season_source.as_deref(), Some("parent_folder:Season 01"));
+        assert_eq!(first.media_role, "episode");
+        let second = identify_relative(&db_path, &dir, "Dark/Season 02/01.mkv").await;
+        assert_eq!(second.state, "matched", "reason: {}", second.reason);
+        assert_eq!(second.parsed_season, Some(2));
+        assert_eq!(second.parsed_episode, Some(1));
+        assert_eq!(second.episode_known, Some(true));
+        let third = identify_relative(&db_path, &dir, "Dark/Season 01/02.mkv").await;
+        assert_eq!(third.parsed_season, Some(1));
+        assert_eq!(third.parsed_episode, Some(2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn explicit_sxxexx_and_similar_series_are_safe() {
+        let (dir, pool) = series_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let explicit = identify_relative(&db_path, &dir, "Dark/S01E01.mkv").await;
+        assert_eq!(explicit.state, "matched");
+        assert_eq!(explicit.title.as_ref().unwrap().id, "t-dark");
+        assert_eq!(explicit.parsed_season, Some(1));
+        assert_eq!(explicit.parsed_episode, Some(1));
+        let similar = identify_relative(&db_path, &dir, "Dark/Season 01/01.mkv").await;
+        assert_eq!(similar.title.as_ref().unwrap().id, "t-dark", "Dark must not merge with Dark Matter");
+        let ambiguous = identify_relative(&db_path, &dir, "Dark Matter/S01E01.mkv").await;
+        assert_eq!(ambiguous.state, "needs_review");
+        assert!(ambiguous.title.is_none());
+        assert!(ambiguous.candidates.len() >= 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn persian_folder_and_episode_names_are_parsed() {
+        let (dir, pool) = series_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let first = identify_relative(&db_path, &dir, "Dark/فصل اول/قسمت ۰۱.mkv").await;
+        assert_eq!(first.state, "matched", "reason: {}", first.reason);
+        assert_eq!(first.title.as_ref().unwrap().id, "t-dark");
+        assert_eq!(first.parsed_season, Some(1));
+        assert_eq!(first.parsed_episode, Some(1));
+        let second = identify_relative(&db_path, &dir, "Dark/فصل دوم/قسمت ۰۱.mkv").await;
+        assert_eq!(second.state, "matched", "reason: {}", second.reason);
+        assert_eq!(second.parsed_season, Some(2));
+        assert_eq!(second.parsed_episode, Some(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ambiguous_number_and_extras_are_not_auto_identified() {
+        let (dir, pool) = series_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let ambiguous = identify_relative(&db_path, &dir, "01.mkv").await;
+        assert_eq!(ambiguous.state, "needs_review");
+        assert!(ambiguous.title.is_none());
+        let extras = identify_relative(&db_path, &dir, "Dark/Extras/Behind the Scenes.mkv").await;
+        assert_eq!(extras.state, "needs_review");
+        assert_eq!(extras.media_role, "extra");
+        assert!(extras.title.is_none());
+        let extras_number = identify_relative(&db_path, &dir, "Dark/Extras/01.mkv").await;
+        assert_eq!(extras_number.state, "needs_review");
+        assert_eq!(extras_number.media_role, "extra");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn season_conflict_requires_review_and_missing_catalog_episode_is_kept() {
+        let (dir, pool) = series_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let conflict = identify_relative(&db_path, &dir, "Dark/Season 02/S01E01.mkv").await;
+        assert_eq!(conflict.state, "needs_review");
+        assert!(conflict.title.is_none());
+        assert!(!conflict.conflicts.is_empty());
+        let missing = identify_relative(&db_path, &dir, "Dark/S03E09.mkv").await;
+        assert_eq!(missing.state, "matched");
+        assert_eq!(missing.episode_known, Some(false));
+        assert!(missing.title.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn batch_identification_preserves_folder_context() {
+        let (dir, pool) = series_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let files = vec![
+            OrganizerBatchFile {
+                path: "C:/archive/Dark/Season 01/01.mkv".to_string(),
+                file_name: "01.mkv".to_string(),
+                root: "C:/archive".to_string(),
+                relative_path: "Dark/Season 01/01.mkv".to_string(),
+            },
+            OrganizerBatchFile {
+                path: "C:/archive/Dark/Season 02/01.mkv".to_string(),
+                file_name: "01.mkv".to_string(),
+                root: "C:/archive".to_string(),
+                relative_path: "Dark/Season 02/01.mkv".to_string(),
+            },
+        ];
+        let outcome = identify_batch_at(&db_path, &dir, &files).await;
+        assert_eq!(outcome.items.len(), 2);
+        let first = outcome.items[0].result.as_ref().unwrap();
+        let second = outcome.items[1].result.as_ref().unwrap();
+        assert_eq!(first.state, "matched");
+        assert_eq!(second.state, "matched");
+        assert_eq!(first.parsed_season, Some(1));
+        assert_eq!(second.parsed_season, Some(2));
+        assert_eq!(first.parsed_episode, Some(1));
+        assert_eq!(second.parsed_episode, Some(1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

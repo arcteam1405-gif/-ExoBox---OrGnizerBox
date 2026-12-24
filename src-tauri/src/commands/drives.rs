@@ -241,16 +241,33 @@ pub fn build_relative_path(item: &MediaItem, template: &str) -> String {
         _ => base_title,
     };
 
-    template
+    let series_like = matches!(item.media_type, MediaType::Series)
+        || matches!((item.media_type, item.animation_format), (MediaType::Animation, Some(AnimationFormat::Series)));
+    let season_folder = if series_like {
+        item.season_number
+            .filter(|value| *value > 0)
+            .map(|value| format!("Season {value:02}"))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let has_season_token = template.contains("{season}");
+
+    let mut segments = template
         .replace("{type}", &type_folder)
         .replace("{subtype}", subtype_folder)
         .replace("{country}", &primary_country)
         .replace("{title}", &title_folder)
+        .replace("{season}", &season_folder)
         .split(['/', '\\'])
         .map(sanitize_path_part)
         .filter(|segment| !segment.is_empty())
-        .collect::<Vec<_>>()
-        .join("/")
+        .collect::<Vec<_>>();
+    // Unknown season must not invent Season 01.
+    if !has_season_token && !season_folder.is_empty() {
+        segments.push(season_folder);
+    }
+    segments.join("/")
 }
 
 pub fn full_display_path(root_label: &str, relative: &str) -> String {

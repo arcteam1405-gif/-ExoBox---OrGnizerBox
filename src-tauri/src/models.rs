@@ -159,6 +159,13 @@ pub struct MediaItem {
     pub tmdb_id: Option<i64>,
     pub custom_order: i64,
     pub notes: Option<String>,
+    /// Series identity extension (additive, nullable for existing movie records).
+    pub series_id: Option<String>,
+    pub season_number: Option<i64>,
+    pub episode_number: Option<i64>,
+    pub episode_title: Option<String>,
+    /// `episode` | `movie` | `extra` | `unknown`.
+    pub media_role: Option<String>,
     pub created_at: i64,
 }
 

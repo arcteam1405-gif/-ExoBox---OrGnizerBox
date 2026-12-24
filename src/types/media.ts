@@ -103,6 +103,12 @@ export interface MediaItem {
   tmdbId?: number | null;
   customOrder: number;
   notes?: string;
+  /** Series identity extension (nullable for existing movie records). */
+  seriesId?: string | null;
+  seasonNumber?: number | null;
+  episodeNumber?: number | null;
+  episodeTitle?: string | null;
+  mediaRole?: string | null;
   createdAt: number;
 }
 
