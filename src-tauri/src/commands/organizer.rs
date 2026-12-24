@@ -772,8 +772,20 @@ fn build_folder_context(request: &IdentifyMediaRequest, raw_name: &str) -> Folde
         if super::video_role::is_irrelevant_folder_name(folder) {
             continue;
         }
+        let parsed_folder = normalize::parse_release_name(folder);
+        // A folder such as `Dark.S01` or `Dark Season 1` carries both the
+        // series title and an explicit season number. Only use it when there
+        // is no episode marker in the folder name; contradictory season
+        // evidence must stay a conflict, not be invented here.
+        if context.season.is_none()
+            && parsed_folder.season.is_some()
+            && parsed_folder.episode.is_none()
+            && parsed_folder.season_source.as_deref() == Some("filename")
+        {
+            context.season = parsed_folder.season;
+            context.season_folder = Some(folder.clone());
+        }
         if context.title.is_none() {
-            let parsed_folder = normalize::parse_release_name(folder);
             let title = parsed_folder.title.trim();
             if !title.is_empty() {
                 context.title = Some(title.to_string());
@@ -3161,6 +3173,60 @@ mod tests {
         assert_eq!(second.parsed_season, Some(2));
         assert_eq!(first.parsed_episode, Some(1));
         assert_eq!(second.parsed_episode, Some(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn batch_context_survives_root_episode_persian_folder_and_titleseason_folder() {
+        let (dir, pool) = archive_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let files = vec![
+            OrganizerBatchFile {
+                path: "C:/archive/Dark/S01E01.mkv".to_string(),
+                file_name: "S01E01.mkv".to_string(),
+                root: "C:/archive".to_string(),
+                relative_path: "Dark/S01E01.mkv".to_string(),
+            },
+            OrganizerBatchFile {
+                path: "C:/archive/حشاشین/s1/01.mkv".to_string(),
+                file_name: "01.mkv".to_string(),
+                root: "C:/archive".to_string(),
+                relative_path: "حشاشین/s1/01.mkv".to_string(),
+            },
+            OrganizerBatchFile {
+                path: "C:/archive/Dark.S01/01.mkv".to_string(),
+                file_name: "01.mkv".to_string(),
+                root: "C:/archive".to_string(),
+                relative_path: "Dark.S01/01.mkv".to_string(),
+            },
+            // Older persisted entries may carry path + root without relativePath.
+            OrganizerBatchFile {
+                path: "C:/archive/Dark/S01E01.mkv".to_string(),
+                file_name: "S01E01.mkv".to_string(),
+                root: "C:/archive".to_string(),
+                relative_path: String::new(),
+            },
+        ];
+        let outcome = identify_batch_at(&db_path, &dir, &files).await;
+        assert_eq!(outcome.items.len(), 4);
+        let expected = [
+            ("t-dark", 1_i64, 1_i64),
+            ("t-hash", 1, 1),
+            ("t-dark", 1, 1),
+            ("t-dark", 1, 1),
+        ];
+        for (item, (title_id, season, episode)) in outcome.items.iter().zip(expected) {
+            let result = item
+                .result
+                .as_ref()
+                .unwrap_or_else(|| panic!("missing result for {}: {:?}", item.path, item.error));
+            assert_eq!(result.state, "matched", "{} -> {}", item.path, result.reason);
+            assert_eq!(result.title.as_ref().unwrap().id, title_id, "{}", item.path);
+            assert_eq!(result.parsed_season, Some(season), "{}", item.path);
+            assert_eq!(result.parsed_episode, Some(episode), "{}", item.path);
+            assert_eq!(result.media_role, "episode", "{}", item.path);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

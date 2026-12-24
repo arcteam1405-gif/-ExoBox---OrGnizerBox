@@ -74,7 +74,10 @@ pub fn title_norm(input: &str) -> String {
 fn strip_extension(input: &str) -> &str {
     let trimmed = input.trim();
     if let Some((stem, ext)) = trimmed.rsplit_once('.') {
-        if (2..=4).contains(&ext.len()) && ext.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        // Real media extensions are alphabetic (`mkv`, `mp4`, ...). Alphabetical
+        // folder suffixes such as `Dark.S01` or `Movie.2024` are NOT extensions
+        // and must keep their season/year token.
+        if (2..=4).contains(&ext.len()) && ext.chars().all(|ch| ch.is_ascii_alphabetic()) {
             return stem;
         }
     }
@@ -846,6 +849,18 @@ mod tests {
             assert_eq!(parsed.season, season, "season for {input}");
             assert_eq!(parsed.episode, episode, "episode for {input}");
         }
+    }
+
+    #[test]
+    fn folder_like_season_suffix_is_not_treated_as_extension() {
+        let suffixed = parse_release_name("Dark.S01");
+        assert_eq!(suffixed.title, "Dark");
+        assert_eq!(suffixed.season, Some(1));
+        assert_eq!(suffixed.episode, None);
+        let year_folder = parse_release_name("Movie.2024");
+        assert_eq!(year_folder.title, "Movie");
+        assert_eq!(year_folder.year, Some(2024));
+        assert_eq!(year_folder.season, None);
     }
 
     #[test]
