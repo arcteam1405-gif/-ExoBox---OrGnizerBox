@@ -74,10 +74,17 @@ pub fn title_norm(input: &str) -> String {
 fn strip_extension(input: &str) -> &str {
     let trimmed = input.trim();
     if let Some((stem, ext)) = trimmed.rsplit_once('.') {
-        // Real media extensions are alphabetic (`mkv`, `mp4`, ...). Alphabetical
-        // folder suffixes such as `Dark.S01` or `Movie.2024` are NOT extensions
-        // and must keep their season/year token.
-        if (2..=4).contains(&ext.len()) && ext.chars().all(|ch| ch.is_ascii_alphabetic()) {
+        // Real media extensions are alphabetic (`mkv`, `avi`, ...) or known
+        // alphanumeric containers (`mp4`, `m4v`, ...). Folder suffixes such as
+        // `Dark.S01` or `Movie.2024` are NOT extensions and must keep their
+        // season/year token.
+        let lower = ext.to_ascii_lowercase();
+        let alpha_ext = ext.chars().all(|ch| ch.is_ascii_alphabetic());
+        let media_ext = matches!(
+            lower.as_str(),
+            "mp4" | "m4v" | "m2ts" | "3gp" | "3g2" | "m4a" | "mp3"
+        );
+        if (2..=4).contains(&ext.len()) && (alpha_ext || media_ext) {
             return stem;
         }
     }
@@ -861,6 +868,12 @@ mod tests {
         assert_eq!(year_folder.title, "Movie");
         assert_eq!(year_folder.year, Some(2024));
         assert_eq!(year_folder.season, None);
+        // Alphanumeric container extensions must still be recognised so bare
+        // episode files like `01.mp4` keep working.
+        let mp4 = parse_release_name("01.mp4");
+        assert_eq!(mp4.container.as_deref(), Some("MP4"));
+        assert_eq!(bare_episode_number("01.mp4"), Some(1));
+        assert_eq!(bare_episode_number("01.mkv"), Some(1));
     }
 
     #[test]
