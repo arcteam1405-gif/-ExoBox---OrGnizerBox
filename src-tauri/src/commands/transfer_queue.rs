@@ -17,6 +17,28 @@ use crate::state::{db_error, AppState};
 
 static ENQUEUE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
+/// هویت پایدار واقعی Volume برای تشخیص «همان Volume» در موتور انتقال.
+/// اگر هویت قابل تأیید نباشد رشته خالی برمی‌گردد تا موتور به‌جای rename اتمیک،
+/// مسیر امن کپی + تأیید + سطل بازیافت را اجرا کند.
+fn volume_identity_token(path: &Path) -> String {
+    let mut current = path.to_path_buf();
+    if current.is_file() {
+        current.pop();
+    }
+    while !current.exists() {
+        if !current.pop() {
+            return String::new();
+        }
+    }
+    let root = crate::commands::data_manager::volume_root_of(&current);
+    let snap = disk_identity::probe_root(&root);
+    if snap.identity_confirmed && !snap.stable_id.trim().is_empty() {
+        snap.stable_id
+    } else {
+        String::new()
+    }
+}
+
 /// کلید دیسک فیزیکی از هویت واقعی Volume (چند دیسک فیزیکی با هم).
 fn physical_disk_key_for(path: &Path) -> String {
     let snap = disk_identity::probe_root(path);
@@ -118,21 +140,31 @@ pub async fn enqueue_transfer_job(
         }
     }
 
+    // Move روی همان Volume نیاز به کپی و فضای اضافه ندارد؛ هویت واقعی Volume
+    // مقایسه می‌شود، نه فقط حرف درایو.
+    let source_volume_id = volume_identity_token(&raw_source);
+    let destination_volume_id = volume_identity_token(&allowed_root);
+    let same_volume_move = delete_source
+        && !source_volume_id.is_empty()
+        && source_volume_id.eq_ignore_ascii_case(&destination_volume_id);
+
     // اعتبارسنجی ظرفیت با رزروهای فعال همان Volume و حاشیه امن.
     let volume_key = volume_key_for(allowed_path);
-    if let Some((_capacity, free)) = real_volume_space(allowed_path) {
-        let reserved = reserved_by_volume(&state.pool).await?;
-        let already_reserved = *reserved.get(&volume_key).unwrap_or(&0);
-        let allocatable = free.saturating_sub(already_reserved);
-        let safety = safety_margin_bytes(total_bytes);
-        let needed = total_bytes.saturating_add(safety);
-        if allocatable < needed {
-            return Err(format!(
-                "فضای قابل تخصیص ({}) برای حجم کار ({}) به‌علاوه حاشیه امن ({}) کافی نیست؛ کار به صف اضافه نشد.",
-                human_bytes(allocatable),
-                human_bytes(total_bytes),
-                human_bytes(safety)
-            ));
+    if !same_volume_move {
+        if let Some((_capacity, free)) = real_volume_space(allowed_path) {
+            let reserved = reserved_by_volume(&state.pool).await?;
+            let already_reserved = *reserved.get(&volume_key).unwrap_or(&0);
+            let allocatable = free.saturating_sub(already_reserved);
+            let safety = safety_margin_bytes(total_bytes);
+            let needed = total_bytes.saturating_add(safety);
+            if allocatable < needed {
+                return Err(format!(
+                    "فضای قابل تخصیص ({}) برای حجم کار ({}) به‌علاوه حاشیه امن ({}) کافی نیست؛ کار به صف اضافه نشد.",
+                    human_bytes(allocatable),
+                    human_bytes(total_bytes),
+                    human_bytes(safety)
+                ));
+            }
         }
     }
 
@@ -150,6 +182,8 @@ pub async fn enqueue_transfer_job(
         source_disk_key,
         mode: if delete_source { "move".to_string() } else { "copy_only".to_string() },
         priority: priority.unwrap_or(0),
+        source_volume_id,
+        destination_volume_id,
     };
     let job_id = state.transfer.enqueue(request).await?;
     state.transfer.get_job(&job_id).await
@@ -334,20 +368,27 @@ pub(crate) async fn enqueue_manifest_job(
                 .unwrap_or(0)
         })
         .sum();
+    let source_volume_id = volume_identity_token(source_path);
+    let destination_volume_id = volume_identity_token(&allowed_root);
+    let same_volume_move = mode == "move"
+        && !source_volume_id.is_empty()
+        && source_volume_id.eq_ignore_ascii_case(&destination_volume_id);
     let volume_key = volume_key_for(&allowed_root);
-    if let Some((_capacity, free)) = real_volume_space(&allowed_root) {
-        let reserved = reserved_by_volume(pool).await?;
-        let already_reserved = *reserved.get(&volume_key).unwrap_or(&0);
-        let allocatable = free.saturating_sub(already_reserved);
-        let safety = safety_margin_bytes(total_bytes);
-        let needed = total_bytes.saturating_add(safety);
-        if allocatable < needed {
-            return Err(format!(
-                "فضای قابل تخصیص ({}) برای حجم کار ({}) به‌علاوه حاشیه امن ({}) کافی نیست؛ کار به صف اضافه نشد.",
-                human_bytes(allocatable),
-                human_bytes(total_bytes),
-                human_bytes(safety)
-            ));
+    if !same_volume_move {
+        if let Some((_capacity, free)) = real_volume_space(&allowed_root) {
+            let reserved = reserved_by_volume(pool).await?;
+            let already_reserved = *reserved.get(&volume_key).unwrap_or(&0);
+            let allocatable = free.saturating_sub(already_reserved);
+            let safety = safety_margin_bytes(total_bytes);
+            let needed = total_bytes.saturating_add(safety);
+            if allocatable < needed {
+                return Err(format!(
+                    "فضای قابل تخصیص ({}) برای حجم کار ({}) به‌علاوه حاشیه امن ({}) کافی نیست؛ کار به صف اضافه نشد.",
+                    human_bytes(allocatable),
+                    human_bytes(total_bytes),
+                    human_bytes(safety)
+                ));
+            }
         }
     }
 
@@ -365,6 +406,8 @@ pub(crate) async fn enqueue_manifest_job(
         source_disk_key,
         mode: mode.to_string(),
         priority: 0,
+        source_volume_id,
+        destination_volume_id,
         kind: kind.to_string(),
         payload: payload.to_string(),
         entries,
@@ -386,6 +429,18 @@ pub(crate) async fn ensure_retry_capacity(
             "پوشه مقصد «{}» برای تلاش مجدد در دسترس نیست (هارد آفلاین است؟).",
             job.destination_root
         ));
+    }
+    // Move روی همان Volume با rename اتمیک نیاز به فضای اضافه ندارد.
+    let same_volume_flag: i64 = sqlx::query_scalar(
+        "SELECT same_volume FROM transfer_jobs WHERE id = ?",
+    )
+    .bind(job_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_error)?
+    .unwrap_or(0);
+    if job.mode == "move" && same_volume_flag != 0 {
+        return Ok(());
     }
     let volume_key = volume_key_for(path);
     let Some((_capacity, free)) = real_volume_space(path) else {
@@ -426,7 +481,7 @@ pub async fn revalidate_recovered_jobs(
     engine: &transfer_engine::TransferEngine,
 ) -> Result<u64, String> {
     let rows = sqlx::query(
-        "SELECT id, drive_id, destination_root, volume_key, total_bytes FROM transfer_jobs
+        "SELECT id, drive_id, destination_root, volume_key, total_bytes, mode, same_volume FROM transfer_jobs
          WHERE state IN ('queued','paused')",
     )
     .fetch_all(pool)
@@ -489,6 +544,13 @@ pub async fn revalidate_recovered_jobs(
             .execute(pool)
             .await;
             blocked += 1;
+            continue;
+        }
+
+        // Move روی همان Volume با rename اتمیک نیازی به فضای اضافه ندارد.
+        let mode: String = row.try_get("mode").unwrap_or_default();
+        let same_volume: i64 = row.try_get("same_volume").unwrap_or(0);
+        if mode == "move" && same_volume != 0 {
             continue;
         }
 

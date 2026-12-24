@@ -118,15 +118,38 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 }
 
 /// آیا دو مسیر روی یک پارتیشن/هارد قرار دارند؟ تعیین‌کننده‌ی انتخاب بین `rename` و کپی اتمیک.
+///
+/// روی ویندوز فقط به حرف درایو تکیه نمی‌شود: هویت واقعی Volume (Volume GUID یا
+/// Serial) از `disk_identity::probe_root` مقایسه می‌شود. اگر هویت هر دو مسیر قابل
+/// تأیید نباشد، نتیجه `false` است تا مسیر امن کپی + تأیید + سطل بازیافت اجرا شود.
 #[cfg(windows)]
 pub fn same_volume(a: &Path, b: &Path) -> bool {
-    use std::path::Component;
-    match (a.components().next(), b.components().next()) {
-        (Some(Component::Prefix(p1)), Some(Component::Prefix(p2))) => {
-            p1.as_os_str().eq_ignore_ascii_case(p2.as_os_str())
+    fn existing_ancestor(path: &Path) -> Option<std::path::PathBuf> {
+        let mut current = path.to_path_buf();
+        if current.is_file() {
+            current.pop();
         }
-        _ => false,
+        while !current.exists() {
+            if !current.pop() {
+                return None;
+            }
+        }
+        Some(current)
     }
+    let (Some(left), Some(right)) = (existing_ancestor(a), existing_ancestor(b)) else {
+        return false;
+    };
+    let left_root = crate::commands::data_manager::volume_root_of(&left);
+    let right_root = crate::commands::data_manager::volume_root_of(&right);
+    let left_probe = crate::commands::disk_identity::probe_root(&left_root);
+    let right_probe = crate::commands::disk_identity::probe_root(&right_root);
+    if left_probe.identity_confirmed && right_probe.identity_confirmed {
+        return left_probe
+            .stable_id
+            .eq_ignore_ascii_case(&right_probe.stable_id);
+    }
+    // هویت تأییدنشده هرگز «یک Volume» فرض نمی‌شود؛ حرف درایو به‌تنهایی کافی نیست.
+    false
 }
 
 #[cfg(not(windows))]

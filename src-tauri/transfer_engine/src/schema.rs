@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS transfer_jobs (
     disk_key TEXT NOT NULL DEFAULT '',
     source_disk_key TEXT NOT NULL DEFAULT '',
     mode TEXT NOT NULL DEFAULT 'move',
+    same_volume INTEGER NOT NULL DEFAULT 0,
     kind TEXT NOT NULL DEFAULT 'media',
     payload TEXT NOT NULL DEFAULT '',
     priority INTEGER NOT NULL DEFAULT 0,
@@ -109,5 +110,6 @@ pub async fn ensure(pool: &SqlitePool) -> Result<(), String> {
         .map_err(|e| format!("ساخت جدول‌های صف انتقال ناموفق بود: {e}"))?;
     ensure_column(pool, "transfer_jobs", "kind", "TEXT NOT NULL DEFAULT 'media'").await?;
     ensure_column(pool, "transfer_jobs", "payload", "TEXT NOT NULL DEFAULT ''").await?;
+    ensure_column(pool, "transfer_jobs", "same_volume", "INTEGER NOT NULL DEFAULT 0").await?;
     Ok(())
 }

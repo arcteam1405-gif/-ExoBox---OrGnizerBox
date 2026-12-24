@@ -981,6 +981,7 @@ fn validate_destination(
 /// * `move_source = false` → کپی خالص؛ مبدأ هرگز rename/حذف نمی‌شود.
 /// * `move_source = true` → انتقال؛ فقط فایل‌های تأییدشده پس از احراز هویت و
 ///   محتوا حذف می‌شوند.
+#[allow(clippy::too_many_arguments)]
 async fn transfer_entries(
     source_root: &Path,
     entries: &[(PathBuf, PathBuf)],
@@ -989,6 +990,34 @@ async fn transfer_entries(
     move_source: bool,
     verify_hash: bool,
     defer_source_cleanup: bool,
+    progress: &mut Progress,
+) -> Result<Vec<TransferOutcome>, String> {
+    transfer_entries_with_volume(
+        source_root,
+        entries,
+        destination_root,
+        allowed_root,
+        move_source,
+        verify_hash,
+        defer_source_cleanup,
+        false,
+        progress,
+    )
+    .await
+}
+
+/// مانند `transfer_entries`؛ `force_cross_volume` فقط برای آزمایش مسیر کپی بین دو
+/// Volume روی یک دیسک آزمایشی است.
+#[allow(clippy::too_many_arguments)]
+async fn transfer_entries_with_volume(
+    source_root: &Path,
+    entries: &[(PathBuf, PathBuf)],
+    destination_root: &Path,
+    allowed_root: &Path,
+    move_source: bool,
+    verify_hash: bool,
+    defer_source_cleanup: bool,
+    force_cross_volume: bool,
     progress: &mut Progress,
 ) -> Result<Vec<TransferOutcome>, String> {
     validate_destination(source_root, destination_root, allowed_root)?;
@@ -1010,10 +1039,10 @@ async fn transfer_entries(
         let identity_before = source_identity(source)?;
         let size = identity_before.len;
 
-        // rename فقط برای Move روی همان Volume و مقصد مجاز، بدون بازنویسی.
-        // در حالت defer (انتقال واقعی برنامه) مبدأ در جای خود می‌ماند تا پس از
-        // ثبت نهایی پایگاه‌داده به سطل بازیافت منتقل شود.
-        if move_source && !defer_source_cleanup && same_volume(source, &destination) {
+        // Move روی همان Volume (با هویت واقعی Volume): جابجایی اتمی با rename؛
+        // بدون کپی دوم، بدون فضای اضافه و بدون رکورد سطل بازیافت. در شکست rename،
+        // مبدأ دست‌نخورده می‌ماند و مسیر کپی تأییدشده ادامه می‌یابد.
+        if move_source && !force_cross_volume && same_volume(source, &destination) {
             if let Some(parent) = destination.parent() {
                 tokio::fs::create_dir_all(parent)
                     .await
@@ -2358,11 +2387,13 @@ mod tests {
 
         let entries = vec![(source.clone(), PathBuf::from("movie.mkv"))];
         let mut progress = test_progress(16);
-        let outcomes = transfer_entries(
+        // انتقال بین دو Volume شبیه‌سازی می‌شود تا مسیر کپی + تعویق پاک‌سازی سطل آزمایش شود.
+        let outcomes = transfer_entries_with_volume(
             &source_dir,
             &entries,
             &target_dir,
             &root,
+            true,
             true,
             true,
             true,
@@ -2378,6 +2409,49 @@ mod tests {
             std::fs::read(target_dir.join("movie.mkv")).unwrap(),
             b"deferred-payload"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn deferred_move_on_same_volume_uses_atomic_rename() {
+        let root = temp_dir("defer-same-rename");
+        let source_dir = root.join("incoming");
+        let target_dir = root.join("archive");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let source = source_dir.join("movie.mkv");
+        std::fs::write(&source, b"same-volume-payload").unwrap();
+
+        let entries = vec![(source.clone(), PathBuf::from("movie.mkv"))];
+        let mut progress = test_progress(20);
+        let outcomes = transfer_entries(
+            &source_dir,
+            &entries,
+            &target_dir,
+            &root,
+            true,
+            true,
+            true,
+            &mut progress,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(
+            outcomes[0].mode, "renamed",
+            "same-volume move must rename, not copy"
+        );
+        assert!(!source.exists(), "atomic rename must remove the old path");
+        assert_eq!(
+            std::fs::read(target_dir.join("movie.mkv")).unwrap(),
+            b"same-volume-payload"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&target_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
+            .collect();
+        assert!(leftovers.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -106,6 +106,13 @@ pub struct EnqueueRequest {
     pub mode: String,
     #[serde(default)]
     pub priority: i64,
+    /// Stable identity of the source volume (from the host). When both source
+    /// and destination identities are present and equal for a `move` job, the
+    /// engine renames atomically instead of copying and trashing the source.
+    #[serde(default)]
+    pub source_volume_id: String,
+    #[serde(default)]
+    pub destination_volume_id: String,
 }
 
 /// یک فایل صریح در Manifest انتقال (برای انواع کار تخصصی).
@@ -139,6 +146,11 @@ pub struct EnqueueManifestRequest {
     pub mode: String,
     #[serde(default)]
     pub priority: i64,
+    /// Stable identity of the source volume (from the host).
+    #[serde(default)]
+    pub source_volume_id: String,
+    #[serde(default)]
+    pub destination_volume_id: String,
     /// نوع تخصصی کار: `media` (پیش‌فرض)، `add_episodes`، `inbox`
     #[serde(default = "default_job_kind")]
     pub kind: String,
@@ -150,6 +162,18 @@ pub struct EnqueueManifestRequest {
 
 fn default_job_kind() -> String {
     "media".to_string()
+}
+
+/// Same-volume rename is used only for `move` jobs where the host supplied
+/// two confirmed and equal volume identities. Missing or unconfirmed
+/// identities never count as the same volume (the safe copy path is used).
+fn request_same_volume(mode: &str, source_volume_id: &str, destination_volume_id: &str) -> bool {
+    mode == "move"
+        && !source_volume_id.trim().is_empty()
+        && !destination_volume_id.trim().is_empty()
+        && source_volume_id
+            .trim()
+            .eq_ignore_ascii_case(destination_volume_id.trim())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -284,6 +308,7 @@ struct JobRow {
     disk_key: String,
     source_disk_key: String,
     mode: String,
+    same_volume: bool,
     kind: String,
     payload: String,
     priority: i64,
@@ -337,6 +362,7 @@ fn job_from_row(row: &SqliteRow) -> JobRow {
         disk_key: gs("disk_key"),
         source_disk_key: gs("source_disk_key"),
         mode: gs("mode"),
+        same_volume: gi("same_volume") != 0,
         kind: {
             let kind: String = row.try_get("kind").unwrap_or_default();
             if kind.trim().is_empty() {
@@ -752,6 +778,17 @@ impl TransferEngine {
         let entries = scan_source_entries(&source)?;
         validate_destination(&source, &destination_root, &allowed_root)?;
         let total_bytes: u64 = entries.iter().map(|e| e.size).sum();
+        let same_volume = request_same_volume(
+            &mode,
+            &request.source_volume_id,
+            &request.destination_volume_id,
+        );
+        // Atomic rename on the same volume needs no extra free space.
+        let reservation_bytes: i64 = if same_volume {
+            0
+        } else {
+            total_bytes as i64
+        };
         let job_id = format!("job-{}", uuid::Uuid::new_v4());
         let now = now_millis();
 
@@ -759,10 +796,10 @@ impl TransferEngine {
         sqlx::query(
             "INSERT INTO transfer_jobs
              (id, media_id, title, drive_id, source_path, destination_root, allowed_root,
-              volume_key, disk_key, source_disk_key, mode, priority, state, message, error,
+              volume_key, disk_key, source_disk_key, mode, same_volume, priority, state, message, error,
               current_file, total_bytes, copied_bytes, files_total, files_done, files_failed,
               finalized, attempts, created_at, updated_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'queued', '', '', '', ?, 0, ?, 0, 0, 0, 0, ?, ?)",
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'queued', '', '', '', ?, 0, ?, 0, 0, 0, 0, ?, ?)",
         )
         .bind(&job_id)
         .bind(&request.media_id)
@@ -775,6 +812,7 @@ impl TransferEngine {
         .bind(&request.disk_key)
         .bind(&request.source_disk_key)
         .bind(&mode)
+        .bind(if same_volume { 1i64 } else { 0i64 })
         .bind(request.priority)
         .bind(total_bytes as i64)
         .bind(entries.len() as i64)
@@ -818,7 +856,7 @@ impl TransferEngine {
             .bind(&request.volume_key)
             .bind(&request.drive_id)
             .bind(&request.media_id)
-            .bind(total_bytes as i64)
+            .bind(reservation_bytes)
             .bind(now)
             .bind(now)
             .execute(&mut *tx)
@@ -897,16 +935,27 @@ impl TransferEngine {
         }
 
         let total_bytes: u64 = files.iter().map(|(_, _, size)| *size).sum();
+        let same_volume = request_same_volume(
+            &mode,
+            &request.source_volume_id,
+            &request.destination_volume_id,
+        );
+        // Atomic rename on the same volume needs no extra free space.
+        let reservation_bytes: i64 = if same_volume {
+            0
+        } else {
+            total_bytes as i64
+        };
         let job_id = format!("job-{}", uuid::Uuid::new_v4());
         let now = now_millis();
         let mut tx = self.inner.pool.begin().await.map_err(db_err)?;
         sqlx::query(
             "INSERT INTO transfer_jobs
              (id, media_id, title, drive_id, source_path, destination_root, allowed_root,
-              volume_key, disk_key, source_disk_key, mode, kind, payload, priority, state,
+              volume_key, disk_key, source_disk_key, mode, same_volume, kind, payload, priority, state,
               message, error, current_file, total_bytes, copied_bytes, files_total, files_done,
               files_failed, finalized, attempts, created_at, updated_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'queued', '', '', '', ?, 0, ?, 0, 0, 0, 0, ?, ?)",
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'queued', '', '', '', ?, 0, ?, 0, 0, 0, 0, ?, ?)",
         )
         .bind(&job_id)
         .bind(&request.media_id)
@@ -919,6 +968,7 @@ impl TransferEngine {
         .bind(&request.disk_key)
         .bind(&request.source_disk_key)
         .bind(&mode)
+        .bind(if same_volume { 1i64 } else { 0i64 })
         .bind(&kind)
         .bind(&request.payload)
         .bind(request.priority)
@@ -959,7 +1009,7 @@ impl TransferEngine {
             .bind(&request.volume_key)
             .bind(&request.drive_id)
             .bind(&request.media_id)
-            .bind(total_bytes as i64)
+            .bind(reservation_bytes)
             .bind(now)
             .bind(now)
             .execute(&mut *tx)
@@ -1314,7 +1364,11 @@ impl TransferEngine {
         .bind(&job.volume_key)
         .bind(&job.drive_id)
         .bind(&job.media_id)
-        .bind(job.total_bytes as i64)
+        .bind(if job.same_volume {
+            0i64
+        } else {
+            job.total_bytes as i64
+        })
         .bind(now)
         .bind(now)
         .execute(&self.inner.pool)
@@ -2180,11 +2234,22 @@ async fn process_pending_file(
     // اگر مقصد از قبل وجود دارد: فقط وقتی محتوای آن دقیقاً با مبدأ یکی است
     // (پس از تأیید کامل هش) به‌عنوان «تأییدشده» پذیرفته می‌شود؛ وگرنه بازنویسی ممنوع.
     if destination.exists() {
-        if let (Ok((src_hash, src_len)), Ok((dst_hash, dst_len))) = (
-            sha256_file(&source).await,
-            sha256_file(&destination).await,
-        ) {
-            if src_len == file.size_bytes && dst_len == src_len && src_hash == dst_hash {
+        if let Ok((dst_hash, dst_len)) = sha256_file(&destination).await {
+            if let Ok((src_hash, src_len)) = sha256_file(&source).await {
+                if src_len == file.size_bytes && dst_len == src_len && src_hash == dst_hash {
+                    return StepResult::Done {
+                        sha: dst_hash,
+                        already: true,
+                    };
+                }
+            } else if job.mode == "move"
+                && job.same_volume
+                && !source.exists()
+                && dst_len == file.size_bytes
+                && (file.sha256.is_empty() || file.sha256 == dst_hash)
+            {
+                // Crash recovery after an atomic same-volume rename: the file
+                // already sits at the destination and the old path is gone.
                 return StepResult::Done {
                     sha: dst_hash,
                     already: true,
@@ -2234,6 +2299,53 @@ async fn process_pending_file(
                 temp: String::new(),
             };
         }
+    }
+
+    // Move on the same volume (confirmed by the host's stable volume identity):
+    // rename atomically. No second copy, no extra space, no Trash entry needed.
+    // On any failure the source stays untouched and the verified copy path
+    // below is used as the safe fallback.
+    if job.mode == "move" && job.same_volume {
+        if destination.exists() {
+            return StepResult::Failed {
+                error: format!(
+                    "فایل مقصد هنگام جابجایی همان‌والیوم از طرف برنامه دیگری ساخته شد: {}",
+                    destination.display()
+                ),
+                copied: 0,
+                temp: String::new(),
+            };
+        }
+        if tokio::fs::rename(&source, &destination).await.is_ok() {
+            match tokio::fs::metadata(&destination).await {
+                Ok(meta) if meta.len() == file.size_bytes => {
+                    return StepResult::Done {
+                        sha: file.sha256.clone(),
+                        already: false,
+                    };
+                }
+                _ => {
+                    // Size changed unexpectedly: move the file back so the
+                    // source stays at its original path.
+                    let rollback = tokio::fs::rename(&destination, &source).await;
+                    return StepResult::Failed {
+                        error: if rollback.is_ok() {
+                            "اندازه فایل پس از جابجایی همان‌والیوم با مبدأ یکسان نیست؛ فایل به مبدأ برگشت.".to_string()
+                        } else {
+                            format!(
+                                "اندازه فایل پس از جابجایی همان‌والیوم با مبدأ یکسان نیست و بازگردانی ناموفق بود؛ فایل در مقصد است: {}",
+                                destination.display()
+                            )
+                        },
+                        copied: 0,
+                        temp: String::new(),
+                    };
+                }
+            }
+        }
+        // Rename refused (for example the OS treated it as cross-volume or the
+        // file is locked). The source is untouched; continue with the verified
+        // copy path and move the source to Trash after finalization.
     }
 
     // ادامه از فایل موقت موجود (پس از توقف یا قطع برنامه).
@@ -2749,7 +2861,7 @@ async fn release_terminal_reservations(pool: &SqlitePool, now: i64) -> Result<()
     sqlx::query(
         "UPDATE storage_reservations
          SET state='reserved', updated_at=?,
-             reserved_bytes=(SELECT total_bytes FROM transfer_jobs WHERE id=storage_reservations.job_id)
+             reserved_bytes=(SELECT CASE WHEN same_volume=1 THEN 0 ELSE total_bytes END FROM transfer_jobs WHERE id=storage_reservations.job_id)
          WHERE state <> 'reserved' AND job_id IN (
              SELECT id FROM transfer_jobs WHERE state IN ('queued','running','paused','finalizing')
          )",

@@ -201,6 +201,8 @@ fn request(
         source_disk_key: format!("src-{disk_key}"),
         mode: mode.to_string(),
         priority: 0,
+        source_volume_id: String::new(),
+        destination_volume_id: String::new(),
     }
 }
 
@@ -1504,6 +1506,8 @@ fn manifest_request(
         source_disk_key: format!("src-{disk_key}"),
         mode: mode.to_string(),
         priority: 0,
+        source_volume_id: String::new(),
+        destination_volume_id: String::new(),
         kind: kind.to_string(),
         payload: String::new(),
         entries: entries
@@ -2009,4 +2013,266 @@ async fn test23_move_trash_handler_failure_keeps_source_intact() {
         "source intact",
         "verified",
     );
+}
+
+fn manifest_request_on_volumes(
+    source: &Path,
+    destination: &Path,
+    allowed: &Path,
+    media_id: &str,
+    mode: &str,
+    kind: &str,
+    disk_key: &str,
+    source_volume_id: &str,
+    destination_volume_id: &str,
+    entries: Vec<(&Path, &str)>,
+) -> EnqueueManifestRequest {
+    let mut request = manifest_request(
+        source,
+        destination,
+        allowed,
+        media_id,
+        mode,
+        kind,
+        disk_key,
+        entries,
+    );
+    request.source_volume_id = source_volume_id.to_string();
+    request.destination_volume_id = destination_volume_id.to_string();
+    request
+}
+
+/// Move روی همان Volume (هویت واقعی Volume برابر): جابجایی اتمی با rename؛
+/// بدون کپی دوم، بدون فضای اضافه، بدون سطل بازیافت و با حفظ محتوا.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test24_same_volume_move_renames_without_copy_or_trash() {
+    let (_dir, engine) = new_engine("t24", fast_config()).await;
+    engine.set_finalizer(ok_finalizer());
+    let trash_calls = Arc::new(Mutex::new(Vec::<String>::new()));
+    let calls_for_handler = trash_calls.clone();
+    engine.set_trash_handler(Arc::new(move |ctx: transfer_engine::TrashContext| {
+        let calls = calls_for_handler.clone();
+        Box::pin(async move {
+            calls.lock().unwrap().push(ctx.source_path);
+            Ok(transfer_engine::TrashResult {
+                trash_item_id: "unexpected".to_string(),
+                trashed_path: String::new(),
+            })
+        })
+    }));
+    let root = TempDir::new("t24-files");
+    let source = root.path().join("incoming");
+    let dest_root = root.path().join("dest");
+    let file = source.join("episode.mkv");
+    let hash = make_file(&file, 192 * 1024, 73);
+    let size = std::fs::metadata(&file).unwrap().len();
+    #[cfg(unix)]
+    let source_inode = {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(&file).unwrap().ino()
+    };
+    let req = manifest_request_on_volumes(
+        &source,
+        &dest_root,
+        &dest_root,
+        "same-vol-job",
+        "move",
+        "add_episodes",
+        "disk-h",
+        "vol:same-volume-24",
+        "vol:same-volume-24",
+        vec![(&file, "Season 01/episode.mkv")],
+    );
+    let job_id = engine.enqueue_manifest(req).await.unwrap();
+    let reserved: i64 = sqlx::query_scalar(
+        "SELECT reserved_bytes FROM storage_reservations WHERE job_id=?",
+    )
+    .bind(&job_id)
+    .fetch_one(&engine.pool().clone())
+    .await
+    .unwrap();
+    assert_eq!(reserved, 0, "same-volume rename needs no extra space reservation");
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "completed", "error={}", view.error);
+    let destination = dest_root.join("Season 01/episode.mkv");
+    assert_eq!(sha256_file(&destination), hash);
+    assert!(!file.exists(), "the old path must be gone after the atomic rename");
+    assert!(trash_calls.lock().unwrap().is_empty(), "same-volume move must not use Trash");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let destination_inode = std::fs::metadata(&destination).unwrap().ino();
+        assert_eq!(destination_inode, source_inode, "rename keeps the same file inode");
+    }
+    let leftovers: Vec<_> = std::fs::read_dir(dest_root.join("Season 01"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
+        .collect();
+    assert!(leftovers.is_empty(), "no copied temp files are created for a rename");
+    engine.shutdown();
+    print_metric(
+        "24_same_volume_move_rename",
+        size,
+        &hash,
+        Duration::from_millis(0),
+        1,
+        0,
+        "atomic rename, no copy, no trash",
+        "verified",
+    );
+}
+
+/// برخورد نام مقصد در Move همان‌Volume: بازنویسی ممنوع، مبدأ و مقصد سالم می‌مانند.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test25_same_volume_move_conflict_never_overwrites() {
+    let (_dir, engine) = new_engine("t25", fast_config()).await;
+    engine.set_finalizer(ok_finalizer());
+    let root = TempDir::new("t25-files");
+    let source = root.path().join("incoming");
+    let dest_root = root.path().join("dest");
+    let file = source.join("episode.mkv");
+    let hash = make_file(&file, 128 * 1024, 74);
+    let destination = dest_root.join("Season 01/episode.mkv");
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::fs::write(&destination, b"existing-other-content").unwrap();
+    let req = manifest_request_on_volumes(
+        &source,
+        &dest_root,
+        &dest_root,
+        "same-vol-conflict",
+        "move",
+        "add_episodes",
+        "disk-i",
+        "vol:same-volume-25",
+        "vol:same-volume-25",
+        vec![(&file, "Season 01/episode.mkv")],
+    );
+    let job_id = engine.enqueue_manifest(req).await.unwrap();
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "failed");
+    assert!(file.is_file(), "source must stay intact on a conflict");
+    assert_eq!(sha256_file(&file), hash);
+    assert_eq!(
+        std::fs::read(&destination).unwrap(),
+        b"existing-other-content",
+        "the existing destination must never be overwritten"
+    );
+    engine.shutdown();
+}
+
+/// هویت Volume متفاوت: مسیر کپی تأییدشده + انتقال مبدأ به سطل بازیافت حفظ می‌شود.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test26_different_volumes_still_copy_and_trash_source() {
+    let (_dir, engine) = new_engine("t26", fast_config()).await;
+    engine.set_finalizer(ok_finalizer());
+    let root = TempDir::new("t26-files");
+    let source = root.path().join("incoming");
+    let dest_root = root.path().join("dest");
+    let trash_root = root.path().join("trash");
+    let file = source.join("episode.mkv");
+    let hash = make_file(&file, 160 * 1024, 75);
+    let size = std::fs::metadata(&file).unwrap().len();
+    let trash_calls = Arc::new(Mutex::new(0usize));
+    let calls_for_handler = trash_calls.clone();
+    let trash_root_for_handler = trash_root.clone();
+    engine.set_trash_handler(Arc::new(move |ctx: transfer_engine::TrashContext| {
+        let calls = calls_for_handler.clone();
+        let trash_root = trash_root_for_handler.clone();
+        Box::pin(async move {
+            let source_path = PathBuf::from(&ctx.source_path);
+            let trash_path = trash_root.join(&ctx.job_id).join(&ctx.relative_path);
+            std::fs::create_dir_all(trash_path.parent().unwrap()).unwrap();
+            std::fs::rename(&source_path, &trash_path).map_err(|e| e.to_string())?;
+            *calls.lock().unwrap() += 1;
+            Ok(transfer_engine::TrashResult {
+                trash_item_id: format!("trash-{}", ctx.job_id),
+                trashed_path: trash_path.to_string_lossy().to_string(),
+            })
+        })
+    }));
+    let req = manifest_request_on_volumes(
+        &source,
+        &dest_root,
+        &dest_root,
+        "cross-vol-job",
+        "move",
+        "add_episodes",
+        "disk-j",
+        "vol:source-26",
+        "vol:dest-26",
+        vec![(&file, "Season 01/episode.mkv")],
+    );
+    let job_id = engine.enqueue_manifest(req).await.unwrap();
+    let reserved: i64 = sqlx::query_scalar(
+        "SELECT reserved_bytes FROM storage_reservations WHERE job_id=?",
+    )
+    .bind(&job_id)
+    .fetch_one(&engine.pool().clone())
+    .await
+    .unwrap();
+    assert_eq!(reserved as u64, size, "cross-volume move reserves the full copy size");
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "completed", "error={}", view.error);
+    assert_eq!(sha256_file(&dest_root.join("Season 01/episode.mkv")), hash);
+    assert!(!file.exists(), "the source must be moved to Trash");
+    assert_eq!(*trash_calls.lock().unwrap(), 1);
+    assert_eq!(sha256_file(&trash_root.join(&job_id).join("Season 01/episode.mkv")), hash);
+    engine.shutdown();
+}
+
+/// بازیابی پس از قطع بین rename اتمیک و ثبت پایگاه‌داده: فایل در مقصد است و
+/// مبدأ قدیمی وجود ندارد؛ کار بدون بازنویسی و بدون سطل بازیافت کامل می‌شود.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test27_same_volume_move_recovers_when_destination_already_moved() {
+    let (_dir, engine) = new_engine("t27", fast_config()).await;
+    engine.set_finalizer(ok_finalizer());
+    let trash_calls = Arc::new(Mutex::new(0usize));
+    let calls_for_handler = trash_calls.clone();
+    engine.set_trash_handler(Arc::new(move |_ctx: transfer_engine::TrashContext| {
+        let calls = calls_for_handler.clone();
+        Box::pin(async move {
+            *calls.lock().unwrap() += 1;
+            Ok(transfer_engine::TrashResult {
+                trash_item_id: "unexpected".to_string(),
+                trashed_path: String::new(),
+            })
+        })
+    }));
+    let root = TempDir::new("t27-files");
+    let source = root.path().join("incoming");
+    let dest_root = root.path().join("dest");
+    let file = source.join("episode.mkv");
+    let hash = make_file(&file, 144 * 1024, 76);
+    let destination = dest_root.join("Season 01/episode.mkv");
+    let req = manifest_request_on_volumes(
+        &source,
+        &dest_root,
+        &dest_root,
+        "same-vol-recover",
+        "move",
+        "add_episodes",
+        "disk-k",
+        "vol:same-volume-27",
+        "vol:same-volume-27",
+        vec![(&file, "Season 01/episode.mkv")],
+    );
+    let job_id = engine.enqueue_manifest(req).await.unwrap();
+    // Simulate a crash right after the atomic rename but before the DB update.
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::fs::rename(&file, &destination).unwrap();
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    let view = engine.get_job(&job_id).await.unwrap();
+    assert_eq!(view.state, "completed", "error={}", view.error);
+    assert_eq!(sha256_file(&destination), hash);
+    assert!(!file.exists());
+    assert_eq!(*trash_calls.lock().unwrap(), 0);
+    engine.shutdown();
 }
