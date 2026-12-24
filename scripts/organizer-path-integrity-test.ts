@@ -10,7 +10,9 @@ import assert from 'node:assert/strict';
 import {
   evaluateTransferGate,
   fileStateFromStatus,
+  isRemainingEntry,
   resolveEntry,
+  type Entry,
   type OrganizerRawEntry,
 } from '../src/components/organizer/model';
 import type { PathStatus } from '../src/lib/desktop/types';
@@ -209,6 +211,101 @@ check('13. restart: persisted entries keep manual decisions; path state is recom
 
 check('14. legacy "ok" backend state is treated as available', () => {
   assert.equal(fileStateFromStatus(status(validPath, 'ok')), 'available');
+});
+
+function entryFrom(raw: OrganizerRawEntry): Entry {
+  const resolved = resolveEntry(raw, []);
+  return {
+    ...raw,
+    status: resolved.status,
+    chosen: resolved.chosen,
+    confidence: resolved.confidence,
+    fileState: 'available',
+    fileMessage: '',
+    pathStatus: tempValid,
+  };
+}
+
+check('15. unmatched or suspected entries stay in remaining until a manual decision', () => {
+  const unmatchedRaw: OrganizerRawEntry = {
+    file: {
+      path: validPath,
+      fileName: 'Cloud.Girl.2020.mkv',
+      root: 'J:\\Movies',
+      relativePath: 'Cloud.Girl.2020.mkv',
+      sizeBytes: 1000,
+      modifiedMs: null,
+    },
+    result: { state: 'unmatched', confidence: 0, candidates: [], title: null, reason: '' } as never,
+    error: null,
+    decision: null,
+    queuedJobId: null,
+    queueError: null,
+  };
+  const unmatched = entryFrom(unmatchedRaw);
+  assert.equal(unmatched.status, 'unknown');
+  assert.equal(isRemainingEntry(unmatched), true);
+  // Suspected match (multiple candidates) is never auto-confirmed.
+  const suspectedRaw: OrganizerRawEntry = {
+    ...unmatchedRaw,
+    result: {
+      state: 'needs_review',
+      confidence: 0.4,
+      candidates: [{}, {}],
+      title: null,
+      reason: '',
+    } as never,
+  };
+  const suspected = entryFrom(suspectedRaw);
+  assert.equal(suspected.status, 'multiple_matches');
+  assert.equal(suspected.chosen, null);
+  assert.equal(isRemainingEntry(suspected), true);
+});
+
+check('16. manual confirmation removes an entry from remaining and is preserved', () => {
+  const manualRaw: OrganizerRawEntry = {
+    file: {
+      path: validPath,
+      fileName: 'Cloud Girl.mkv',
+      root: 'J:\\Movies',
+      relativePath: 'Cloud Girl/Cloud Girl.mkv',
+      sizeBytes: 1000,
+      modifiedMs: null,
+    },
+    result: null,
+    error: null,
+    decision: { action: 'confirm', title: { id: 't1', titleFa: 'دختر ابری' } as never, at: 1, manual: true },
+    queuedJobId: null,
+    queueError: null,
+  };
+  const manual = entryFrom(manualRaw);
+  assert.equal(manual.status, 'identified');
+  assert.equal(isRemainingEntry(manual), false);
+  assert.equal(manual.decision?.manual, true);
+});
+
+check('17. ignored files are not remaining; rejected entries remain for review', () => {
+  const base: OrganizerRawEntry = {
+    file: {
+      path: validPath,
+      fileName: 'Cloud Girl.mkv',
+      root: 'J:\\Movies',
+      relativePath: 'Cloud Girl/Cloud Girl.mkv',
+      sizeBytes: 1000,
+      modifiedMs: null,
+    },
+    result: null,
+    error: null,
+    decision: { action: 'ignore', at: 1 },
+    queuedJobId: null,
+    queueError: null,
+  };
+  assert.equal(isRemainingEntry(entryFrom(base)), false);
+  const rejected: OrganizerRawEntry = {
+    ...base,
+    decision: { action: 'reject', at: 2, manual: true },
+  };
+  assert.equal(isRemainingEntry(entryFrom(rejected)), true);
 });
 
 console.log(`\n${passed} path integrity checks passed.`);

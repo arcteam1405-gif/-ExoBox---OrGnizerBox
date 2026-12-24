@@ -442,6 +442,20 @@ export function resolveEntry(
   return { status: 'technical_error', chosen: null, confidence: 0 };
 }
 
+/**
+ * An entry is still "remaining" when it has no final title decision: unmatched,
+ * suspected/multiple matches, pending, technical error, or rejected. Manual
+ * confirmations and ignored files are never remaining; suspected matches stay in
+ * this list until the user confirms them (never auto-confirmed).
+ */
+export function isRemainingEntry(entry: Entry): boolean {
+  const decision = entry.decision;
+  if (decision?.action === 'confirm' || decision?.action === 'ignore') return false;
+  if (entry.status === 'already_organized' || entry.status === 'ignored') return false;
+  if (entry.status === 'identified' && entry.chosen) return false;
+  return true;
+}
+
 export function titleIsInLibrary(title: OrganizerIdentifiedTitle | null, library: MediaItem[]): boolean {
   if (!title) return false;
   const names = [title.titleFa, title.titleEn]

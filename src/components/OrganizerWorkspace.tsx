@@ -67,6 +67,7 @@ import {
   evaluateTransferGate,
   fileStateFromStatus,
   humanBytes,
+  isRemainingEntry,
   mediaIdForPath,
   normalizePath,
   parseTech,
@@ -190,6 +191,7 @@ export function OrganizerWorkspace({
   const [pathStatuses, setPathStatuses] = useState<Record<string, PathStatus>>({});
   const [checkingPaths, setCheckingPaths] = useState(false);
   const [onlyInvalid, setOnlyInvalid] = useState(false);
+  const [onlyRemaining, setOnlyRemaining] = useState(false);
 
   const cancelRef = useRef(false);
   const decisionsRef = useRef<Record<string, Decision>>({});
@@ -632,6 +634,7 @@ export function OrganizerWorkspace({
       ready: identifiedEntries.filter((entry) => entry.fileState === 'available' && !entry.queuedJobId).length,
       duplicateCount: analyzeVersions(entries).duplicateCount,
       invalidPaths: entries.filter((entry) => entry.status !== 'ignored' && entry.fileState !== 'available').length,
+      remaining: entries.filter((entry) => isRemainingEntry(entry)).length,
     };
   }, [entries, identifiedEntries, counts]);
 
@@ -639,6 +642,15 @@ export function OrganizerWorkspace({
 
   const openReview = (filter: 'all' | Classification) => {
     setStatusFilter(filter);
+    setOnlyInvalid(false);
+    setOnlyRemaining(false);
+    onSectionChange('review');
+  };
+
+  const openRemaining = () => {
+    setStatusFilter('all');
+    setOnlyInvalid(false);
+    setOnlyRemaining(true);
     onSectionChange('review');
   };
 
@@ -648,6 +660,7 @@ export function OrganizerWorkspace({
       if (statusFilter !== 'all' && entry.status !== statusFilter) return false;
       if (statusFilter === 'all' && entry.status === 'ignored') return false;
       if (onlyInvalid && entry.fileState === 'available') return false;
+      if (onlyRemaining && !isRemainingEntry(entry)) return false;
       if (!q) return true;
       const haystack = [
         entry.file.fileName,
@@ -660,7 +673,7 @@ export function OrganizerWorkspace({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [entries, query, statusFilter, onlyInvalid]);
+  }, [entries, query, statusFilter, onlyInvalid, onlyRemaining]);
 
   const previewRows = useMemo(() => {
     return identifiedEntries
@@ -975,10 +988,19 @@ export function OrganizerWorkspace({
         icon: ShieldAlert,
         onClick: () => {
           setStatusFilter('all');
+          setOnlyRemaining(false);
           setOnlyInvalid(true);
           onSectionChange('review');
         },
         tone: stats.invalidPaths > 0 ? 'var(--warning)' : undefined,
+      },
+      {
+        label: 'تطبیق فایل‌های باقی‌مانده',
+        value: stats.remaining,
+        hint: 'بدون عنوان قطعی یا نیازمند بازبینی؛ فقط با انتخاب دستی تأیید می‌شوند',
+        icon: CircleHelp,
+        onClick: openRemaining,
+        tone: stats.remaining > 0 ? 'var(--warning)' : undefined,
       },
       {
         label: 'نیازمند بررسی',
@@ -1356,10 +1378,11 @@ export function OrganizerWorkspace({
             <button
               type="button"
               className="exo-btn"
-              style={statusFilter === 'all' && !onlyInvalid ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
+              style={statusFilter === 'all' && !onlyInvalid && !onlyRemaining ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
               onClick={() => {
                 setStatusFilter('all');
                 setOnlyInvalid(false);
+                setOnlyRemaining(false);
               }}
             >
               همه <span className="font-mono-num">{entries.length}</span>
@@ -1367,9 +1390,23 @@ export function OrganizerWorkspace({
             <button
               type="button"
               className="exo-btn"
+              style={onlyRemaining ? { background: 'var(--accent-soft)', color: 'var(--accent)' } : undefined}
+              title="فقط فایل‌های بدون تطبیق قطعی یا نیازمند بازبینی؛ تطبیق مشکوک خودکار تأیید نمی‌شود و تصمیم دستی حفظ می‌ماند"
+              onClick={() => {
+                setStatusFilter('all');
+                setOnlyInvalid(false);
+                setOnlyRemaining((value) => !value);
+              }}
+            >
+              تطبیق فایل‌های باقی‌مانده <span className="font-mono-num">{stats.remaining}</span>
+            </button>
+            <button
+              type="button"
+              className="exo-btn"
               style={onlyInvalid ? { background: 'var(--accent-soft)', color: 'var(--warning)' } : undefined}
               onClick={() => {
                 setStatusFilter('all');
+                setOnlyRemaining(false);
                 setOnlyInvalid((value) => !value);
               }}
             >
@@ -1381,10 +1418,11 @@ export function OrganizerWorkspace({
                   key={status}
                   type="button"
                   className="exo-btn"
-                  style={statusFilter === status && !onlyInvalid ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
+                  style={statusFilter === status && !onlyInvalid && !onlyRemaining ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
                   onClick={() => {
                     setStatusFilter(status);
                     setOnlyInvalid(false);
+                    setOnlyRemaining(false);
                   }}
                 >
                   {STATUS_LABELS[status]} <span className="font-mono-num">{counts[status]}</span>
@@ -1619,6 +1657,8 @@ export function OrganizerWorkspace({
                       className="exo-btn"
                       onClick={() => {
                         setStatusFilter('all');
+                        setOnlyInvalid(false);
+                        setOnlyRemaining(false);
                         setSelectedPath(item.entry.file.path);
                         onSectionChange('review');
                       }}
