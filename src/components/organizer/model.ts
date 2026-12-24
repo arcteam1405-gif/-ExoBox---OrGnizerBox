@@ -250,11 +250,14 @@ export function parseTech(
 } {
   const lower = latinDigits(fileName).toLowerCase();
   const folder = folderContextForPath(path);
-  let quality: number | null = null;
-  if (/(2160p|\b4k\b)/i.test(lower)) quality = 2160;
-  else if (/1080p/i.test(lower)) quality = 1080;
-  else if (/720p/i.test(lower)) quality = 720;
-  else if (/480p/i.test(lower)) quality = 480;
+  let quality: number | null = result?.release?.quality ?? null;
+  if (quality === null) {
+    if (/(2160p|\b4k\b)/i.test(lower)) quality = 2160;
+    else if (/(1080p|\b1080\b)/i.test(lower)) quality = 1080;
+    else if (/(720p|\b720\b)/i.test(lower)) quality = 720;
+    else if (/(540p|\b540\b)/i.test(lower)) quality = 540;
+    else if (/(480p|\b480\b)/i.test(lower)) quality = 480;
+  }
   let audio: AudioKind = 'original';
   if (/(dubbed|dual|دوبله|dublaj)/i.test(lower)) audio = 'dubbed';
   else if (/(hardsub|zirnevis|زیرنویس|\.sub\.|\bsub\b|subbed)/i.test(lower)) audio = 'sub';

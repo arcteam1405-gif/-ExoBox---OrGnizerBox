@@ -37,6 +37,12 @@ pub struct ScannedFile {
     pub role_reasons: Vec<String>,
     #[serde(default)]
     pub needs_review: bool,
+    /// Real audio-stream languages from FFprobe (empty when unavailable).
+    #[serde(default)]
+    pub audio_languages: Vec<String>,
+    /// Real subtitle-stream languages from FFprobe (empty when unavailable).
+    #[serde(default)]
+    pub subtitle_languages: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -232,6 +238,8 @@ fn build_movie_result(path: &Path, size: u64) -> ScanResult {
             role: VideoRole::MainMovie.as_str().to_string(),
             role_reasons: vec!["فایل انتخاب‌شده توسط کاربر".to_string()],
             needs_review: false,
+            audio_languages: Vec::new(),
+            subtitle_languages: Vec::new(),
         }],
         trailer_files: Vec::new(),
         enrichment: None,
@@ -407,9 +415,20 @@ fn scan_folder_core(
             .filter(|part| !part.is_empty())
             .collect();
         let in_subfolder = parts.len() >= 2;
-        let folder_name = parts.first().copied().unwrap_or("");
+        let parents: Vec<&str> = parts
+            .iter()
+            .take(parts.len().saturating_sub(1))
+            .copied()
+            .collect();
+        let in_extras_folder = parents
+            .iter()
+            .any(|folder| crate::commands::video_role::is_extras_folder_name(folder));
+        let season_number = parents.iter().rev().find_map(|folder| {
+            crate::commands::video_role::parse_season_folder_number(folder)
+        });
+        let has_explicit_season_folder = season_number.is_some();
         let series_context = if in_subfolder {
-            is_series_folder_name(folder_name) || root_series_context
+            has_explicit_season_folder || in_extras_folder || root_series_context
         } else {
             root_series_context
         };
@@ -418,19 +437,8 @@ fn scan_folder_core(
             duration_secs: None,
             has_video_stream: true,
             has_audio_stream: false,
-            width: None,
-            height: None,
-            failed: false,
+            ..Default::default()
         });
-        let parents: Vec<&str> = parts.iter().take(parts.len().saturating_sub(1)).copied().collect();
-        let in_extras_folder = parents
-            .iter()
-            .any(|folder| crate::commands::video_role::is_extras_folder_name(folder));
-        let season_number = parents.iter().rev().find_map(|folder| {
-            crate::commands::video_role::parse_season_folder_number(folder)
-        });
-        let has_explicit_season_folder = season_number.is_some();
-        let series_context = root_series_context || has_explicit_season_folder || in_extras_folder;
         let ctx = RoleContext {
             series_context,
             work_identity_known: true,
@@ -448,6 +456,8 @@ fn scan_folder_core(
             role: decision.role.as_str().to_string(),
             role_reasons: decision.reasons.clone(),
             needs_review: decision.needs_review,
+            audio_languages: probe.audio_languages.clone(),
+            subtitle_languages: probe.subtitle_languages.clone(),
         };
         files.push(scanned.clone());
 
@@ -960,6 +970,67 @@ mod tests {
         let scan = scan_folder_impl(&root).unwrap();
         assert_eq!(scan.episodes_count, None);
         assert!(scan.files.iter().any(|f| f.needs_review));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn short_s1_s2_folders_with_numeric_episodes_are_series() {
+        let root = temp_root("short_seasons");
+        touch(&root.join("s1").join("01.mkv"), 2048);
+        touch(&root.join("s1").join("02.mkv"), 2048);
+        touch(&root.join("s2").join("01.mkv"), 2048);
+        touch(&root.join("s2").join("14.mp4"), 2048);
+        let scan = scan_folder_impl(&root).unwrap();
+        assert_eq!(scan.kind, "series_folder");
+        assert_eq!(scan.seasons.len(), 2);
+        assert_eq!(scan.seasons[0].season_number, 1);
+        assert_eq!(scan.seasons[1].season_number, 2);
+        assert_eq!(scan.seasons[0].episode_count, 2);
+        assert_eq!(scan.seasons[1].episode_count, 2);
+        assert_eq!(scan.episodes_count, Some(4));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mixed_archive_root_keeps_nested_series_episodes_and_root_movie() {
+        let root = temp_root("mixed_archive");
+        touch(&root.join("Game of Thrones").join("s1").join("01.mkv"), 2048);
+        touch(&root.join("Game of Thrones").join("s2").join("01.mkv"), 2048);
+        touch(&root.join("Some.Movie.2020.1080p.mkv"), 4096);
+        let scan = scan_folder_impl(&root).unwrap();
+        assert_eq!(scan.kind, "series_folder");
+        assert_eq!(scan.seasons.len(), 2);
+        assert_eq!(scan.seasons[0].season_number, 1);
+        assert_eq!(scan.seasons[1].season_number, 2);
+        assert!(scan.files.iter().any(|file| {
+            file.relative_path.ends_with("s1/01.mkv") && file.role == "episode"
+        }));
+        assert!(scan.files.iter().any(|file| {
+            file.relative_path == "Some.Movie.2020.1080p.mkv" && file.role == "main_movie"
+        }));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sidecars_and_trailer_are_not_episode_records() {
+        let root = temp_root("sidecar_series");
+        touch(&root.join("s1").join("01.mkv"), 2048);
+        touch(&root.join("trailer.mp4"), 1024);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("metadata.json"), b"{\"title\":\"Game of Thrones\"}").unwrap();
+        std::fs::write(root.join("tvshow.nfo"), b"<tvshow><title>Game of Thrones</title></tvshow>").unwrap();
+        std::fs::write(root.join("poster.jpg"), b"img").unwrap();
+        std::fs::write(root.join("poster.webp"), b"img").unwrap();
+        std::fs::write(root.join("MM_PLAY_TIME.ini"), b"time=0").unwrap();
+        let scan = scan_folder_impl(&root).unwrap();
+        assert_eq!(scan.kind, "series_folder");
+        assert_eq!(scan.seasons.len(), 1);
+        assert_eq!(scan.seasons[0].season_number, 1);
+        assert_eq!(scan.seasons[0].episode_count, 1);
+        assert_eq!(scan.trailer_files, vec!["trailer.mp4".to_string()]);
+        assert!(!scan.files.iter().any(|file| file.file_name == "trailer.mp4" && file.role == "episode"));
+        assert!(!scan.files.iter().any(|file| file.file_name == "poster.jpg"));
+        assert!(!scan.files.iter().any(|file| file.file_name == "metadata.json"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

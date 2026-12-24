@@ -826,6 +826,32 @@ export interface OrganizerIdentifyResult {
   warnings: string[];
   conflicts: string[];
   mediaRole: string;
+  release?: OrganizerReleaseMetadata;
+  sidecar?: OrganizerSidecarEvidence;
+  seasonAgreement?: boolean;
+}
+
+export interface OrganizerReleaseMetadata {
+  quality?: number | null;
+  source?: string | null;
+  audio?: string | null;
+  subtitle?: string | null;
+  language?: string | null;
+  releaseGroup?: string | null;
+  container?: string | null;
+  edition?: string | null;
+}
+
+export interface OrganizerSidecarEvidence {
+  sources?: string[];
+  foundFiles?: string[];
+  title?: string | null;
+  originalTitle?: string | null;
+  year?: number | null;
+  imdbId?: string | null;
+  tmdbId?: string | null;
+  mediaType?: string | null;
+  warnings?: string[];
 }
 
 export interface OrganizerScanRequest {

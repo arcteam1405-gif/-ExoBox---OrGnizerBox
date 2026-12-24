@@ -5,11 +5,17 @@
 //! scraper database. This module uses only `std` so its tests can run alone.
 
 const RELEASE_TOKENS: &[&str] = &[
-    "480p", "720p", "1080p", "2160p", "4k", "8k", "fullhd", "webdl", "webrip", "bluray",
+    "480p", "540p", "720p", "1080p", "2160p", "4k", "8k", "fullhd", "webdl", "webrip", "bluray",
     "bdrip", "brrip", "hdrip", "dvdrip", "hdtv", "hdcam", "remux", "hevc", "x264", "x265",
     "h264", "h265", "10bit", "8bit", "aac", "ac3", "dts", "dd51", "ddp51", "farsi",
-    "dubbed", "dual", "sub", "subbed", "hardsub", "softsub", "film2media", "zf", "zardfilm",
-    "abrtech", "byndr", "pahe", "galaxyrg", "psa", "yts", "rarbg", "sample",
+    "dubbed", "dub", "dual", "sub", "subbed", "hardsub", "softsub", "film2media", "zf", "zardfilm",
+    "abrtech", "byndr", "pahe", "galaxyrg", "psa", "yts", "rarbg", "sample", "original",
+];
+
+const RELEASE_GROUPS: &[&str] = &[
+    "film2media", "film2movie", "pahe", "zardfilm", "zf", "abrtech", "byndr", "galaxyrg",
+    "psa", "yts", "rarbg", "shaanig", "hdhub4u", "mkvcinemas", "moviesmod", "vegamovies",
+    "worldfree4u", "galaxytv", "eztv", "ettv", "fum", "ntg", "tgx",
 ];
 
 /// Convert Persian and Arabic digits to ASCII digits.
@@ -109,8 +115,22 @@ fn words_with_positions(input: &str) -> Vec<Word> {
     words
 }
 
+fn is_edition_token(token: &str) -> bool {
+    let lower = token.to_lowercase();
+    let mut chars = lower.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !('2'..='9').contains(&first) {
+        return false;
+    }
+    matches!(chars.as_str(), "dubbed" | "dub" | "dooble" | "doobled")
+}
+
 fn is_release_token(token: &str) -> bool {
     RELEASE_TOKENS.iter().any(|item| *item == token)
+        || is_edition_token(token)
+        || matches!(token, "480" | "540" | "720" | "1080" | "2160")
 }
 
 fn map_gap(gap: &str, out: &mut String) {
@@ -203,7 +223,18 @@ pub struct ParsedRelease {
     pub season: Option<i64>,
     pub episode: Option<i64>,
     pub quality: Option<i64>,
+    /// `dubbed` | `dual_audio` | `original`; subtitle tags do not imply dubbing.
     pub audio: Option<String>,
+    /// `sub` | `hardsub` | `softsub`.
+    pub subtitle: Option<String>,
+    /// `farsi` | `english` | `multi`.
+    pub language: Option<String>,
+    /// `WEB-DL` | `WEBRip` | `BluRay` | `HDRip`.
+    pub source_tag: Option<String>,
+    pub release_group: Option<String>,
+    pub container: Option<String>,
+    /// Release-specific edition token such as `2Dooble` or `3Dubbed`.
+    pub edition: Option<String>,
     pub filename_norm: String,
     pub season_source: Option<String>,
     pub episode_source: Option<String>,
@@ -365,6 +396,30 @@ fn has_extra_token(lower_name: &str) -> bool {
     })
 }
 
+fn container_of(input: &str) -> Option<String> {
+    let digits = latin_digits(input);
+    let trimmed = digits.trim();
+    let (_, extension) = trimmed.rsplit_once('.')?;
+    if extension.is_empty() || extension.len() > 5 {
+        return None;
+    }
+    let mut chars = extension.chars();
+    let starts_alpha = chars.next().map(|ch| ch.is_ascii_alphabetic()).unwrap_or(false);
+    if starts_alpha && extension.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        Some(extension.to_ascii_uppercase())
+    } else {
+        None
+    }
+}
+
+fn merge_language(current: &mut Option<String>, next: &str) {
+    match current.as_deref() {
+        None => *current = Some(next.to_string()),
+        Some(existing) if existing != next => *current = Some("multi".to_string()),
+        Some(_) => {}
+    }
+}
+
 /// Parse a release file name into identification hints.
 pub fn parse_release_name(input: &str) -> ParsedRelease {
     let digits = latin_digits(input);
@@ -372,6 +427,7 @@ pub fn parse_release_name(input: &str) -> ParsedRelease {
     let words = words_with_positions(&stem);
     let mut parsed = ParsedRelease {
         filename_norm: filename_norm(input),
+        container: container_of(input),
         ..Default::default()
     };
     let mut head_end = stem.len();
@@ -491,23 +547,70 @@ pub fn parse_release_name(input: &str) -> ParsedRelease {
             }
         }
         if parsed.quality.is_none() {
-            let quality_digits = lower.trim_end_matches('p');
-            if quality_digits != lower {
-                if let Ok(quality) = quality_digits.parse::<i64>() {
-                    if matches!(quality, 480 | 720 | 1080 | 2160) {
+            if lower == "4k" {
+                parsed.quality = Some(2160);
+            } else {
+                let quality_digits = lower.trim_end_matches('p');
+                let candidate = if quality_digits != lower {
+                    quality_digits.parse::<i64>().ok()
+                } else if matches!(lower, "480" | "540" | "720" | "1080" | "2160") {
+                    lower.parse::<i64>().ok()
+                } else {
+                    None
+                };
+                if let Some(quality) = candidate {
+                    if matches!(quality, 480 | 540 | 720 | 1080 | 2160) {
                         parsed.quality = Some(quality);
                     }
                 }
             }
         }
-        if parsed.audio.is_none() {
-            if matches!(lower, "dubbed" | "dual" | "dublaj" | "دوبله") {
-                parsed.audio = Some("dubbed_dual".to_string());
-            } else if matches!(lower, "sub" | "subbed" | "hardsub" | "zirnevis" | "زیرنویس") {
-                parsed.audio = Some("hardsub".to_string());
+        // Separate release tags. Tags are evidence only; they are not proof
+        // of real audio/subtitle streams (FFprobe is the stream authority).
+        if matches!(lower, "dubbed" | "dub" | "dublaj" | "دوبله" | "دوبله‌فارسی") {
+            if parsed.audio.as_deref() != Some("dual_audio") {
+                parsed.audio = Some("dubbed".to_string());
+            }
+        } else if matches!(lower, "dual" | "دوزبانه") {
+            parsed.audio = Some("dual_audio".to_string());
+        } else if lower == "original" && parsed.audio.is_none() {
+            parsed.audio = Some("original".to_string());
+        }
+        if lower == "hardsub" {
+            parsed.subtitle = Some("hardsub".to_string());
+        } else if lower == "softsub" {
+            parsed.subtitle = Some("softsub".to_string());
+        } else if matches!(lower, "sub" | "subbed" | "zirnevis" | "زیرنویس") {
+            if parsed.subtitle.as_deref() != Some("hardsub") {
+                parsed.subtitle = Some("sub".to_string());
             }
         }
-        if index > 0 && is_release_token(lower) && marker_start.is_none() {
+        if matches!(lower, "farsi" | "persian" | "فارسی") {
+            merge_language(&mut parsed.language, "farsi");
+        } else if matches!(lower, "english" | "eng" | "انگلیسی") {
+            merge_language(&mut parsed.language, "english");
+        }
+        if parsed.source_tag.is_none() {
+            let next = words.get(index + 1).map(|w| w.lower.as_str());
+            if matches!(lower, "webdl" | "web-dl") {
+                parsed.source_tag = Some("WEB-DL".to_string());
+            } else if lower == "web" && matches!(next, Some("dl")) {
+                parsed.source_tag = Some("WEB-DL".to_string());
+            } else if matches!(lower, "webrip") || (lower == "web" && matches!(next, Some("rip"))) {
+                parsed.source_tag = Some("WEBRip".to_string());
+            } else if matches!(lower, "bluray") || (lower == "blu" && matches!(next, Some("ray"))) {
+                parsed.source_tag = Some("BluRay".to_string());
+            } else if lower == "hdrip" {
+                parsed.source_tag = Some("HDRip".to_string());
+            }
+        }
+        if parsed.release_group.is_none() && RELEASE_GROUPS.contains(&lower) {
+            parsed.release_group = Some(stem[word.start..word.end].to_string());
+        }
+        if parsed.edition.is_none() && is_edition_token(lower) {
+            parsed.edition = Some(stem[word.start..word.end].to_string());
+        }
+        if index > 0 && (is_release_token(lower) || is_edition_token(lower)) && marker_start.is_none() {
             head_end = head_end.min(word.start);
         }
         if matches!(lower, "extra" | "extras" | "bonus" | "featurette" | "featurettes" | "interview" | "interviews" | "sample" | "samples" | "trailer" | "trailers" | "اضافه" | "اضافات" | "مصاحبه" | "نمونه" | "تریلر" | "تیزر") {
@@ -519,7 +622,7 @@ pub fn parse_release_name(input: &str) -> ParsedRelease {
         ch == '.' || ch == '-' || ch == ' ' || ch == '_' || ch == ',' || ch == '(' || ch == ')'
     });
     parsed.title = head
-        .replace('.', " ")
+        .replace(['.', '-', '_'], " ")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
@@ -627,7 +730,78 @@ mod tests {
         assert_eq!(episode.season, Some(1));
         assert_eq!(episode.episode, Some(9));
         assert_eq!(episode.year, None);
-        assert_eq!(episode.audio, Some("hardsub".to_string()));
+        assert_eq!(episode.audio, None);
+        assert_eq!(episode.subtitle, Some("sub".to_string()));
+        assert_eq!(episode.language, Some("farsi".to_string()));
+    }
+
+    #[test]
+    fn real_archive_release_filenames_are_parsed() {
+        let al = parse_release_name(
+            "Al.Hashasheen.S01E02.720p.WEBRip.Farsi.Sub.Film2Media.mkv",
+        );
+        assert_eq!(al.title, "Al Hashasheen");
+        assert_eq!(al.season, Some(1));
+        assert_eq!(al.episode, Some(2));
+        assert_eq!(al.quality, Some(720));
+        assert_eq!(al.source_tag.as_deref(), Some("WEBRip"));
+        assert_eq!(al.audio, None);
+        assert_eq!(al.subtitle.as_deref(), Some("sub"));
+        assert_eq!(al.language.as_deref(), Some("farsi"));
+        assert_eq!(al.release_group.as_deref(), Some("Film2Media"));
+        assert_eq!(al.container.as_deref(), Some("MKV"));
+
+        let kizilcik = parse_release_name(
+            "Kizilcik-Serbeti.S05E139.HardSub.540p.WEB-DL.Farsi.Dubbed.Film2Media.mkv",
+        );
+        assert_eq!(kizilcik.title, "Kizilcik Serbeti");
+        assert_eq!(kizilcik.season, Some(5));
+        assert_eq!(kizilcik.episode, Some(139));
+        assert_eq!(kizilcik.quality, Some(540));
+        assert_eq!(kizilcik.source_tag.as_deref(), Some("WEB-DL"));
+        assert_eq!(kizilcik.audio.as_deref(), Some("dubbed"));
+        assert_eq!(kizilcik.subtitle.as_deref(), Some("hardsub"));
+        assert_eq!(kizilcik.language.as_deref(), Some("farsi"));
+        assert_eq!(kizilcik.release_group.as_deref(), Some("Film2Media"));
+
+        let wednesday = parse_release_name(
+            "Wednesday.S02E01.480p.WEB-DL.Farsi.Dubbed.2Dooble.Film2Media.mkv",
+        );
+        assert_eq!(wednesday.title, "Wednesday");
+        assert_eq!(wednesday.season, Some(2));
+        assert_eq!(wednesday.episode, Some(1));
+        assert_eq!(wednesday.quality, Some(480));
+        assert_eq!(wednesday.audio.as_deref(), Some("dubbed"));
+        assert_eq!(wednesday.language.as_deref(), Some("farsi"));
+        assert_eq!(wednesday.edition.as_deref(), Some("2Dooble"));
+        assert_eq!(wednesday.release_group.as_deref(), Some("Film2Media"));
+
+        let you = parse_release_name("You-Are-The-One-I-Love-S01E11-DUB_480.mp4");
+        assert_eq!(you.title, "You Are The One I Love");
+        assert_eq!(you.season, Some(1));
+        assert_eq!(you.episode, Some(11));
+        assert_eq!(you.quality, Some(480));
+        assert_eq!(you.audio.as_deref(), Some("dubbed"));
+        assert_eq!(you.container.as_deref(), Some("MP4"));
+        assert_eq!(you.language, None);
+    }
+
+    #[test]
+    fn edition_tokens_are_not_episode_numbers_and_sub_is_not_dubbed() {
+        let edition = parse_release_name("Show.3Dubbed.1080p.mkv");
+        assert_eq!(edition.season, None);
+        assert_eq!(edition.episode, None);
+        assert_eq!(edition.edition.as_deref(), Some("3Dubbed"));
+        let sub = parse_release_name("Show.S01E01.Farsi.Sub.mkv");
+        assert_eq!(sub.audio, None);
+        assert_eq!(sub.subtitle.as_deref(), Some("sub"));
+        let dubbed = parse_release_name("Show.S01E01.Farsi.Dubbed.mkv");
+        assert_eq!(dubbed.audio.as_deref(), Some("dubbed"));
+        let bolum = parse_release_name("Film.2020.Bolum.2.1080p.mkv");
+        assert_eq!(bolum.title, "Film");
+        assert_eq!(bolum.year, Some(2020));
+        assert_eq!(bolum.season, None);
+        assert_eq!(bolum.episode, None);
     }
 
     #[test]

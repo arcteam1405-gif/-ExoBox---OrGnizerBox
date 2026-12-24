@@ -453,6 +453,26 @@ export function CatalogDetailPanel({
                 {entry.result.explanation}
               </p>
             ) : null}
+            {entry.result?.release && (entry.result.release.audio || entry.result.release.subtitle || entry.result.release.edition || entry.result.release.releaseGroup) ? (
+              <p className="mt-1 font-mono-num text-[10.5px]" dir="ltr" style={{ color: 'var(--text-muted)' }}>
+                {[
+                  entry.result.release.quality ? `${entry.result.release.quality}p` : null,
+                  entry.result.release.source,
+                  entry.result.release.audio,
+                  entry.result.release.subtitle,
+                  entry.result.release.language,
+                  entry.result.release.edition,
+                  entry.result.release.releaseGroup,
+                  entry.result.release.container,
+                ].filter(Boolean).join(' · ')}
+              </p>
+            ) : null}
+            {entry.result?.sidecar && ((entry.result.sidecar.sources?.length ?? 0) > 0 || (entry.result.sidecar.foundFiles?.length ?? 0) > 0) ? (
+              <p className="mt-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                فایل‌های جانبی: {(entry.result.sidecar.foundFiles ?? []).join(', ') || '—'}
+                {(entry.result.sidecar.sources?.length ?? 0) > 0 ? ` · منبع: ${(entry.result.sidecar.sources ?? []).join(', ')}` : ''}
+              </p>
+            ) : null}
             {entry.result?.conflicts?.map((conflict) => (
               <p key={conflict} className="mt-1 text-[10.5px]" style={{ color: 'var(--danger)' }}>
                 تضاد: {conflict}

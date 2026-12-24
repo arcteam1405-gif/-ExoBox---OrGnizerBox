@@ -150,6 +150,8 @@ pub fn probe_file(path: &Path) -> Result<ProbeSummary, String> {
     let mut width = None;
     let mut height = None;
     let mut stream_duration: Option<f64> = None;
+    let mut audio_languages: Vec<String> = Vec::new();
+    let mut subtitle_languages: Vec<String> = Vec::new();
     for stream in streams.iter() {
         let kind = stream.get("codec_type").and_then(|v| v.as_str()).unwrap_or("");
         if kind == "video" {
@@ -168,6 +170,17 @@ pub fn probe_file(path: &Path) -> Result<ProbeSummary, String> {
             height = stream.get("height").and_then(|v| v.as_u64()).map(|v| v as u32);
         } else if kind == "audio" {
             has_audio = true;
+            if let Some(language) = crate::commands::probe_cache::stream_language(stream) {
+                if !audio_languages.contains(&language) {
+                    audio_languages.push(language);
+                }
+            }
+        } else if kind == "subtitle" {
+            if let Some(language) = crate::commands::probe_cache::stream_language(stream) {
+                if !subtitle_languages.contains(&language) {
+                    subtitle_languages.push(language);
+                }
+            }
         }
         if stream_duration.is_none() {
             if let Some(raw) = stream.get("duration").and_then(|v| v.as_str()) {
@@ -191,6 +204,8 @@ pub fn probe_file(path: &Path) -> Result<ProbeSummary, String> {
         has_audio_stream: has_audio,
         width,
         height,
+        audio_languages,
+        subtitle_languages,
         failed: false,
     })
 }

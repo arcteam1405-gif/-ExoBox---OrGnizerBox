@@ -15,6 +15,9 @@
 
 mod normalize;
 mod ranking;
+mod sidecar;
+
+use sidecar::SidecarEvidence;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -178,6 +181,23 @@ pub struct CatalogVersionInfo {
     pub avg_size: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReleaseMetadata {
+    pub quality: Option<i64>,
+    pub source: Option<String>,
+    /// `dubbed` | `dual_audio` | `original`; release tags are evidence only.
+    pub audio: Option<String>,
+    /// `sub` | `hardsub` | `softsub`.
+    pub subtitle: Option<String>,
+    /// `farsi` | `english` | `multi`.
+    pub language: Option<String>,
+    pub release_group: Option<String>,
+    pub container: Option<String>,
+    /// Release-specific edition token such as `2Dooble` or `3Dubbed`.
+    pub edition: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentifyCandidate {
@@ -219,6 +239,15 @@ pub struct IdentifyMediaResult {
     pub conflicts: Vec<String>,
     /// `episode` | `movie` | `extra` | `unknown`.
     pub media_role: String,
+    /// Release tags parsed from the filename (evidence, not stream truth).
+    #[serde(default)]
+    pub release: ReleaseMetadata,
+    /// Read-only metadata sidecar evidence from the file's folders.
+    #[serde(default)]
+    pub sidecar: SidecarEvidence,
+    /// True when filename season and folder season agree.
+    #[serde(default)]
+    pub season_agreement: bool,
 }
 
 struct TitleRecord {
@@ -646,6 +675,13 @@ fn add_seed(seeds: &mut HashMap<String, Seed>, id: &str, base: f64, matched_by: 
     }
 }
 
+fn append_release_key(keys: &mut Vec<String>, raw: &str) {
+    let key = normalize::title_norm(raw);
+    if !key.is_empty() && !keys.iter().any(|item| item == &key) {
+        keys.push(key);
+    }
+}
+
 fn release_keys(parsed: &normalize::ParsedRelease, request: &IdentifyMediaRequest) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
     let mut push = |raw: &str| {
@@ -766,6 +802,9 @@ fn source_label(source: &Option<String>) -> &str {
         Some("parent_folder") => "پوشه والد",
         Some("filename_number") => "شماره در نام فایل",
         Some(value) if value.starts_with("parent_folder:") => "پوشه فصل",
+        Some(value) if value.contains("metadata.json") || value.contains("tvshow.nfo") || value == "metadata" => {
+            "متادیتای جانبی"
+        }
         Some("filename") | None => "نام فایل",
         Some(_) => "شواهد فایل",
     }
@@ -777,13 +816,16 @@ async fn collect_seeds(
     request: &IdentifyMediaRequest,
     parsed: &normalize::ParsedRelease,
     keys: &[String],
+    metadata_keys: &[String],
+    sidecar: &SidecarEvidence,
     fts_available: bool,
 ) -> Result<HashMap<String, Seed>, String> {
     let mut seeds: HashMap<String, Seed> = HashMap::new();
 
-    // 1) External identifiers.
+    // 1) External identifiers. Explicit request/filename ids are trusted at
+    // 1.0; sidecar ids are strong evidence (0.90) but not blind truth.
     let raw_name = request.raw_name.as_deref().unwrap_or_default();
-    let imdb = request
+    let explicit_imdb = request
         .imdb_id
         .as_deref()
         .map(str::trim)
@@ -791,10 +833,10 @@ async fn collect_seeds(
         .map(|value| value.to_lowercase())
         .or_else(|| normalize::find_imdb_id(raw_name))
         .or_else(|| imdb_in_text_regex().captures(raw_name).map(|caps| caps[1].to_lowercase()));
-    if let Some(imdb) = imdb {
+    if let Some(imdb) = explicit_imdb.as_ref() {
         if columns.contains("imdb_id") {
             let rows = sqlx::query("SELECT id FROM titles WHERE imdb_id = ? LIMIT 10")
-                .bind(&imdb)
+                .bind(imdb)
                 .fetch_all(pool)
                 .await
                 .map_err(|error| format!("جستجوی شناسه IMDb ناموفق بود: {error}"))?;
@@ -802,20 +844,42 @@ async fn collect_seeds(
                 add_seed(&mut seeds, &text_of(&row, "id"), 1.0, "imdb_id");
             }
         }
+    } else if let Some(imdb) = sidecar.imdb_id.as_deref() {
+        if columns.contains("imdb_id") {
+            let rows = sqlx::query("SELECT id FROM titles WHERE imdb_id = ? LIMIT 10")
+                .bind(imdb)
+                .fetch_all(pool)
+                .await
+                .map_err(|error| format!("جستجوی شناسه IMDb ناموفق بود: {error}"))?;
+            for row in rows {
+                add_seed(&mut seeds, &text_of(&row, "id"), 0.90, "metadata_imdb_id");
+            }
+        }
     }
-    let tmdb = request
+    let explicit_tmdb = request
         .tmdb_id
         .as_deref()
         .and_then(normalize::normalize_tmdb_id);
-    if let Some(tmdb) = tmdb {
+    if let Some(tmdb) = explicit_tmdb.as_ref() {
         if columns.contains("tmdb_id") {
             let rows = sqlx::query("SELECT id FROM titles WHERE tmdb_id = ? LIMIT 10")
-                .bind(&tmdb)
+                .bind(tmdb)
                 .fetch_all(pool)
                 .await
                 .map_err(|error| format!("جستجوی شناسه TMDb ناموفق بود: {error}"))?;
             for row in rows {
                 add_seed(&mut seeds, &text_of(&row, "id"), 1.0, "tmdb_id");
+            }
+        }
+    } else if let Some(tmdb) = sidecar.tmdb_id.as_deref() {
+        if columns.contains("tmdb_id") {
+            let rows = sqlx::query("SELECT id FROM titles WHERE tmdb_id = ? LIMIT 10")
+                .bind(tmdb)
+                .fetch_all(pool)
+                .await
+                .map_err(|error| format!("جستجوی شناسه TMDb ناموفق بود: {error}"))?;
+            for row in rows {
+                add_seed(&mut seeds, &text_of(&row, "id"), 0.90, "metadata_tmdb_id");
             }
         }
     }
@@ -842,13 +906,19 @@ async fn collect_seeds(
     // 3) Exact normalized English title (indexed on title_en_norm).
     if columns.contains("title_en_norm") {
         for key in keys {
+            let is_metadata_key = metadata_keys.iter().any(|item| item == key);
+            let (base, matched_by) = if is_metadata_key {
+                (0.93, "metadata_title")
+            } else {
+                (0.95, "title_en_norm")
+            };
             let rows = sqlx::query("SELECT id FROM titles WHERE title_en_norm = ? LIMIT 20")
                 .bind(key)
                 .fetch_all(pool)
                 .await
                 .map_err(|error| format!("جستجوی عنوان کاتالوگ ناموفق بود: {error}"))?;
             for row in rows {
-                add_seed(&mut seeds, &text_of(&row, "id"), 0.95, "title_en_norm");
+                add_seed(&mut seeds, &text_of(&row, "id"), base, matched_by);
             }
         }
     }
@@ -860,6 +930,12 @@ async fn collect_seeds(
             let Some(phrase) = normalize::fts_phrase(key) else {
                 continue;
             };
+            let is_metadata_key = metadata_keys.iter().any(|item| item == key);
+            let (base, matched_by) = if is_metadata_key {
+                (0.80, "metadata_title")
+            } else {
+                (0.55, "fts_candidate")
+            };
             let rows = sqlx::query(
                 "SELECT t.id AS id FROM titles t \
                  WHERE t.rowid IN (SELECT rowid FROM titles_fts WHERE titles_fts MATCH ?) \
@@ -870,7 +946,7 @@ async fn collect_seeds(
             .await
             .unwrap_or_default();
             for row in rows {
-                add_seed(&mut seeds, &text_of(&row, "id"), 0.55, "fts_candidate");
+                add_seed(&mut seeds, &text_of(&row, "id"), base, matched_by);
             }
         }
     }
@@ -964,7 +1040,13 @@ async fn identify_with_pool(
     let raw_name = request.raw_name.as_deref().unwrap_or_default();
     let mut parsed = normalize::parse_release_name(raw_name);
     let folder_ctx = build_folder_context(request, raw_name);
+    let sidecar = sidecar::read_for_request(
+        request.path.as_deref(),
+        request.root.as_deref(),
+        request.relative_path.as_deref(),
+    );
     let mut warnings: Vec<String> = parsed.warnings.clone();
+    warnings.extend(sidecar.warnings.clone());
     let mut conflicts: Vec<String> = Vec::new();
 
     let request_title = request
@@ -997,6 +1079,31 @@ async fn identify_with_pool(
             title_source = Some("parent_folder".to_string());
         }
     }
+    // A read-only metadata sidecar can supply the title when the filename has
+    // no usable title. It replaces a numeric/bare title and can replace a
+    // folder-derived title that differs, but never a manual title or explicit
+    // filename title (those stay as evidence keys for catalog matching).
+    let sidecar_source = sidecar.source_label();
+    let sidecar_title = sidecar.title.clone().or_else(|| sidecar.original_title.clone());
+    if request_title.is_none() {
+        if let Some(title) = sidecar_title {
+            let effective_norm = normalize::title_norm(&effective_title);
+            let sidecar_norm = normalize::title_norm(&title);
+            let folder_title_active = title_source
+                .as_deref()
+                .map(|source| source == "parent_folder" || source.starts_with("parent_folder:"))
+                .unwrap_or(false);
+            if effective_title.is_empty()
+                || title_is_bare_number
+                || (folder_title_active && sidecar_norm != effective_norm)
+            {
+                parsed.title = title.clone();
+                effective_title = title;
+                parsed.title_source = sidecar_source.clone().or_else(|| Some("metadata".to_string()));
+                title_source = parsed.title_source.clone();
+            }
+        }
+    }
 
     let mut effective_season = request.season.or(parsed.season);
     let mut effective_episode = request.episode.or(parsed.episode);
@@ -1020,6 +1127,7 @@ async fn identify_with_pool(
         }
     }
 
+    let mut season_agreement = false;
     if request.season.is_none() {
         if let Some(folder_season) = folder_ctx.season {
             let folder_source = folder_ctx
@@ -1033,7 +1141,11 @@ async fn identify_with_pool(
                         "فصل نام فایل ({file_season}) با پوشه فصل ({folder_season}) یکسان نیست"
                     ));
                 }
-                Some(_) => {}
+                Some(file_season) => {
+                    if file_season == folder_season {
+                        season_agreement = true;
+                    }
+                }
                 None => {
                     // Only attach a season when there is episode evidence too.
                     if effective_episode.is_some() || request.season.is_some() {
@@ -1055,21 +1167,42 @@ async fn identify_with_pool(
     if explicit_kind.as_deref() == Some("movie") && has_episode_evidence {
         conflicts.push("فایل نشانه فصل/قسمت دارد اما نوع آن فیلم تعیین شده است".to_string());
     }
+    if sidecar.media_type.as_deref() == Some("movie") && has_episode_evidence {
+        conflicts.push("متادیتای جانبی نوع فیلم را اعلام کرده اما فایل نشانه فصل/قسمت دارد".to_string());
+    }
     let effective_kind = explicit_kind.or_else(|| {
         if has_episode_evidence {
             Some("series".to_string())
         } else {
-            None
+            sidecar.media_type.clone()
         }
     });
-    let effective_year = request.year.or(parsed.year);
+    let mut effective_year = request.year.or(parsed.year);
+    if let (Some(file_year), Some(meta_year)) = (effective_year, sidecar.year) {
+        if file_year != meta_year {
+            warnings.push(format!(
+                "سال نام فایل ({file_year}) با سال متادیتای جانبی ({meta_year}) یکسان نیست."
+            ));
+        }
+    }
+    if effective_year.is_none() {
+        effective_year = sidecar.year;
+    }
     let mut media_role = if has_episode_evidence {
         "episode".to_string()
     } else {
         "unknown".to_string()
     };
 
-    let keys = release_keys(&parsed, request);
+    let mut keys = release_keys(&parsed, request);
+    if let Some(folder_title) = folder_ctx.title.as_deref() {
+        append_release_key(&mut keys, folder_title);
+    }
+    let base_key_count = keys.len();
+    for key in sidecar.title_keys() {
+        append_release_key(&mut keys, &key);
+    }
+    let metadata_keys: Vec<String> = keys.iter().skip(base_key_count).cloned().collect();
     let fts_available = has_fts(pool).await;
 
     let mut result = IdentifyMediaResult {
@@ -1092,6 +1225,18 @@ async fn identify_with_pool(
         warnings: warnings.clone(),
         conflicts: conflicts.clone(),
         media_role: media_role.clone(),
+        release: ReleaseMetadata {
+            quality: parsed.quality,
+            source: parsed.source_tag.clone(),
+            audio: parsed.audio.clone(),
+            subtitle: parsed.subtitle.clone(),
+            language: parsed.language.clone(),
+            release_group: parsed.release_group.clone(),
+            container: parsed.container.clone(),
+            edition: parsed.edition.clone(),
+        },
+        sidecar: sidecar.clone(),
+        season_agreement,
     };
 
     if let Some(extra_folder) = folder_ctx.extra_folder.clone().or_else(|| {
@@ -1112,18 +1257,22 @@ async fn identify_with_pool(
     }
 
     if bare_stem.is_some()
-        && folder_ctx.title.is_none()
         && folder_ctx.season.is_none()
         && folder_ctx.extra_folder.is_none()
     {
         result.state = CATALOG_STATE_NEEDS_REVIEW.to_string();
-        result.reason = "شماره تنها بدون پوشه سریال/فصل زمینه معتبر ندارد؛ برای شناسایی خودکار کافی نیست.".to_string();
+        result.reason = "شماره تنها بدون پوشه فصل صریح زمینه معتبر ندارد؛ برای شناسایی خودکار کافی نیست.".to_string();
         result.warnings = warnings.clone();
         result.conflicts = conflicts.clone();
         return Ok(result);
     }
 
-    if keys.is_empty() && request.imdb_id.is_none() && request.tmdb_id.is_none() {
+    if keys.is_empty()
+        && request.imdb_id.is_none()
+        && request.tmdb_id.is_none()
+        && sidecar.imdb_id.is_none()
+        && sidecar.tmdb_id.is_none()
+    {
         if has_episode_evidence {
             result.state = CATALOG_STATE_NEEDS_REVIEW.to_string();
             result.reason = "شماره فصل/قسمت بدون نام سریال یا زمینه معتبر کافی نیست؛ نیازمند بازبینی است.".to_string();
@@ -1135,7 +1284,17 @@ async fn identify_with_pool(
         return Ok(result);
     }
 
-    let seeds = collect_seeds(pool, columns, request, &parsed, &keys, fts_available).await?;
+    let seeds = collect_seeds(
+        pool,
+        columns,
+        request,
+        &parsed,
+        &keys,
+        &metadata_keys,
+        &sidecar,
+        fts_available,
+    )
+    .await?;
     if seeds.is_empty() {
         result.reason = "در کاتالوگ آفلاین موردی پیدا نشد.".to_string();
         return Ok(result);
@@ -1160,7 +1319,15 @@ async fn identify_with_pool(
         };
         let mut base = seed.base;
         let mut matched_by = seed.matched_by.clone();
-        if seed.matched_by == "fts_candidate" {
+        if seed.matched_by.starts_with("metadata") {
+            // Sidecar evidence keeps its source label even when the title text
+            // also matches a catalog field; it is strong but not blindly trusted.
+            if let Some((field_base, _)) = field_match(&record, &keys) {
+                if field_base > base {
+                    base = field_base;
+                }
+            }
+        } else if seed.matched_by == "fts_candidate" {
             if let Some((field_base, field_by)) = field_match(&record, &keys) {
                 base = field_base;
                 matched_by = field_by;
@@ -1218,6 +1385,14 @@ async fn identify_with_pool(
 
     if let Some(chosen) = ranked.chosen {
         result.matched_by = chosen.matched_by.clone();
+        if result.matched_by.starts_with("metadata") {
+            if let Some(label) = sidecar_source.clone() {
+                result.title_source = Some(label);
+            }
+        }
+        if season_agreement && result.state == "matched" {
+            result.confidence = (result.confidence + 0.02).min(1.0);
+        }
         if let Some(record) = records.get(&chosen.title_id) {
             let seasons = load_seasons(pool, &record.id).await;
             result.episode_known =
@@ -1265,6 +1440,17 @@ async fn identify_with_pool(
             episode_text,
             source_label(&result.episode_source)
         );
+        if season_agreement {
+            result.explanation.push_str(" فصل در نام فایل و پوشه یکسان است و تأیید شد.");
+        }
+        if result.matched_by.starts_with("metadata") {
+            if let Some(label) = sidecar_source.clone() {
+                result.explanation.push_str(&format!(" شاهد متادیتای جانبی: {label}."));
+            }
+        }
+        if let Some(edition) = parsed.edition.as_deref() {
+            result.explanation.push_str(&format!(" نسخه انتشار: {edition}."));
+        }
         if result.episode_known == Some(false) {
             warnings.push("این قسمت در کاتالوگ ثبت نشده است؛ فایل محلی حذف نمی‌شود.".to_string());
         }
@@ -2735,6 +2921,67 @@ mod tests {
         (dir, pool)
     }
 
+    async fn archive_catalog() -> (PathBuf, SqlitePool) {
+        let (dir, pool) = series_catalog().await;
+        sqlx::raw_sql(
+            r#"
+            INSERT INTO titles (id, type, title_fa, title_en, title_en_norm, aka, year, countries, imdb_id, tmdb_id, latest_season, latest_episode) VALUES
+                ('t-got', 'series', 'بازی تاج‌وتخت', 'Game of Thrones', 'game of thrones', '["GoT"]', 2011, '["US"]', 'tt0944947', '1399', 2, 3),
+                ('t-bm', 'series', 'آینه سیاه', 'Black Mirror', 'black mirror', '[]', 2011, '["GB"]', 'tt2085059', '42009', 4, 4),
+                ('t-hash', 'series', 'حشاشین', 'Al Hashasheen', 'al hashasheen', '["Al-Hashasheen","حشاشین"]', 2024, '["IR"]', 'tt31075751', '249011', 1, 2),
+                ('t-wed', 'series', 'ونزدی', 'Wednesday', 'wednesday', '["ونزدی"]', 2022, '["US"]', 'tt13443470', '119051', 2, 1),
+                ('t-bk', 'series', 'بامداد خمار', 'Bamdad Khamar', 'bamdad khamar', '["Bamdad-e Khamar","بامداد خمار"]', 2023, '["IR"]', 'tt28288822', '225571', 2, 14),
+                ('t-ks', 'series', 'شربت زغال‌اخته', 'Kizilcik Serbeti', 'kizilcik serbeti', '["Kizilcik-Serbeti"]', 2023, '["TR"]', 'tt27502288', '221978', 5, 139),
+                ('t-you', 'series', 'تو تنها عشق منی', 'You Are The One I Love', 'you are the one i love', '["You-Are-The-One-I-Love"]', 2023, '["TR"]', 'tt27957506', '228153', 1, 11);
+            INSERT INTO links (id, title_id, season, episode, quality, filename_norm) VALUES
+                ('lg1', 't-got', 1, 1, 1080, 'game.of.thrones.s01e01'),
+                ('lg2', 't-got', 1, 2, 1080, 'game.of.thrones.s01e02'),
+                ('lg3', 't-got', 2, 1, 1080, 'game.of.thrones.s02e01'),
+                ('lbm1', 't-bm', 1, 1, 720, 'black.mirror.s01e01'),
+                ('lbm2', 't-bm', 2, 1, 720, 'black.mirror.s02e01'),
+                ('lbm3', 't-bm', 3, 4, 1080, 'black.mirror.s03e04'),
+                ('lbm4', 't-bm', 4, 1, 720, 'black.mirror.s04e01'),
+                ('lh1', 't-hash', 1, 1, 720, 'al.hashasheen.s01e01'),
+                ('lh2', 't-hash', 1, 2, 720, 'al.hashasheen.s01e02'),
+                ('lw1', 't-wed', 2, 1, 480, 'wednesday.s02e01'),
+                ('lbk1', 't-bk', 1, 1, 480, 'bamdad.khamar.s01e01'),
+                ('lbk2', 't-bk', 2, 14, 480, 'bamdad.khamar.s02e14'),
+                ('lks1', 't-ks', 5, 139, 540, 'kizilcik.serbeti.s05e139'),
+                ('ly1', 't-you', 1, 11, 480, 'you.are.the.one.i.love.s01e11');
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        (dir, pool)
+    }
+
+    fn proposed_destination(result: &IdentifyMediaResult) -> String {
+        let title = result.title.as_ref().expect("identified title for destination");
+        let is_series = title.kind == "series";
+        let item = crate::models::MediaItem {
+            media_type: if is_series {
+                crate::models::MediaType::Series
+            } else {
+                crate::models::MediaType::Movie
+            },
+            title: if title.title_fa.trim().is_empty() {
+                title.title_en.clone()
+            } else {
+                title.title_fa.clone()
+            },
+            original_title: Some(title.title_en.clone()).filter(|value| !value.trim().is_empty()),
+            year: title.year,
+            countries: title.countries.clone(),
+            series_id: Some(title.id.clone()),
+            season_number: if is_series { result.parsed_season } else { None },
+            episode_number: if is_series { result.parsed_episode } else { None },
+            media_role: Some(result.media_role.clone()),
+            ..Default::default()
+        };
+        crate::commands::drives::build_relative_path(&item, "{type}/{subtype}/{country}/{title}")
+    }
+
     async fn identify_relative(db_path: &Path, dir: &Path, relative: &str) -> IdentifyMediaResult {
         let file_name = relative.rsplit('/').next().unwrap_or(relative).to_string();
         identify_media_at(
@@ -2875,6 +3122,290 @@ mod tests {
         assert_eq!(second.parsed_season, Some(2));
         assert_eq!(first.parsed_episode, Some(1));
         assert_eq!(second.parsed_episode, Some(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn real_archive_fixtures_identify_and_plan_destinations() {
+        let (dir, pool) = archive_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let cases: [(&str, &str, i64, i64, &str, &str); 14] = [
+            ("Game of Thrones/s1/01.mkv", "t-got", 1, 1, "parent_folder", "Game of Thrones (2011)/Season 01"),
+            ("Game of Thrones/s2/01.mkv", "t-got", 2, 1, "parent_folder", "Game of Thrones (2011)/Season 02"),
+            ("Black Mirror/s1/01.mkv", "t-bm", 1, 1, "parent_folder", "Black Mirror (2011)/Season 01"),
+            ("Black Mirror/s2/01.mkv", "t-bm", 2, 1, "parent_folder", "Black Mirror (2011)/Season 02"),
+            ("Black Mirror/s3/04.mkv", "t-bm", 3, 4, "parent_folder", "Black Mirror (2011)/Season 03"),
+            ("Black Mirror/s4/01.mkv", "t-bm", 4, 1, "parent_folder", "Black Mirror (2011)/Season 04"),
+            ("Al.Hashasheen.S01E02.720p.WEBRip.Farsi.Sub.Film2Media.mkv", "t-hash", 1, 2, "filename", "Al Hashasheen (2024)/Season 01"),
+            ("Kizilcik-Serbeti.S05E139.HardSub.540p.WEB-DL.Farsi.Dubbed.Film2Media.mkv", "t-ks", 5, 139, "filename", "Kizilcik Serbeti (2023)/Season 05"),
+            ("You-Are-The-One-I-Love-S01E11-DUB_480.mp4", "t-you", 1, 11, "filename", "You Are The One I Love (2023)/Season 01"),
+            ("حشاشین/Al.Hashasheen.S01E01.720p.WEBRip.Farsi.Sub.Film2Media.mkv", "t-hash", 1, 1, "filename", "Al Hashasheen (2024)/Season 01"),
+            ("ونزدی/s2/Wednesday.S02E01.480p.WEB-DL.Farsi.Dubbed.2Dooble.Film2Media.mkv", "t-wed", 2, 1, "filename", "Wednesday (2022)/Season 02"),
+            ("بامداد خمار/s1/01.mp4", "t-bk", 1, 1, "parent_folder", "Bamdad Khamar (2023)/Season 01"),
+            ("بامداد خمار/s2/14.mp4", "t-bk", 2, 14, "parent_folder", "Bamdad Khamar (2023)/Season 02"),
+            ("GOT/s1/01.mkv", "t-got", 1, 1, "parent_folder", "Game of Thrones (2011)/Season 01"),
+        ];
+        for (relative, title_id, season, episode, source, destination) in cases {
+            let result = identify_relative(&db_path, &dir, relative).await;
+            assert_eq!(result.state, "matched", "{relative} -> {}", result.reason);
+            let title = result.title.as_ref().unwrap_or_else(|| panic!("title for {relative}"));
+            assert_eq!(title.id, title_id, "title for {relative}");
+            assert_eq!(title.kind, "series", "kind for {relative}");
+            assert_eq!(result.parsed_season, Some(season), "season for {relative}");
+            assert_eq!(result.parsed_episode, Some(episode), "episode for {relative}");
+            assert_eq!(result.episode_known, Some(true), "episode_known for {relative}");
+            assert_eq!(result.media_role, "episode", "role for {relative}");
+            assert!(
+                result.title_source.as_deref().unwrap_or("").contains(source),
+                "title source for {relative}: {:?}",
+                result.title_source
+            );
+            let planned = proposed_destination(&result);
+            assert!(
+                planned.ends_with(destination),
+                "destination for {relative}: {planned}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn movie_with_bolum_and_numbers_stays_movie() {
+        let (dir, pool) = archive_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let result = identify_relative(
+            &db_path,
+            &dir,
+            "Verity.2026.Bolum.2.1080p.WEB-DL.Film2Media.mkv",
+        )
+        .await;
+        assert_eq!(result.state, "matched", "reason: {}", result.reason);
+        assert_eq!(result.title.as_ref().unwrap().id, "t-verity");
+        assert_eq!(result.title.as_ref().unwrap().kind, "movie");
+        assert_eq!(result.media_role, "movie");
+        assert_eq!(result.parsed_season, None);
+        assert_eq!(result.parsed_episode, None);
+        assert!(result.conflicts.is_empty());
+        let planned = proposed_destination(&result);
+        assert!(planned.contains("Verity (2026)"));
+        assert!(!planned.contains("Season "), "movie must not get a season folder: {planned}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ambiguous_number_without_season_context_stays_review() {
+        let (dir, pool) = archive_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        for relative in ["01.mkv", "Unsorted/01.mkv"] {
+            let result = identify_relative(&db_path, &dir, relative).await;
+            assert_eq!(result.state, "needs_review", "{relative} -> {}", result.reason);
+            assert!(result.title.is_none(), "{relative}");
+            assert_eq!(result.media_role, "unknown", "{relative}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn conflicting_and_agreeing_seasons_are_handled_explicitly() {
+        let (dir, pool) = archive_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let conflict = identify_relative(
+            &db_path,
+            &dir,
+            "ونزدی/s1/Wednesday.S02E01.480p.WEB-DL.Farsi.Dubbed.2Dooble.Film2Media.mkv",
+        )
+        .await;
+        assert_eq!(conflict.state, "needs_review");
+        assert!(conflict.title.is_none());
+        assert!(!conflict.conflicts.is_empty());
+        let agree = identify_relative(
+            &db_path,
+            &dir,
+            "ونزدی/s2/Wednesday.S02E01.480p.WEB-DL.Farsi.Dubbed.2Dooble.Film2Media.mkv",
+        )
+        .await;
+        assert_eq!(agree.state, "matched", "reason: {}", agree.reason);
+        assert!(agree.conflicts.is_empty());
+        assert!(agree.season_agreement);
+        assert!(agree.explanation.contains("یکسان"), "{}", agree.explanation);
+        assert_eq!(agree.parsed_season, Some(2));
+        assert_eq!(agree.parsed_episode, Some(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn mixed_persian_and_english_title_variants_share_one_catalog_id() {
+        let (dir, pool) = archive_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let persian_folder = identify_relative(
+            &db_path,
+            &dir,
+            "حشاشین/Al.Hashasheen.S01E01.720p.WEBRip.Farsi.Sub.Film2Media.mkv",
+        )
+        .await;
+        let persian_numeric = identify_relative(&db_path, &dir, "حشاشین/s1/01.mkv").await;
+        let english_numeric = identify_relative(&db_path, &dir, "Al Hashasheen/s1/01.mkv").await;
+        for result in [&persian_folder, &persian_numeric, &english_numeric] {
+            assert_eq!(result.state, "matched", "reason: {}", result.reason);
+            assert_eq!(result.title.as_ref().unwrap().id, "t-hash");
+            assert_eq!(result.parsed_season, Some(1));
+            assert_eq!(result.parsed_episode, Some(1));
+            assert!(proposed_destination(result).ends_with("Al Hashasheen (2024)/Season 01"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn release_tags_are_separated_for_real_filenames() {
+        let (dir, pool) = archive_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let al = identify_relative(
+            &db_path,
+            &dir,
+            "Al.Hashasheen.S01E02.720p.WEBRip.Farsi.Sub.Film2Media.mkv",
+        )
+        .await;
+        assert_eq!(al.release.quality, Some(720));
+        assert_eq!(al.release.source.as_deref(), Some("WEBRip"));
+        assert_eq!(al.release.audio, None);
+        assert_eq!(al.release.subtitle.as_deref(), Some("sub"));
+        assert_eq!(al.release.language.as_deref(), Some("farsi"));
+        assert_eq!(al.release.release_group.as_deref(), Some("Film2Media"));
+        assert_eq!(al.release.container.as_deref(), Some("MKV"));
+        assert_eq!(al.release.edition, None);
+
+        let kizilcik = identify_relative(
+            &db_path,
+            &dir,
+            "Kizilcik-Serbeti.S05E139.HardSub.540p.WEB-DL.Farsi.Dubbed.Film2Media.mkv",
+        )
+        .await;
+        assert_eq!(kizilcik.release.quality, Some(540));
+        assert_eq!(kizilcik.release.source.as_deref(), Some("WEB-DL"));
+        assert_eq!(kizilcik.release.audio.as_deref(), Some("dubbed"));
+        assert_eq!(kizilcik.release.subtitle.as_deref(), Some("hardsub"));
+        assert_eq!(kizilcik.release.language.as_deref(), Some("farsi"));
+        assert_eq!(kizilcik.release.release_group.as_deref(), Some("Film2Media"));
+
+        let wednesday = identify_relative(
+            &db_path,
+            &dir,
+            "Wednesday.S02E01.480p.WEB-DL.Farsi.Dubbed.2Dooble.Film2Media.mkv",
+        )
+        .await;
+        assert_eq!(wednesday.release.quality, Some(480));
+        assert_eq!(wednesday.release.audio.as_deref(), Some("dubbed"));
+        assert_eq!(wednesday.release.edition.as_deref(), Some("2Dooble"));
+
+        let you = identify_relative(
+            &db_path,
+            &dir,
+            "You-Are-The-One-I-Love-S01E11-DUB_480.mp4",
+        )
+        .await;
+        assert_eq!(you.release.quality, Some(480));
+        assert_eq!(you.release.audio.as_deref(), Some("dubbed"));
+        assert_eq!(you.release.language, None);
+        assert_eq!(you.release.container.as_deref(), Some("MP4"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sidecar_folder_metadata_is_used_and_trailer_is_not_an_episode() {
+        let (dir, pool) = archive_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let archive = dir.join("archive");
+        let series_dir = archive.join("GT-Series");
+        for relative in ["s1/01.mkv", "s2/01.mkv"] {
+            let path = series_dir.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+        }
+        std::fs::write(
+            series_dir.join("metadata.json"),
+            r#"{"title":"Game of Thrones","originalTitle":"Game of Thrones","year":2011,"imdbId":"tt0944947","tmdbId":1399,"mediaType":"series"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            series_dir.join("tvshow.nfo"),
+            r#"<?xml version="1.0"?><tvshow><title>بازی تاج‌وتخت</title><originaltitle>Game of Thrones</originaltitle><year>2011</year><uniqueid type="imdb" default="true">tt0944947</uniqueid><uniqueid type="tmdb">1399</uniqueid></tvshow>"#,
+        )
+        .unwrap();
+        std::fs::write(series_dir.join("poster.jpg"), b"jpg").unwrap();
+        std::fs::write(series_dir.join("poster.webp"), b"webp").unwrap();
+        std::fs::write(series_dir.join("trailer.mp4"), b"trailer").unwrap();
+        std::fs::write(series_dir.join("MM_PLAY_TIME.ini"), b"time=0").unwrap();
+        let before_meta = std::fs::read(series_dir.join("metadata.json")).unwrap();
+        let before_nfo = std::fs::read(series_dir.join("tvshow.nfo")).unwrap();
+
+        let roots = vec![archive.to_string_lossy().to_string()];
+        let scan = scan_sources_blocking(&roots, &[]);
+        let relatives: Vec<String> = scan.files.iter().map(|file| file.relative_path.clone()).collect();
+        assert_eq!(relatives.len(), 2, "scan files: {relatives:?}");
+        assert!(relatives.iter().any(|path| path == "GT-Series/s1/01.mkv"));
+        assert!(relatives.iter().any(|path| path == "GT-Series/s2/01.mkv"));
+        assert!(!relatives.iter().any(|path| path.contains("trailer")));
+        assert!(!relatives.iter().any(|path| path.contains("poster")));
+        assert!(!relatives.iter().any(|path| path.contains("metadata.json")));
+
+        let file = series_dir.join("s1").join("01.mkv");
+        let request = IdentifyMediaRequest {
+            raw_name: Some("01.mkv".to_string()),
+            path: Some(file.to_string_lossy().to_string()),
+            root: Some(archive.to_string_lossy().to_string()),
+            relative_path: Some("GT-Series/s1/01.mkv".to_string()),
+            ..Default::default()
+        };
+        let result = identify_media_at(&db_path, &dir, &request).await.unwrap();
+        assert_eq!(result.state, "matched", "reason: {}", result.reason);
+        assert_eq!(result.title.as_ref().unwrap().id, "t-got");
+        assert_eq!(result.parsed_season, Some(1));
+        assert_eq!(result.parsed_episode, Some(1));
+        assert_eq!(result.episode_known, Some(true));
+        assert_eq!(result.media_role, "episode");
+        assert_eq!(result.sidecar.title.as_deref(), Some("Game of Thrones"));
+        assert_eq!(result.sidecar.original_title.as_deref(), Some("Game of Thrones"));
+        assert_eq!(result.sidecar.year, Some(2011));
+        assert_eq!(result.sidecar.imdb_id.as_deref(), Some("tt0944947"));
+        assert_eq!(result.sidecar.tmdb_id.as_deref(), Some("1399"));
+        assert_eq!(result.sidecar.media_type.as_deref(), Some("series"));
+        assert!(result.sidecar.sources.iter().any(|source| source == "metadata.json"));
+        assert!(result.sidecar.sources.iter().any(|source| source == "tvshow.nfo"));
+        for expected in ["metadata.json", "tvshow.nfo", "poster.jpg", "poster.webp", "trailer.mp4", "MM_PLAY_TIME.ini"] {
+            assert!(
+                result.sidecar.found_files.iter().any(|name| name == expected),
+                "missing sidecar {expected}: {:?}",
+                result.sidecar.found_files
+            );
+        }
+        assert!(
+            result.title_source.as_deref().unwrap_or("").contains("metadata.json"),
+            "title source: {:?}",
+            result.title_source
+        );
+        assert!(result.explanation.contains("متادیتای جانبی"), "{}", result.explanation);
+        assert!(proposed_destination(&result).ends_with("Game of Thrones (2011)/Season 01"));
+        assert_eq!(std::fs::read(series_dir.join("metadata.json")).unwrap(), before_meta);
+        assert_eq!(std::fs::read(series_dir.join("tvshow.nfo")).unwrap(), before_nfo);
+
+        let trailer_request = IdentifyMediaRequest {
+            raw_name: Some("trailer.mp4".to_string()),
+            path: Some(series_dir.join("trailer.mp4").to_string_lossy().to_string()),
+            root: Some(archive.to_string_lossy().to_string()),
+            relative_path: Some("GT-Series/trailer.mp4".to_string()),
+            ..Default::default()
+        };
+        let trailer = identify_media_at(&db_path, &dir, &trailer_request).await.unwrap();
+        assert_eq!(trailer.state, "needs_review");
+        assert_eq!(trailer.media_role, "extra");
+        assert!(trailer.title.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -93,6 +93,10 @@ pub struct ProbeSummary {
     pub has_audio_stream: bool,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Real audio-stream languages from FFprobe (empty when unavailable).
+    pub audio_languages: Vec<String>,
+    /// Real subtitle-stream languages from FFprobe (empty when unavailable).
+    pub subtitle_languages: Vec<String>,
     /// probe ناموفق یا خروجی نامعتبر
     pub failed: bool,
 }
@@ -260,6 +264,16 @@ pub fn parse_season_folder_number(folder_name: &str) -> Option<i64> {
                 }
             }
         }
+        // Season1 / Season01 / Series2
+        for prefix in ["season", "series"] {
+            if let Some(rest) = first.strip_prefix(prefix) {
+                if !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()) {
+                    if let Ok(number) = rest.parse::<i64>() {
+                        return ((1..=99).contains(&number)).then_some(number);
+                    }
+                }
+            }
+        }
         // فصل۱ / فصل ۱ / فصل اول
         if let Some(rest) = first.strip_prefix("فصل") {
             let value = if rest.is_empty() { tokens.get(1).copied() } else { Some(rest) };
@@ -380,6 +394,52 @@ fn parse_episode(name: &str) -> Option<(Option<u32>, Option<u32>)> {
             .or_else(|| c.get(2))
             .and_then(|m| m.as_str().parse().ok());
         return Some((None, ep));
+    }
+    // Written Persian numbers: `فصل اول قسمت پنجم` / `قسمت سیزدهم`.
+    {
+        let tokens: Vec<&str> = stem
+            .split(|ch: char| !ch.is_alphanumeric() && ch != '\u{200C}')
+            .filter(|token| !token.is_empty())
+            .collect();
+        let mut season: Option<u32> = None;
+        let mut episode: Option<u32> = None;
+        for token in tokens.iter().copied() {
+            let (kind, rest) = if let Some(rest) = token.strip_prefix("فصل") {
+                ("season", rest)
+            } else if let Some(rest) = token.strip_prefix("قسمت") {
+                ("episode", rest)
+            } else {
+                continue;
+            };
+            if let Some(value) = persian_number_word(rest).and_then(|value| u32::try_from(value).ok()) {
+                if kind == "season" {
+                    season = Some(value);
+                } else {
+                    episode = Some(value);
+                }
+            }
+        }
+        for pair in tokens.windows(2) {
+            let (kind, rest) = if let Some(rest) = pair[0].strip_prefix("فصل") {
+                ("season", rest)
+            } else if let Some(rest) = pair[0].strip_prefix("قسمت") {
+                ("episode", rest)
+            } else {
+                continue;
+            };
+            if rest.is_empty() {
+                if let Some(value) = persian_number_word(pair[1]).and_then(|value| u32::try_from(value).ok()) {
+                    if kind == "season" {
+                        season = Some(value);
+                    } else {
+                        episode = Some(value);
+                    }
+                }
+            }
+        }
+        if season.is_some() || episode.is_some() {
+            return Some((season, episode));
+        }
     }
     if let Some(c) = bare_number_regex().captures(&stem) {
         let value: u32 = c.get(1)?.as_str().parse().ok()?;
@@ -614,7 +674,7 @@ mod tests {
             has_audio_stream: true,
             width: Some(1920),
             height: Some(1080),
-            failed: false,
+            ..Default::default()
         }
     }
 
@@ -636,6 +696,8 @@ mod tests {
         assert_eq!(parse_season_folder_number("Season 1"), Some(1));
         assert_eq!(parse_season_folder_number("S01"), Some(1));
         assert_eq!(parse_season_folder_number("S1"), Some(1));
+        assert_eq!(parse_season_folder_number("Season1"), Some(1));
+        assert_eq!(parse_season_folder_number("s2"), Some(2));
         assert_eq!(parse_season_folder_number("فصل اول"), Some(1));
         assert_eq!(parse_season_folder_number("فصل ۱"), Some(1));
         assert_eq!(parse_season_folder_number("فصل دوم"), Some(2));
@@ -675,6 +737,21 @@ mod tests {
         assert_eq!(d.role, VideoRole::Episode);
         assert_eq!(d.episode_number, Some(1));
         assert!(!d.needs_review);
+    }
+
+    #[test]
+    fn persian_written_episode_numbers_are_episodes() {
+        let one = classify("قسمت اول.mp4", 200_000_000, &probe(Some(600.0), true), &series_ctx());
+        assert_eq!(one.role, VideoRole::Episode);
+        assert_eq!(one.episode_number, Some(1));
+        let inline = classify("Show - فصل دوم قسمت پنجم.mkv", 200_000_000, &probe(Some(600.0), true), &series_ctx());
+        assert_eq!(inline.role, VideoRole::Episode);
+        assert_eq!(inline.season_number, Some(2));
+        assert_eq!(inline.episode_number, Some(5));
+        let digits = classify("S05E139.mkv", 200_000_000, &probe(Some(600.0), true), &series_ctx());
+        assert_eq!(digits.role, VideoRole::Episode);
+        assert_eq!(digits.season_number, Some(5));
+        assert_eq!(digits.episode_number, Some(139));
     }
 
     #[test]
