@@ -946,3 +946,64 @@ export interface InboxProgressPayload {
   filesTotal: number;
   message: string;
 }
+
+// Phase 2 — incremental library scanner
+export interface LibraryScanRequest {
+  roots: string[];
+  excludes?: string[];
+}
+
+export interface LibraryScanRun {
+  id: number;
+  rootPath: string;
+  volumeId: string;
+  status: string;
+  startedAt: number;
+  finishedAt: number | null;
+  discovered: number;
+  processed: number;
+  remaining: number;
+  unchanged: number;
+  added: number;
+  modified: number;
+  removed: number;
+  skipped: number;
+  errors: number;
+  filesPerSecond: number;
+  currentDir: string;
+  lastProgressPath: string;
+  message: string;
+}
+
+export interface LibraryScanRoot {
+  path: string;
+  normalizedPath: string;
+  volumeId: string;
+  status: string;
+  lastRunId: number | null;
+  lastScanAt: number | null;
+  lastError: string;
+  presentFiles: number;
+  removedFiles: number;
+}
+
+export interface LibraryScanStatus {
+  active: boolean;
+  run: LibraryScanRun | null;
+  roots: LibraryScanRoot[];
+}
+
+export interface LibraryScanFile {
+  path: string;
+  rootPath: string;
+  relativePath: string;
+  volumeId: string;
+  fileName: string;
+  sizeBytes: number;
+  modifiedMs: number | null;
+  role: string;
+  status: string;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  removedAt: number | null;
+}

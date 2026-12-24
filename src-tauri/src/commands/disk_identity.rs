@@ -562,9 +562,44 @@ pub fn test_register_archive_root(root: &Path) {
     }
 }
 
+/// فقط تست: شناسه Volume شبیه‌سازی‌شده برای ریشه‌های مصنوعی (چند Volume).
+#[cfg(test)]
+pub static TEST_VOLUME_IDS: std::sync::Mutex<Vec<(String, String, bool)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub fn test_register_volume_id(root: &Path, stable_id: &str, confirmed: bool) {
+    let text = root.to_string_lossy().to_lowercase();
+    let mut entries = TEST_VOLUME_IDS.lock().unwrap();
+    entries.retain(|(registered, _, _)| registered != &text);
+    entries.push((text, stable_id.to_string(), confirmed));
+}
+
 pub fn probe_root(root: &Path) -> VolumeSnapshot {
     #[cfg(test)]
     {
+        if let Ok(entries) = TEST_VOLUME_IDS.lock() {
+            let text = root.to_string_lossy().to_lowercase();
+            if let Some((_, stable_id, confirmed)) = entries.iter().find(|(registered, _, _)| {
+                text == *registered
+                    || text.starts_with(&format!("{registered}\\"))
+                    || text.starts_with(&format!("{registered}/"))
+            }) {
+                return VolumeSnapshot {
+                    stable_id: stable_id.clone(),
+                    volume_guid: Some("{TEST-VOLUME}".into()),
+                    volume_serial: Some("0000cafe".into()),
+                    mount_paths: vec![root.to_string_lossy().to_string()],
+                    file_system: "NTFS".into(),
+                    media_type: "HDD".into(),
+                    bus_type: "SATA".into(),
+                    connected: true,
+                    role: "archive".into(),
+                    identity_confirmed: *confirmed,
+                    ..Default::default()
+                };
+            }
+        }
         if let Ok(roots) = TEST_ARCHIVE_ROOTS.lock() {
             let text = root.to_string_lossy().to_lowercase();
             if roots.iter().any(|r| text.starts_with(r.as_str())) {

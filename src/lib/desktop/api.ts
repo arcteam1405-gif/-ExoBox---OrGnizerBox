@@ -46,6 +46,11 @@ import type {
   OrganizerIdentifyRequest,
   OrganizerIdentifyResult,
   OrganizerScanProgress,
+  LibraryScanRequest,
+  LibraryScanRun,
+  LibraryScanRoot,
+  LibraryScanStatus,
+  LibraryScanFile,
   OrganizerScanResult,
   ParsedHtmlPayload,
   PathStatus,
@@ -958,4 +963,49 @@ export async function computeStoragePlan(
     sizeBytes: options?.sizeBytes ?? null,
     manualDriveId: options?.manualDriveId ?? null,
   });
+}
+
+/** شروع اسکن افزایشی کتابخانه (فقط‌خواندنی؛ فایل منبع هرگز تغییر نمی‌کند). */
+export async function startLibraryScan(request: LibraryScanRequest): Promise<LibraryScanStatus> {
+  if (!isDesktop()) {
+    throw new Error('اسکن کتابخانه فقط در نسخه دسکتاپ در دسترس است.');
+  }
+  return invokeCommand<LibraryScanStatus>('library_scan_start', { request });
+}
+
+/** توقف امن اسکن کتابخانه؛ اسکن بعدی افزایشی ادامه می‌دهد. */
+export async function cancelLibraryScan(): Promise<boolean> {
+  if (!isDesktop()) return false;
+  return invokeCommand<boolean>('library_scan_cancel');
+}
+
+export async function getLibraryScanStatus(runId?: number | null): Promise<LibraryScanStatus> {
+  if (!isDesktop()) {
+    return { active: false, run: null, roots: [] };
+  }
+  return invokeCommand<LibraryScanStatus>('library_scan_status', { runId: runId ?? null });
+}
+
+export async function getLibraryScanHistory(limit?: number): Promise<LibraryScanRun[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<LibraryScanRun[]>('library_scan_history', { limit: limit ?? null });
+}
+
+export async function getLibraryScanFiles(options?: {
+  rootPath?: string;
+  status?: string;
+  limit?: number;
+}): Promise<LibraryScanFile[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<LibraryScanFile[]>('library_scan_files', {
+    rootPath: options?.rootPath ?? null,
+    status: options?.status ?? null,
+    limit: options?.limit ?? null,
+  });
+}
+
+export function listenLibraryScanProgress(
+  handler: (progress: LibraryScanRun) => void
+): Promise<() => void> {
+  return listenDesktopEvent<LibraryScanRun>('library-scan-progress', handler);
 }

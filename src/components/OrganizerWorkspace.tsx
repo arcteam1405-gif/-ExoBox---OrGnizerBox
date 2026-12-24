@@ -925,7 +925,7 @@ export function OrganizerWorkspace({
               <h2 className="text-[13.5px] font-semibold">مدیریت داده مرکزی</h2>
               {dataStatus ? (
                 <span
-                  className={`exo-badge ${dataStatus.state === 'ok' ? 'exo-badge-success' : dataStatus.state === 'offline' || dataStatus.state === 'volume_mismatch' ? 'exo-badge-warning' : 'exo-badge-danger'}`}
+                  className={`exo-badge ${dataStatus.state === 'ok' ? 'exo-badge-success' : ['offline', 'volume_mismatch', 'volume_unverified'].includes(dataStatus.state) ? 'exo-badge-warning' : 'exo-badge-danger'}`}
                 >
                   {dataStatus.state === 'ok'
                     ? 'متصل'
@@ -933,11 +933,13 @@ export function OrganizerWorkspace({
                       ? 'درایو آفلاین'
                       : dataStatus.state === 'volume_mismatch'
                         ? 'درایو اشتباه'
-                        : dataStatus.state === 'missing'
-                          ? 'پیدا نشد'
-                          : dataStatus.state === 'invalid'
-                            ? 'نامعتبر'
-                            : dataStatus.state}
+                        : dataStatus.state === 'volume_unverified'
+                          ? 'هویت درایو تأییدنشده'
+                          : dataStatus.state === 'missing'
+                            ? 'پیدا نشد'
+                            : dataStatus.state === 'invalid'
+                              ? 'نامعتبر'
+                              : dataStatus.state}
                 </span>
               ) : null}
             </div>
@@ -994,7 +996,7 @@ export function OrganizerWorkspace({
                   وضعیت: <strong>{dataStatus.state === 'ok' ? 'سالم' : 'نیازمند توجه'}</strong>
                 </span>
                 <span>
-                  منبع: <strong>{dataStatus.source === 'configured' ? 'مسیر تنظیم‌شده' : dataStatus.source === 'app-default' ? 'پوشه برنامه' : 'کشف‌شده'}</strong>
+                  منبع: <strong>{dataStatus.source === 'configured' ? 'مسیر تنظیم‌شده' : dataStatus.source === 'configured-remapped' ? 'حرف جدید همان درایو' : dataStatus.source === 'app-default' ? 'پوشه برنامه' : 'کشف‌شده'}</strong>
                 </span>
                 <span>
                   عنوان‌ها: <strong className="font-mono-num">{dataStatus.titles.toLocaleString('fa-IR')}</strong>

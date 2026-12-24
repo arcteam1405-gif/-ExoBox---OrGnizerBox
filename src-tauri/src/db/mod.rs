@@ -127,6 +127,9 @@ pub async fn init_with_options(
     // نسخه 1.2.0 (نشست تکمیل موتور انتقال): جدول‌های صف واقعی انتقال.
     transfer_engine::schema::ensure(&pool).await?;
 
+    // نسخه 1.2.0 (فاز ۲): وضعیت پایدار اسکن افزایشی کتابخانه.
+    crate::commands::library_scanner::ensure_schema(&pool).await?;
+
     for (column, definition) in [
         ("volume_guid", "volume_guid TEXT"),
         ("volume_serial", "volume_serial TEXT"),

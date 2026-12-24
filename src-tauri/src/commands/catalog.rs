@@ -2016,6 +2016,7 @@ async fn set_storage_dir_impl(
 ) -> Result<CatalogStorageReport, String> {
     let trimmed = dir.trim();
     let mut settings = super::settings::load_settings(&state.app_dir);
+    let previous_settings = settings.clone();
     let default_dir = default_catalog_dir(state);
     let current = catalog_dir(state);
     let target = if trimmed.is_empty() {
@@ -2033,12 +2034,14 @@ async fn set_storage_dir_impl(
             let _ = tokio::fs::create_dir_all(if sub.is_empty() { target.clone() } else { target.join(sub) }).await;
         }
         let _ = app.asset_protocol_scope().allow_directory(&target, true);
-        settings.storage_dir = if target == default_dir {
-            None
-        } else {
-            Some(target.to_string_lossy().to_string())
-        };
-        super::settings::save_settings(&state.app_dir, &settings)?;
+        // Unified catalog location: validate the catalog and record the stable
+        // volume identity before reporting success.
+        let selected = super::data_manager::select_catalog_at(
+            &state.app_dir,
+            &target.to_string_lossy(),
+        )
+        .await?;
+        let _ = selected;
         let mut report = storage_report_impl(state).await;
         report.message = "این همان مسیر ذخیره‌سازی فعلی است؛ چیزی جابه‌جا نشد.".to_string();
         return Ok(report);
@@ -2128,6 +2131,20 @@ async fn set_storage_dir_impl(
     };
     super::settings::save_settings(&state.app_dir, &settings)?;
     drop(copy_lock);
+    // Unified catalog location: every successful legacy selection must also
+    // validate the catalog and record the stable volume identity. On failure
+    // the previous location is restored.
+    if let Err(error) = super::data_manager::select_catalog_at(
+        &state.app_dir,
+        &target.to_string_lossy(),
+    )
+    .await
+    {
+        let _ = super::settings::save_settings(&state.app_dir, &previous_settings);
+        return Err(format!(
+            "کاتالوگ مقصد اعتبارسنجی نشد؛ مسیر قبلی حفظ شد: {error}"
+        ));
+    }
     let mut report = storage_report_impl(state).await;
     let _ = app.asset_protocol_scope().allow_directory(&target, true);
     report.moved_files = moved_files;

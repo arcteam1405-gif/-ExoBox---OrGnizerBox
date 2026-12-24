@@ -118,15 +118,136 @@ fn identity_is_stable(stable_id: &str) -> bool {
     !stable_id.trim().is_empty() && !stable_id.starts_with("unknown:")
 }
 
-/// Resolve the single authoritative catalog directory.
+/// Result of comparing the saved stable volume identity with the current drive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedIdentityCheck {
+    Match,
+    Mismatch,
+    /// The current drive identity cannot be determined reliably.
+    Unavailable,
+}
+
+/// Compare a saved stable identity with the current volume probe.
+/// Fail closed: an unverifiable identity is never treated as a match.
+pub fn check_saved_identity(
+    saved: &str,
+    probe: &super::disk_identity::VolumeSnapshot,
+) -> SavedIdentityCheck {
+    let current = probe.stable_id.trim();
+    let available = (probe.identity_confirmed || identity_is_stable(current))
+        && identity_is_stable(current);
+    if !available {
+        return SavedIdentityCheck::Unavailable;
+    }
+    if saved.trim().eq_ignore_ascii_case(current) {
+        SavedIdentityCheck::Match
+    } else {
+        SavedIdentityCheck::Mismatch
+    }
+}
+
+/// Remap a configured catalog directory to another mount root that has the same
+/// stable volume identity (changed drive letter). The tail of the path is kept.
+pub fn remap_catalog_dir(
+    configured_dir: &Path,
+    saved_id: &str,
+    candidates: &[(PathBuf, String)],
+) -> Option<PathBuf> {
+    let old_root = volume_root_of(configured_dir);
+    let tail = configured_dir
+        .strip_prefix(&old_root)
+        .ok()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    for (root, id) in candidates {
+        if id.trim().eq_ignore_ascii_case(saved_id.trim()) && identity_is_stable(id) {
+            return Some(root.join(&tail));
+        }
+    }
+    None
+}
+
+/// Existing volume roots (Windows drive letters) with confirmed stable ids.
+fn remap_candidates(exclude_root: &Path) -> Vec<(PathBuf, String)> {
+    #[cfg(windows)]
+    {
+        let excluded = exclude_root.to_string_lossy().to_lowercase();
+        let mut out = Vec::new();
+        for letter in b'A'..=b'Z' {
+            let root = PathBuf::from(format!("{}:\\", letter as char));
+            if !root.exists() {
+                continue;
+            }
+            if root.to_string_lossy().to_lowercase() == excluded {
+                continue;
+            }
+            let probe = super::disk_identity::probe_root(&root);
+            if probe.identity_confirmed && identity_is_stable(&probe.stable_id) {
+                out.push((root, probe.stable_id.trim().to_string()));
+            }
+        }
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exclude_root;
+        Vec::new()
+    }
+}
+
+fn catalog_state_in(dir: &Path, source: &str, remapped: bool) -> CatalogLocation {
+    if dir.join(CATALOG_DB).is_file() {
+        CatalogLocation {
+            dir: dir.to_path_buf(),
+            configured: true,
+            source: source.to_string(),
+            state: "ok".to_string(),
+            message: if remapped {
+                "کاتالوگ با همان هویت درایو روی حرف جدید پیدا شد.".to_string()
+            } else {
+                "کاتالوگ در مسیر داده تنظیم‌شده پیدا شد.".to_string()
+            },
+        }
+    } else {
+        CatalogLocation {
+            dir: dir.to_path_buf(),
+            configured: true,
+            source: source.to_string(),
+            state: "missing".to_string(),
+            message: "در مسیر داده تنظیم‌شده پایگاه‌داده catalog.sqlite3 پیدا نشد. کاتالوگ جدید ساخته نشد.".to_string(),
+        }
+    }
+}
+
+/// Resolve the single authoritative catalog directory with injectable probe and
+/// remap candidates (used by tests and by `resolve_catalog`).
 ///
 /// If the user configured a storage directory, that location is authoritative:
 /// a missing or offline drive is reported and NEVER silently replaced by
-/// another catalog (app default or project catalog).
-pub fn resolve_catalog(app_dir: &Path, settings: &SettingsFile) -> CatalogLocation {
+/// another catalog (app default or project catalog). If a stable volume id was
+/// saved, the drive must be verified; an unverified drive fails closed.
+pub fn resolve_catalog_using<F>(
+    app_dir: &Path,
+    settings: &SettingsFile,
+    probe: F,
+    candidates: &[(PathBuf, String)],
+) -> CatalogLocation
+where
+    F: Fn(&Path) -> super::disk_identity::VolumeSnapshot,
+{
     if let Some(configured_dir) = configured_storage_dir(app_dir, settings) {
+        let saved = settings
+            .storage_volume_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && identity_is_stable(value));
         let root = volume_root_of(&configured_dir);
         if !root.exists() {
+            if let Some(saved_id) = saved {
+                if let Some(remapped) = remap_catalog_dir(&configured_dir, saved_id, candidates) {
+                    return catalog_state_in(&remapped, "configured-remapped", true);
+                }
+            }
             return CatalogLocation {
                 dir: configured_dir,
                 configured: true,
@@ -136,43 +257,36 @@ pub fn resolve_catalog(app_dir: &Path, settings: &SettingsFile) -> CatalogLocati
             };
         }
         // Stable volume identity check (drive letter can be reused by another disk).
-        if let Some(saved) = settings
-            .storage_volume_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            let probe = super::disk_identity::probe_root(&root);
-            let current = probe.stable_id.trim();
-            if (probe.identity_confirmed || identity_is_stable(current))
-                && identity_is_stable(saved)
-                && !saved.eq_ignore_ascii_case(current)
-            {
-                return CatalogLocation {
-                    dir: configured_dir,
-                    configured: true,
-                    source: "configured".to_string(),
-                    state: "volume_mismatch".to_string(),
-                    message: "هویت درایو فعلی با هویت ثبت‌شده برای داده کاتالوگ یکسان نیست. برای جلوگیری از استفاده از کاتالوگ اشتباه، خواندن متوقف شد.".to_string(),
-                };
+        if let Some(saved_id) = saved {
+            let current = probe(&root);
+            match check_saved_identity(saved_id, &current) {
+                SavedIdentityCheck::Match => {}
+                SavedIdentityCheck::Unavailable => {
+                    return CatalogLocation {
+                        dir: configured_dir,
+                        configured: true,
+                        source: "configured".to_string(),
+                        state: "volume_unverified".to_string(),
+                        message: "هویت درایو فعلی قابل تشخیص مطمئن نیست؛ برای جلوگیری از استفاده از کاتالوگ اشتباه، خواندن متوقف شد.".to_string(),
+                    };
+                }
+                SavedIdentityCheck::Mismatch => {
+                    if let Some(remapped) =
+                        remap_catalog_dir(&configured_dir, saved_id, candidates)
+                    {
+                        return catalog_state_in(&remapped, "configured-remapped", true);
+                    }
+                    return CatalogLocation {
+                        dir: configured_dir,
+                        configured: true,
+                        source: "configured".to_string(),
+                        state: "volume_mismatch".to_string(),
+                        message: "هویت درایو فعلی با هویت ثبت‌شده برای داده کاتالوگ یکسان نیست. برای جلوگیری از استفاده از کاتالوگ اشتباه، خواندن متوقف شد.".to_string(),
+                    };
+                }
             }
         }
-        if configured_dir.join(CATALOG_DB).is_file() {
-            return CatalogLocation {
-                dir: configured_dir,
-                configured: true,
-                source: "configured".to_string(),
-                state: "ok".to_string(),
-                message: "کاتالوگ در مسیر داده تنظیم‌شده پیدا شد.".to_string(),
-            };
-        }
-        return CatalogLocation {
-            dir: configured_dir,
-            configured: true,
-            source: "configured".to_string(),
-            state: "missing".to_string(),
-            message: "در مسیر داده تنظیم‌شده پایگاه‌داده catalog.sqlite3 پیدا نشد. کاتالوگ جدید ساخته نشد.".to_string(),
-        };
+        return catalog_state_in(&configured_dir, "configured", false);
     }
 
     // No explicit storage directory: use the app default, then (development
@@ -205,6 +319,27 @@ pub fn resolve_catalog(app_dir: &Path, settings: &SettingsFile) -> CatalogLocati
         source: "app-default".to_string(),
         state: "missing".to_string(),
         message: "پایگاه‌داده کاتالوگ پیدا نشد. برای جلوگیری از ساخته‌شدن کاتالوگ خالی، مسیر داده را انتخاب کنید.".to_string(),
+    }
+}
+
+/// Resolve the single authoritative catalog directory.
+pub fn resolve_catalog(app_dir: &Path, settings: &SettingsFile) -> CatalogLocation {
+    if let Some(configured_dir) = configured_storage_dir(app_dir, settings) {
+        let root = volume_root_of(&configured_dir);
+        let candidates = remap_candidates(&root);
+        resolve_catalog_using(
+            app_dir,
+            settings,
+            |path| super::disk_identity::probe_root(path),
+            &candidates,
+        )
+    } else {
+        resolve_catalog_using(
+            app_dir,
+            settings,
+            |path| super::disk_identity::probe_root(path),
+            &[],
+        )
     }
 }
 
@@ -506,6 +641,20 @@ pub async fn backup_catalog_at(
         .connect_with(options)
         .await
         .map_err(|error| format!("اتصال فقط‌خواندنی به کاتالوگ ناموفق بود: {error}"))?;
+    // Read the source title count BEFORE the backup. A failed query is an
+    // error, never a silent zero.
+    let source_titles_result = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM titles")
+        .fetch_one(&pool)
+        .await;
+    let source_titles = match source_titles_result {
+        Ok(count) => count,
+        Err(error) => {
+            let _ = pool.close().await;
+            return Err(format!(
+                "خواندن تعداد عنوان‌های کاتالوگ منبع ناموفق بود؛ پشتیبان‌گیری لغو شد: {error}"
+            ));
+        }
+    };
     let escaped = target.to_string_lossy().replace('\'', "''");
     let outcome = sqlx::raw_sql(&format!("VACUUM INTO '{escaped}'"))
         .execute(&pool)
@@ -516,41 +665,62 @@ pub async fn backup_catalog_at(
         return Err(format!("پشتیبان‌گیری از کاتالوگ ناموفق بود: {error}"));
     }
 
-    let verified = async {
-        let backup = open_ro(&target).await?;
+    match verify_backup_target(&target, source_titles).await {
+        Ok((size_bytes, sha256)) => Ok(CatalogBackupResult {
+            path: target.to_string_lossy().to_string(),
+            backup_dir: backup_dir.to_string_lossy().to_string(),
+            size_bytes,
+            sha256,
+            titles: source_titles,
+            integrity_ok: true,
+            message: format!("پشتیبان سالم کاتالوگ ساخته شد ({} عنوان).", source_titles),
+        }),
+        Err(error) => {
+            let _ = std::fs::remove_file(&target);
+            Err(format!("بررسی پشتیبان تازه ناموفق بود؛ فایل ناقص حذف شد: {error}"))
+        }
+    }
+}
+
+/// Verify a fresh backup file: integrity, title count against the source,
+/// non-zero size and SHA-256. The caller removes the file on any error.
+async fn verify_backup_target(
+    target: &Path,
+    expected_titles: i64,
+) -> Result<(u64, String), String> {
+    let backup = open_ro(target)
+        .await
+        .map_err(|error| format!("بازکردن پشتیبان ناموفق بود: {error}"))?;
+    let result = async {
         let ok = quick_check_ok(&backup).await?;
+        if !ok {
+            return Err("پشتیبان ساخته‌شده سالم نیست.".to_string());
+        }
         let titles: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM titles")
             .fetch_one(&backup)
             .await
-            .unwrap_or(0);
-        let _ = backup.close().await;
-        Ok::<_, String>((ok, titles))
+            .map_err(|error| format!("خواندن تعداد عنوان‌های پشتیبان ناموفق بود: {error}"))?;
+        Ok::<i64, String>(titles)
     }
     .await;
-    let (ok, titles) = match verified {
-        Ok(values) => values,
-        Err(error) => {
-            let _ = std::fs::remove_file(&target);
-            return Err(format!("بررسی پشتیبان تازه ناموفق بود؛ فایل ناقص حذف شد: {error}"));
-        }
-    };
-    if !ok {
-        let _ = std::fs::remove_file(&target);
-        return Err("پشتیبان ساخته‌شده سالم نیست؛ فایل ناقص حذف شد.".to_string());
+    let _ = backup.close().await;
+    let backup_titles = result?;
+    if backup_titles != expected_titles {
+        return Err(format!(
+            "تعداد عنوان‌های پشتیبان ({backup_titles}) با منبع ({expected_titles}) یکسان نیست."
+        ));
     }
-    let size_bytes = std::fs::metadata(&target)
+    let size_bytes = std::fs::metadata(target)
         .map_err(|error| format!("خواندن اندازه پشتیبان ناموفق بود: {error}"))?
         .len();
-    let sha256 = crate::db::backup::sha256_file(&target)?;
-    Ok(CatalogBackupResult {
-        path: target.to_string_lossy().to_string(),
-        backup_dir: backup_dir.to_string_lossy().to_string(),
-        size_bytes,
-        sha256,
-        titles,
-        integrity_ok: true,
-        message: format!("پشتیبان سالم کاتالوگ ساخته شد ({} عنوان).", titles),
-    })
+    if size_bytes == 0 {
+        return Err("اندازه فایل پشتیبان صفر است.".to_string());
+    }
+    let sha256 = crate::db::backup::sha256_file(target)?;
+    if sha256.len() != 64 {
+        return Err("هش SHA-256 پشتیبان معتبر نیست.".to_string());
+    }
+    Ok((size_bytes, sha256))
 }
 
 // ---------------------------------------------------------------------------
@@ -878,5 +1048,259 @@ mod tests {
 
         std::fs::remove_dir_all(&app_dir).unwrap();
         std::fs::remove_dir_all(&data_dir).unwrap();
+    }
+
+    fn snapshot_with(stable_id: &str, confirmed: bool) -> super::super::disk_identity::VolumeSnapshot {
+        super::super::disk_identity::VolumeSnapshot {
+            stable_id: stable_id.to_string(),
+            identity_confirmed: confirmed,
+            connected: true,
+            ..Default::default()
+        }
+    }
+
+    fn free_drive_letter_path(tag: &str) -> Option<PathBuf> {
+        #[cfg(windows)]
+        {
+            for letter in b'A'..=b'Z' {
+                let root = PathBuf::from(format!("{}:\\", letter as char));
+                if !root.exists() {
+                    return Some(root.join(format!("exo-{tag}-{}", uuid::Uuid::new_v4().simple())));
+                }
+            }
+            None
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = tag;
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn saved_identity_matching_allows_catalog_use() {
+        let app_dir = temp_dir("app");
+        let data_dir = temp_dir("data");
+        make_catalog(&data_dir, 1).await;
+        let settings = SettingsFile {
+            storage_dir: Some(data_dir.to_string_lossy().to_string()),
+            storage_volume_id: Some("vol:saved-match".to_string()),
+            ..Default::default()
+        };
+        let location = resolve_catalog_using(
+            &app_dir,
+            &settings,
+            |_| snapshot_with("vol:saved-match", true),
+            &[],
+        );
+        assert_eq!(location.state, "ok");
+        assert_eq!(location.dir, data_dir);
+        std::fs::remove_dir_all(&app_dir).unwrap();
+        std::fs::remove_dir_all(&data_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn saved_identity_mismatch_blocks_catalog_use() {
+        let app_dir = temp_dir("app");
+        let data_dir = temp_dir("data");
+        make_catalog(&data_dir, 1).await;
+        let settings = SettingsFile {
+            storage_dir: Some(data_dir.to_string_lossy().to_string()),
+            storage_volume_id: Some("vol:saved-one".to_string()),
+            ..Default::default()
+        };
+        let location = resolve_catalog_using(
+            &app_dir,
+            &settings,
+            |_| snapshot_with("vol:other-disk", true),
+            &[],
+        );
+        assert_eq!(location.state, "volume_mismatch");
+        assert_eq!(check_saved_identity("vol:a", &snapshot_with("vol:b", true)), SavedIdentityCheck::Mismatch);
+        std::fs::remove_dir_all(&app_dir).unwrap();
+        std::fs::remove_dir_all(&data_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn saved_identity_with_unavailable_current_identity_fails_closed() {
+        let app_dir = temp_dir("app");
+        let data_dir = temp_dir("data");
+        make_catalog(&data_dir, 1).await;
+        let settings = SettingsFile {
+            storage_dir: Some(data_dir.to_string_lossy().to_string()),
+            storage_volume_id: Some("vol:saved-one".to_string()),
+            ..Default::default()
+        };
+        // Unknown stable id, identity not confirmed -> must fail closed.
+        let unknown = resolve_catalog_using(
+            &app_dir,
+            &settings,
+            |_| snapshot_with("unknown:c:\\", false),
+            &[],
+        );
+        assert_eq!(unknown.state, "volume_unverified");
+        assert_ne!(unknown.state, "ok");
+        // Empty stable id is also unavailable.
+        let empty = resolve_catalog_using(
+            &app_dir,
+            &settings,
+            |_| snapshot_with("", false),
+            &[],
+        );
+        assert_eq!(empty.state, "volume_unverified");
+        assert_eq!(
+            check_saved_identity("vol:a", &snapshot_with("unknown:x:\\", false)),
+            SavedIdentityCheck::Unavailable
+        );
+        // The catalog file itself must never be modified by resolution.
+        assert!(data_dir.join(CATALOG_DB).is_file());
+        std::fs::remove_dir_all(&app_dir).unwrap();
+        std::fs::remove_dir_all(&data_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn offline_drive_is_reported_and_never_falls_back() {
+        let Some(configured) = free_drive_letter_path("offline") else {
+            return;
+        };
+        let app_dir = temp_dir("app");
+        // A catalog in the app default must never replace the offline drive.
+        make_catalog(&app_dir.join("catalog"), 4).await;
+        let settings = SettingsFile {
+            storage_dir: Some(configured.to_string_lossy().to_string()),
+            storage_volume_id: Some("vol:offline-disk".to_string()),
+            ..Default::default()
+        };
+        let location = resolve_catalog_using(
+            &app_dir,
+            &settings,
+            |_| snapshot_with("vol:offline-disk", true),
+            &[],
+        );
+        assert_eq!(location.state, "offline");
+        assert_eq!(location.dir, configured);
+        assert!(location.configured);
+        let status = status_at(&app_dir, &settings, false).await;
+        assert_eq!(status.state, "offline");
+        assert_eq!(status.titles, 0);
+        assert!(!status.catalog_exists);
+        std::fs::remove_dir_all(&app_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn changed_drive_letter_with_same_identity_remaps_catalog() {
+        let Some(old_dir) = free_drive_letter_path("olddrive") else {
+            return;
+        };
+        // Configured path: <missing letter>:\Archive\data
+        let configured = old_dir.parent().unwrap().to_path_buf().join("Archive").join("data");
+        let new_root = temp_dir("newroot");
+        let remapped_dir = new_root.join("Archive").join("data");
+        make_catalog(&remapped_dir, 2).await;
+        let app_dir = temp_dir("app");
+        let settings = SettingsFile {
+            storage_dir: Some(configured.to_string_lossy().to_string()),
+            storage_volume_id: Some("vol:moved-disk".to_string()),
+            ..Default::default()
+        };
+        let candidates = vec![(new_root.clone(), "vol:moved-disk".to_string())];
+        let location = resolve_catalog_using(
+            &app_dir,
+            &settings,
+            |_| snapshot_with("vol:moved-disk", true),
+            &candidates,
+        );
+        assert_eq!(location.state, "ok");
+        assert_eq!(location.dir, remapped_dir);
+        assert_eq!(location.source, "configured-remapped");
+
+        // Pure remap helper keeps the path tail.
+        assert_eq!(
+            remap_catalog_dir(
+                Path::new(r"E:\Archive\data"),
+                "vol:moved-disk",
+                &[(PathBuf::from(r"J:\"), "vol:moved-disk".to_string())]
+            ),
+            Some(PathBuf::from(r"J:\Archive\data"))
+        );
+        // A candidate with another identity is never used.
+        assert_eq!(
+            remap_catalog_dir(
+                Path::new(r"E:\Archive\data"),
+                "vol:moved-disk",
+                &[(PathBuf::from(r"J:\"), "vol:other".to_string())]
+            ),
+            None
+        );
+        std::fs::remove_dir_all(&app_dir).unwrap();
+        std::fs::remove_dir_all(&new_root).unwrap();
+    }
+
+    async fn make_db_without_titles(dir: &Path) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(CATALOG_DB);
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        sqlx::raw_sql("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let _ = pool.close().await;
+        path
+    }
+
+    #[tokio::test]
+    async fn backup_fails_without_titles_table_and_cleans_up() {
+        let data_dir = temp_dir("data-notitles");
+        let db_path = make_db_without_titles(&data_dir).await;
+        let before = std::fs::read(&db_path).unwrap();
+        let backup_dir = data_dir.join(CATALOG_BACKUPS_DIR);
+        let result = backup_catalog_at(&db_path, &backup_dir).await;
+        assert!(result.is_err());
+        let leftovers: Vec<_> = std::fs::read_dir(&backup_dir)
+            .map(|entries| entries.flatten().collect())
+            .unwrap_or_default();
+        assert!(leftovers.is_empty(), "incomplete backup must be removed");
+        assert_eq!(before, std::fs::read(&db_path).unwrap());
+        std::fs::remove_dir_all(&data_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn backup_missing_source_creates_nothing() {
+        let data_dir = temp_dir("data-missing");
+        let db_path = data_dir.join(CATALOG_DB);
+        let backup_dir = data_dir.join(CATALOG_BACKUPS_DIR);
+        let result = backup_catalog_at(&db_path, &backup_dir).await;
+        assert!(result.is_err());
+        assert!(!backup_dir.exists());
+        std::fs::remove_dir_all(&data_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn backup_verification_rejects_title_count_mismatch() {
+        let data_dir = temp_dir("data-mismatch");
+        let db_path = make_catalog(&data_dir, 3).await;
+        let before = std::fs::read(&db_path).unwrap();
+        // Correct count passes.
+        let ok = verify_backup_target(&db_path, 3).await.unwrap();
+        assert!(ok.0 > 0);
+        assert_eq!(ok.1.len(), 64);
+        // Wrong count fails and the caller-side cleanup removes the copy.
+        let bad_dir = temp_dir("data-mismatch-copy");
+        let copy = bad_dir.join("copy.sqlite3");
+        std::fs::copy(&db_path, &copy).unwrap();
+        let result = verify_backup_target(&copy, 5).await;
+        assert!(result.is_err());
+        let _ = std::fs::remove_file(&copy);
+        assert!(!copy.exists());
+        assert_eq!(before, std::fs::read(&db_path).unwrap());
+        std::fs::remove_dir_all(&data_dir).unwrap();
+        std::fs::remove_dir_all(&bad_dir).unwrap();
     }
 }

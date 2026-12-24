@@ -167,3 +167,20 @@ UI (OrganizerWorkspace)
 - هویت پایدار درایو با `storage_volume_id` (از `disk_identity::probe_root`) در `settings.json` ذخیره می‌شود (فیلد جدید، سازگار با تنظیمات قبلی).
 - بررسی یکپارچگی با `PRAGMA quick_check` فقط‌خواندنی؛ پشتیبان با `VACUUM INTO` روی اتصال فقط‌خواندنی در `<catalog_dir>/Backups/` و تأیید سلامت نسخه پشتیبان. هیچ `catalog.sqlite3` جدیدی ساخته نمی‌شود.
 - تست‌ها: `cargo test data_manager` → 8 passed, 0 failed؛ `cargo test organizer` → 38 passed, 0 failed؛ `npx tsc --noEmit` و `npm run build:web` موفق. بیلد نصب‌کننده در این مرحله دوباره اجرا نشد.
+
+## ۱۴. Phase 1 Hardening (EXOBOX 1.2.0)
+
+- `resolve_catalog` اکنون سه‌حالته بررسی هویت درایو را انجام می‌دهد: تطابق، عدم تطابق و «هویت فعلی قابل تشخیص نیست». حالت جدید `volume_unverified` در صورت وجود هویت ثبت‌شده و تشخیص‌نشدن قطعی هویت فعلی، خواندن کاتالوگ را متوقف می‌کند (fail closed).
+- تغییر حرف درایو با همان هویت پایدار: `remap_catalog_dir` دنباله مسیر را روی ریشه جدید همان Volume بازمی‌سازد (`source = configured-remapped`). هیچ بایتی از کاتالوگ تغییر نمی‌کند.
+- فرمان‌های قدیمی `catalog_set_storage_dir` و `catalog_pick_storage_dir` (مصرف‌کننده واقعی UI: `Film2MediaWorkspace.tsx` → `pickCatalogStorageDir`) پس از موفقیت، کاتالوگ را با `data_manager::select_catalog_at` اعتبارسنجی می‌کنند و `storage_volume_id` را ثبت می‌کنند؛ در صورت شکست، تنظیمات قبلی بازگردانده می‌شود. این دو فرمان تا مهاجرت کامل UI حذف نشدند.
+- `backup_catalog_at`: خواندن تعداد عنوان‌های منبع پیش از پشتیبان (خطا به‌جای صفر)، `VACUUM INTO` فقط‌خواندنی، `PRAGMA quick_check` روی نسخه پشتیبان، مقایسه تعداد عنوان‌های منبع و پشتیبان، بررسی اندازه غیرصفر و SHA-256، حذف فایل ناقص در هر خطا و عدم تغییر کاتالوگ منبع. سه تست رگرسیون شکست اضافه شد.
+- گردش‌کار CI ویندوز برای کامیت `500c52c` (run `51602620202`) موفق بود: Organizer/scanner/video-role tests، cargo check، بیلد NSIS و MSI، آپلود آرتیفکت (20,933,885 بایت) و انتشار prerelease.
+
+## ۱۵. Phase 2 — Incremental Library Scanner (EXOBOX 1.2.0)
+
+- ماژول جدید `src-tauri/src/commands/library_scanner.rs` با جدول‌های افزایشی در همان دیتابیس کتابخانه (`cinematec.db`): `library_scan_roots`، `library_scan_runs` (تاریخچه) و `library_scan_files` (کش اندازه/زمان تغییر هر فایل).
+- اسکن افزایشی: فایل بدون تغییر دوباره پردازش نمی‌شود؛ فایل جدید، تغییرکرده و حذف‌شده (فقط پس از اسکن کامل و آنلاین Volume تأییدشده) از هم جدا می‌شوند. درایو آفلاین یا هویت نامطابق هرگز فایل‌ها را حذف‌شده علامت نمی‌زند.
+- معیارهای واقعی پیشرفت: discovered، processed، remaining، files per second، current directory، added/modified/unchanged/removed/skipped/errors؛ رویداد `library-scan-progress`.
+- لغو امن و ادامه افزایشی؛ بازیابی پس از قطع برنامه (`interrupted`)؛ هم‌زمانی محدود (4) و نوشتن دسته‌ای SQLite (هر 200 ردیف در یک تراکنش)؛ فقط‌خواندنی برای فایل‌های منبع؛ بدون FFprobe اضافه (طبقه‌بندی با `video_role`).
+- فرمان‌ها: `library_scan_start`، `library_scan_cancel`، `library_scan_status`، `library_scan_history`، `library_scan_files`. توابع API فرانت‌اند اضافه شد؛ اتصال به UI Organizer در فازهای بعد.
+- تست‌ها: 7 تست در `library_scanner` (اسکن اول، اسکن افزایشی، آفلاین/اتصال مجدد، لغو، بازیابی پس از ری‌استارت، چند Volume، درخت 100 فایلی) + 16 تست `data_manager` + 38 تست `organizer`. GUI و هارد واقعی تأییدنشده است.

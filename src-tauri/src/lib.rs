@@ -347,6 +347,12 @@ pub fn run() {
             commands::organizer::organizer_identify_media,
             commands::organizer::organizer_scan_sources,
             commands::organizer::organizer_scan_cancel,
+            // Phase 2: اسکن افزایشی کتابخانه
+            commands::library_scanner::library_scan_start,
+            commands::library_scanner::library_scan_cancel,
+            commands::library_scanner::library_scan_status,
+            commands::library_scanner::library_scan_history,
+            commands::library_scanner::library_scan_files,
             commands::organizer::organizer_identify_batch,
             commands::organizer::organizer_catalog_search,
             commands::organizer::organizer_catalog_title,
