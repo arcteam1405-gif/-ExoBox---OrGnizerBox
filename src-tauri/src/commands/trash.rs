@@ -244,13 +244,6 @@ pub fn test_register_trash_volume(path_prefix: &Path, stable_id: &str, confirmed
     entries.push((text, stable_id.to_string(), confirmed));
 }
 
-#[cfg(test)]
-fn test_clear_trash_volumes() {
-    if let Ok(mut entries) = TEST_TRASH_VOLUMES.lock() {
-        entries.clear();
-    }
-}
-
 /// Stable identity of the volume that contains `path`.
 fn probe_identity(path: &Path) -> (String, bool) {
     #[cfg(test)]
@@ -935,7 +928,6 @@ mod tests {
 
     #[tokio::test]
     async fn trash_moves_records_metadata_and_restores() {
-        test_clear_trash_volumes();
         let root = TempRoot::new("roundtrip");
         let app_dir = root.path().join("app");
         let archive = root.path().join("archive");
@@ -981,12 +973,10 @@ mod tests {
         assert!(restore_trash_item_at(&pool, &app_dir, &item.id)
             .await
             .is_err());
-        test_clear_trash_volumes();
     }
 
     #[tokio::test]
     async fn restore_detects_conflict_and_never_overwrites() {
-        test_clear_trash_volumes();
         let root = TempRoot::new("conflict");
         let app_dir = root.path().join("app");
         let archive = root.path().join("archive");
@@ -1019,12 +1009,10 @@ mod tests {
             .unwrap();
         assert_eq!(restored.state, "restored");
         assert_eq!(std::fs::read(&source).unwrap(), b"old archived content");
-        test_clear_trash_volumes();
     }
 
     #[tokio::test]
     async fn restore_fails_on_volume_mismatch_and_keeps_trash_item() {
-        test_clear_trash_volumes();
         let root = TempRoot::new("volume");
         let app_dir = root.path().join("app");
         let archive = root.path().join("archive");
@@ -1047,12 +1035,10 @@ mod tests {
         assert!(Path::new(&result.trashed_path).is_file());
         let item = load_item(&pool, &result.trash_item_id).await.unwrap();
         assert_eq!(item.state, "recoverable");
-        test_clear_trash_volumes();
     }
 
     #[tokio::test]
     async fn restore_rejects_corrupted_trash_file() {
-        test_clear_trash_volumes();
         let root = TempRoot::new("corrupt");
         let app_dir = root.path().join("app");
         let archive = root.path().join("archive");
@@ -1073,12 +1059,10 @@ mod tests {
         assert!(Path::new(&result.trashed_path).is_file());
         let item = load_item(&pool, &result.trash_item_id).await.unwrap();
         assert_eq!(item.state, "recoverable");
-        test_clear_trash_volumes();
     }
 
     #[tokio::test]
     async fn purge_requires_explicit_confirmation_and_keeps_history_record() {
-        test_clear_trash_volumes();
         let root = TempRoot::new("purge");
         let app_dir = root.path().join("app");
         let archive = root.path().join("archive");
@@ -1111,12 +1095,10 @@ mod tests {
                 .await
                 .is_err()
         );
-        test_clear_trash_volumes();
     }
 
     #[tokio::test]
     async fn bulk_purge_requires_confirmation_and_reports_failures() {
-        test_clear_trash_volumes();
         let root = TempRoot::new("bulk");
         let app_dir = root.path().join("app");
         let archive = root.path().join("archive");
@@ -1144,12 +1126,10 @@ mod tests {
         assert_eq!(outcome.purged.len(), 2);
         assert_eq!(outcome.failed.len(), 1);
         assert_eq!(outcome.failed[0].id, "does-not-exist");
-        test_clear_trash_volumes();
     }
 
     #[tokio::test]
     async fn failed_trash_move_leaves_source_and_creates_no_record() {
-        test_clear_trash_volumes();
         let root = TempRoot::new("failed");
         let app_dir = root.path().join("app");
         let pool = test_pool(&app_dir).await;
@@ -1170,12 +1150,10 @@ mod tests {
         );
         assert!(list_trash_items_at(&pool).await.unwrap().is_empty());
         assert!(folder.is_dir());
-        test_clear_trash_volumes();
     }
 
     #[tokio::test]
     async fn persian_folder_and_filename_roundtrip() {
-        test_clear_trash_volumes();
         let root = TempRoot::new("persian");
         let app_dir = root.path().join("app");
         let archive = root.path().join("آرشیو").join("سریال").join("فصل اول");
@@ -1196,7 +1174,6 @@ mod tests {
             .unwrap();
         assert_eq!(restored.state, "restored");
         assert_eq!(std::fs::read(&source).unwrap(), content);
-        test_clear_trash_volumes();
     }
 
     #[tokio::test]
