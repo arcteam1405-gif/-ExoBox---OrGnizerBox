@@ -1,6 +1,6 @@
 # EXOBOX 1.2.0 — گزارش فاز ۲: اصلاح TransferEngine (Move اتمیک همان Volume)
 
-تاریخ: ۲۰۲۶-۱۲-۲۴ · شاخه: `feature/storage-completion` · پایه: `0288e39` · `main`: `9e490bf`
+تاریخ: ۲۰۲۶-۱۲-۲۴ · شاخه: `feature/storage-completion` · پایه: `0288e39` · `main` روی ریموت: `b95e0de` (این نشست تغییری در `main` نداد و merge نکرد)
 
 برچسب‌ها: **VERIFIED** = اجرا و مشاهده شد؛ **TESTED (خودکار)** = تست خودکار پاس شد؛ **IMPLEMENTED, NOT VERIFIED** = کد نوشته شد ولی رفتار واقعی ویندوز/CI تأیید نشد؛ **NOT VERIFIED**.
 
@@ -86,7 +86,7 @@
 
 - کامیت کد: `c8b53b1` — `fix(transfer): rename same-volume moves atomically using real volume identity` (کد فاز ۲ + تست‌ها).
 - کامیت‌های مرتبط: `48ca091` (فاز ۱ افزونه/EXO-002)، `588756d` (مستندات فاز ۰/۱/۲).
-- Push: `0288e39..588756d` فقط به شاخه `feature/storage-completion`؛ بدون Force/Reset/Merge. `main` = `9e490bf` دست‌نخورده.
+- Push: `0288e39..588756d` (و سپس مستندات `9c362c0` و به‌روزرسانی Backlog) فقط به شاخه `feature/storage-completion`؛ بدون Force/Reset/Merge. `main` روی ریموت `b95e0de` است (`Create agent bug list` روی `9e490bf` از اکانت دیگری) و توسط این نشست تغییر یا merge نشد.
 - **CI ویندوز: run #25 completed / success** برای `588756d` (جزئیات و SHA-256 نصاب‌ها در بخش ۴).
 
 ## ۷. گام بعدی دقیق

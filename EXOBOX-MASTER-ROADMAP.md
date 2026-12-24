@@ -1,6 +1,6 @@
 # EXOBOX 1.2.0 — نقشه راه مادر (Master Roadmap)
 
-آخرین به‌روزرسانی: ۲۰۲۶-۱۲-۲۴ · شاخه کاری: `feature/storage-completion` · `main`: `9e490bf` (تغییرنکرده)
+آخرین به‌روزرسانی: ۲۰۲۶-۱۲-۲۴ · شاخه کاری: `feature/storage-completion` · `main` روی ریموت: `b95e0de` (یک کامیت `Create agent bug list` روی `9e490bf` از اکانت دیگری؛ این نشست `main` را تغییر نداد و merge نکرد)
 
 وضعیت‌ها: `NOT_STARTED` / `IN_PROGRESS` / `IMPLEMENTED` / `TESTED` / `VERIFIED` / `BLOCKED` / `PARTIALLY IMPLEMENTED`
 
@@ -86,6 +86,10 @@
 - Move همان Volume: rename اتمیک؛ شکست rename → مسیر کپی ایمن؛ بازیابی پس از قطع با تطبیق مقصد موجود و نبود مبدأ.
 - Trash به هویت Volume (`original_volume_id`) برای Restore وابسته است؛ هویت تأییدنشده = fail-closed.
 
+## Backlog مستقل مالک (از `main`)
+
+فایل `agent bug list` در `main` (`b95e0de`، روی `9e490bf`) یک Backlog مستقل UX/UI و نیازمندی‌های محصول است. همه ۳۲ مورد آن با وضعیت واقعی کد، فایل‌ها، تست لازم و وابستگی در `EXOBOX-UX-UI-BACKLOG.md` (نسخه ریشه به‌دلیل BLOCKED بودن `.vibe-changes/`) ثبت شده و با شناسه‌های EXO-002/003/004/005/006/007/008/012/015/016/017/019 نگاشت شده است. این Backlog جای باگ‌های این نقشه راه را نمی‌گیرد.
+
 ## STATE / NEXT / LOG (Handoff)
 
 ### STATE (پایان این نشست)
@@ -100,6 +104,7 @@
   - `EXOBOX-Setup-windows-x64.msi` — 11,395,072 بایت — SHA-256 `f95034dd321ac739240799ba0a49cc9552c46ea3fa9d6ea30ac7690205cc0e9b`
   - صفحه اجرا: https://github.com/arcteam1405-gif/-ExoBox---OrGnizerBox/actions/runs/51680995685
 - نصب واقعی نصاب و تست GUI/هارد واقعی ویندوز انجام نشد — NOT VERIFIED.
+- `main` روی ریموت: `b95e0de` (`Create agent bug list` روی `9e490bf`)؛ در این نشست fetch/خوانده شد ولی تغییر یا merge نشد. Backlog آن در `EXOBOX-UX-UI-BACKLOG.md` ثبت شد.
 - `.vibe-changes/` در این محیط BLOCKED (مخزن خصوصی بدون دسترسی).
 
 ### NEXT (به ترتیب)
@@ -116,4 +121,4 @@
 6. Commit/Push (`c8b53b1`، `48ca091`، `588756d`) و ثبت نتیجه CI: run #25 completed/success؛ release build 25 با نصاب‌های NSIS و MSI (SHA-256 در بخش STATE). مستندات نهایی در کامیت `[skip ci]` بعدی ثبت می‌شوند.
 
 ## گام دقیق بعدی
-انجام تست دستی ویندوز طبق بخش NEXT و سپس شروع EXO-003 (مدیریت بنر/پوستر/تریلر) یا EXO-004b (نگاشت دستی سریال‌های قدیمی ایرانی) بر اساس اولویت مالک محصول — بدون حذف/ساده‌سازی قابلیت‌های موجود.
+انجام تست دستی ویندوز طبق بخش NEXT (P0-1/P0-2/O-1 در `EXOBOX-UX-UI-BACKLOG.md`) و سپس شروع EXO-003 (بنر/پوستر/تریلر با ذخیره مستقل، تشخیص مفقود، Retry و پس‌زمینه) یا EXO-006/EXO-016 بر اساس اولویت مالک محصول — بدون حذف/ساده‌سازی قابلیت‌های موجود.

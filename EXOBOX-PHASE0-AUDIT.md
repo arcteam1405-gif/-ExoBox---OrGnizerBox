@@ -1,6 +1,6 @@
 # EXOBOX 1.2.0 — ممیزی فاز صفر (Phase 0 Audit)
 
-تاریخ: ۲۰۲۶-۱۲-۲۴ · شاخه: `feature/storage-completion` · نسخه: `1.2.0` · `main`: `9e490bf` (دست‌نخورده)
+تاریخ: ۲۰۲۶-۱۲-۲۴ · شاخه: `feature/storage-completion` · نسخه: `1.2.0` · `main` روی ریموت: `b95e0de` (`Create agent bug list` روی `9e490bf`؛ توسط این نشست تغییر یا merge نشد)
 
 برچسب‌ها: **VERIFIED** = اجرا و مشاهده شد؛ **TESTED (خودکار)** = تست خودکار پاس شد؛ **IMPLEMENTED, NOT VERIFIED** = کد نوشته شد ولی رفتار واقعی ویندوز/UI تأیید نشد؛ **PARTIALLY IMPLEMENTED**؛ **NOT IMPLEMENTED**؛ **BLOCKED**.
 
@@ -78,4 +78,5 @@ Catalog assets ──> asset protocol scope در lib.rs::initialize
 - شکاف اصلی P0 که در این نشست بسته شد: فاز ۲ (Move اتمیک همان Volume با هویت واقعی Volume + عدم رزرو فضای اضافه) و بخش «تطبیق فایل‌های باقی‌مانده» از فاز ۱.
 - هیچ قابلیت موجودی حذف یا ساده‌سازی نشد. هیچ عملیاتی روی آرشیو/دیتابیس واقعی انجام نشد.
 - **CI ویندوز run #25 روی `588756d`: completed / success — VERIFIED** (build 25 ساخته و منتشر شد: NSIS 9,922,272 بایت SHA-256 `8f0592e7…fc06f` و MSI 11,395,072 بایت SHA-256 `f95034dd…0e9b`). جزئیات در `EXOBOX-MASTER-ROADMAP.md` و `EXOBOX-PHASE2-TRANSFER-ENGINE-REPORT.md`.
+- **Backlog مستقل `main`:** فایل `agent bug list` در کامیت `b95e0de` (روی `9e490bf`) شامل ۳۲ مورد UX/UI و محصول است؛ همه در `EXOBOX-UX-UI-BACKLOG.md` ممیزی و به تسک‌های EXO نگاشت شدند. `.vibe-changes/` همچنان BLOCKED است.
 - گام بعدی در `EXOBOX-MASTER-ROADMAP.md` فهرست شده است.
