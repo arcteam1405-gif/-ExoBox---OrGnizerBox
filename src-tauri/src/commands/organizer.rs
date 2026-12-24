@@ -985,7 +985,10 @@ async fn identify_with_pool(
         && effective_title.chars().all(|ch| ch.is_ascii_digit());
     if (effective_title.is_empty() || title_is_bare_number)
         && folder_ctx.title.is_some()
-        && (folder_ctx.season.is_some() || folder_ctx.extra_folder.is_some())
+        && (folder_ctx.season.is_some()
+            || folder_ctx.extra_folder.is_some()
+            || parsed.season.is_some()
+            || parsed.episode.is_some())
     {
         if let Some(folder_title) = folder_ctx.title.clone() {
             effective_title = folder_title.clone();
@@ -2778,7 +2781,8 @@ mod tests {
         let db_path = dir.join("catalog.sqlite3");
         pool.close().await;
         let explicit = identify_relative(&db_path, &dir, "Dark/S01E01.mkv").await;
-        assert_eq!(explicit.state, "matched");
+        assert_eq!(explicit.state, "matched", "reason: {}", explicit.reason);
+        assert_eq!(explicit.parsed_title, "Dark");
         assert_eq!(explicit.title.as_ref().unwrap().id, "t-dark");
         assert_eq!(explicit.parsed_season, Some(1));
         assert_eq!(explicit.parsed_episode, Some(1));
@@ -2836,7 +2840,7 @@ mod tests {
         assert!(conflict.title.is_none());
         assert!(!conflict.conflicts.is_empty());
         let missing = identify_relative(&db_path, &dir, "Dark/S03E09.mkv").await;
-        assert_eq!(missing.state, "matched");
+        assert_eq!(missing.state, "matched", "reason: {}", missing.reason);
         assert_eq!(missing.episode_known, Some(false));
         assert!(missing.title.is_some());
         let _ = std::fs::remove_dir_all(&dir);
