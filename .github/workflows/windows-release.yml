@@ -120,6 +120,9 @@ jobs:
       - name: TypeScript check
         run: npx tsc --noEmit
 
+      - name: Organizer path integrity checks
+        run: npx tsx scripts/organizer-path-integrity-test.ts
+
       - name: Web production build
         run: npm run build:web
 
@@ -154,7 +157,7 @@ jobs:
       - name: Core Rust tests (organizer, scanner, video_role, trash, mover)
         shell: pwsh
         run: |
-          $filters = @('organizer::', 'scanner::', 'video_role::', 'trash::', 'mover::')
+          $filters = @('organizer::', 'scanner::', 'video_role::', 'trash::', 'mover::', 'files::')
           foreach ($filter in $filters) {
             $safe = $filter.Replace(':', '')
             $log = Join-Path $env:RUNNER_TEMP "cargo-test-$safe.log"

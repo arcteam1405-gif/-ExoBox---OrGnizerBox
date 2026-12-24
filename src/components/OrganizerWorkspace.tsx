@@ -48,6 +48,7 @@ import type {
   DataManagerStatus,
   OrganizerCatalogInfo,
   OrganizerScanResult,
+  PathStatus,
 } from '../lib/desktop/types';
 import type { MediaItem, RoutingPlan, StorageDrive } from '../types/media';
 import { computeRoutingPlan } from '../utils/driveOrganizer';
@@ -56,11 +57,15 @@ import { CatalogDetailPanel } from './organizer/CatalogDetailPanel';
 import {
   AUDIO_LABELS,
   MATCH_METHOD_LABELS,
+  PATH_STATE_LABELS,
+  PATH_STATE_TONES,
   SEARCH_SECTIONS,
   STATUS_LABELS,
   STATUS_TONES,
   analyzeVersions,
   buildMediaItem,
+  evaluateTransferGate,
+  fileStateFromStatus,
   humanBytes,
   mediaIdForPath,
   normalizePath,
@@ -182,6 +187,9 @@ export function OrganizerWorkspace({
   const [jobs, setJobs] = useState<TransferJobView[]>([]);
   const [dataStatus, setDataStatus] = useState<DataManagerStatus | null>(null);
   const [dataBusy, setDataBusy] = useState<string | null>(null);
+  const [pathStatuses, setPathStatuses] = useState<Record<string, PathStatus>>({});
+  const [checkingPaths, setCheckingPaths] = useState(false);
+  const [onlyInvalid, setOnlyInvalid] = useState(false);
 
   const cancelRef = useRef(false);
   const decisionsRef = useRef<Record<string, Decision>>({});
@@ -378,10 +386,69 @@ export function OrganizerWorkspace({
     () =>
       rawEntries.map((raw) => {
         const resolved = resolveEntry(raw, library);
-        return { ...raw, ...resolved };
+        const status = pathStatuses[normalizePath(raw.file.path)] ?? null;
+        return {
+          ...raw,
+          ...resolved,
+          fileState: fileStateFromStatus(status),
+          fileMessage: status?.message ?? 'وضعیت مسیر هنوز بررسی نشده است.',
+          pathStatus: status,
+        };
       }),
-    [rawEntries, library]
+    [rawEntries, library, pathStatuses]
   );
+
+  const revalidatePaths = useCallback(async (paths: string[]) => {
+    const unique = Array.from(new Set(paths.map((value) => value.trim()).filter(Boolean)));
+    if (unique.length === 0) {
+      setPathStatuses({});
+      return;
+    }
+    setCheckingPaths(true);
+    const next: Record<string, PathStatus> = {};
+    try {
+      for (let offset = 0; offset < unique.length; offset += 400) {
+        const chunk = unique.slice(offset, offset + 400);
+        const statuses = await inspectPaths(chunk);
+        for (const status of statuses) next[normalizePath(status.path)] = status;
+      }
+      setPathStatuses((prev) => ({ ...prev, ...next }));
+      setRawEntries((prev) =>
+        prev.some((entry) => entry.queueError?.startsWith('انتقال انجام نشد'))
+          ? prev.map((entry) =>
+              entry.queueError?.startsWith('انتقال انجام نشد')
+                ? { ...entry, queueError: null }
+                : entry
+            )
+          : prev
+      );
+    } catch (error) {
+      setNotice(toDisplayError(error, 'بررسی وضعیت واقعی مسیر فایل‌ها ناموفق بود.'));
+    } finally {
+      setCheckingPaths(false);
+    }
+  }, []);
+
+  const pathSignature = useMemo(
+    () => rawEntries.map((entry) => entry.file.path).join('\u0000'),
+    [rawEntries]
+  );
+
+  // Validate real file presence on load (restart recovery) and after each scan.
+  useEffect(() => {
+    if (!hydrated || rawEntries.length === 0) return;
+    void revalidatePaths(rawEntries.map((entry) => entry.file.path));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, pathSignature, revalidatePaths]);
+
+  const handleReveal = useCallback(async (path: string) => {
+    try {
+      await revealPath(path);
+      setNotice(null);
+    } catch (error) {
+      setNotice(toDisplayError(error, 'باز کردن پوشه در Windows Explorer ناموفق بود.'));
+    }
+  }, []);
 
   const selectedEntry = useMemo(
     () => entries.find((entry) => entry.file.path === selectedPath) ?? null,
@@ -562,8 +629,9 @@ export function OrganizerWorkspace({
       episodes,
       unmatched: counts.unknown,
       needsReview: counts.needs_review + counts.multiple_matches + counts.technical_error,
-      ready: identifiedEntries.filter((entry) => !entry.queuedJobId).length,
+      ready: identifiedEntries.filter((entry) => entry.fileState === 'available' && !entry.queuedJobId).length,
       duplicateCount: analyzeVersions(entries).duplicateCount,
+      invalidPaths: entries.filter((entry) => entry.status !== 'ignored' && entry.fileState !== 'available').length,
     };
   }, [entries, identifiedEntries, counts]);
 
@@ -579,6 +647,7 @@ export function OrganizerWorkspace({
     return entries.filter((entry) => {
       if (statusFilter !== 'all' && entry.status !== statusFilter) return false;
       if (statusFilter === 'all' && entry.status === 'ignored') return false;
+      if (onlyInvalid && entry.fileState === 'available') return false;
       if (!q) return true;
       const haystack = [
         entry.file.fileName,
@@ -591,7 +660,7 @@ export function OrganizerWorkspace({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [entries, query, statusFilter]);
+  }, [entries, query, statusFilter, onlyInvalid]);
 
   const previewRows = useMemo(() => {
     return identifiedEntries
@@ -610,6 +679,7 @@ export function OrganizerWorkspace({
   }, [identifiedEntries, drives, selectedDriveId]);
 
   const pendingRows = previewRows.filter((row) => !row.entry.queuedJobId);
+  const invalidPendingRows = pendingRows.filter((row) => row.entry.fileState !== 'available');
   const totalPendingBytes = pendingRows.reduce((sum, row) => sum + row.entry.file.sizeBytes, 0);
 
   const checkDestinations = async () => {
@@ -636,6 +706,11 @@ export function OrganizerWorkspace({
 
   const warningsFor = (row: { plan: RoutingPlan; entry: Entry; item: MediaItem }): string[] => {
     const warnings: string[] = [];
+    if (row.entry.fileState !== 'available') {
+      warnings.push(
+        `مسیر فایل نامعتبر است (${PATH_STATE_LABELS[row.entry.fileState]}): ${row.entry.fileMessage}`
+      );
+    }
     const driveId = row.plan.drive?.id;
     if (!driveId) {
       warnings.push(row.plan.reason || 'هارد مقصد مشخص نیست.');
@@ -676,6 +751,43 @@ export function OrganizerWorkspace({
     let failed = 0;
     const addedItems: MediaItem[] = [];
     try {
+      // Re-check real source files right before any queue write. If one file is
+      // invalid, the whole group stops and no transfer is registered.
+      let freshStatuses: PathStatus[] = [];
+      for (let offset = 0; offset < pendingRows.length; offset += 400) {
+        const chunk = pendingRows.slice(offset, offset + 400);
+        freshStatuses = freshStatuses.concat(
+          await inspectPaths(chunk.map((row) => row.entry.file.path))
+        );
+      }
+      const gate = evaluateTransferGate(
+        pendingRows.map((row) => ({
+          path: row.entry.file.path,
+          expectedSize: row.entry.file.sizeBytes,
+        })),
+        freshStatuses
+      );
+      setPathStatuses((prev) => ({ ...prev, ...gate.statusMap }));
+      if (!gate.ok) {
+        const issueByPath = new Map(
+          gate.issues.map((issue) => [normalizePath(issue.path), issue])
+        );
+        setRawEntries((prev) =>
+          prev.map((entry) => {
+            const issue = issueByPath.get(normalizePath(entry.file.path));
+            if (!issue) return entry;
+            return {
+              ...entry,
+              queueError: `انتقال انجام نشد — ${PATH_STATE_LABELS[issue.state]}: ${issue.message}`,
+            };
+          })
+        );
+        setNotice(
+          `هیچ فایلی وارد صف انتقال نشد. ${gate.issues.length.toLocaleString('fa-IR')} فایل نامعتبر است: ${gate.issues[0]?.message ?? ''}`
+        );
+        setExecResult({ ok: 0, failed: gate.issues.length });
+        return;
+      }
       for (const row of pendingRows) {
         const drive = row.plan.drive;
         if (!drive) {
@@ -855,6 +967,18 @@ export function OrganizerWorkspace({
         hint: 'در کاتالوگ آفلاین پیدا نشد',
         icon: CircleHelp,
         onClick: () => openReview('unknown'),
+      },
+      {
+        label: 'مسیرهای نامعتبر',
+        value: stats.invalidPaths,
+        hint: 'فایل مفقود، درایو آفلاین یا بدون دسترسی؛ انتقال آن‌ها مسدود است',
+        icon: ShieldAlert,
+        onClick: () => {
+          setStatusFilter('all');
+          setOnlyInvalid(true);
+          onSectionChange('review');
+        },
+        tone: stats.invalidPaths > 0 ? 'var(--warning)' : undefined,
       },
       {
         label: 'نیازمند بررسی',
@@ -1232,10 +1356,24 @@ export function OrganizerWorkspace({
             <button
               type="button"
               className="exo-btn"
-              style={statusFilter === 'all' ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
-              onClick={() => setStatusFilter('all')}
+              style={statusFilter === 'all' && !onlyInvalid ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
+              onClick={() => {
+                setStatusFilter('all');
+                setOnlyInvalid(false);
+              }}
             >
               همه <span className="font-mono-num">{entries.length}</span>
+            </button>
+            <button
+              type="button"
+              className="exo-btn"
+              style={onlyInvalid ? { background: 'var(--accent-soft)', color: 'var(--warning)' } : undefined}
+              onClick={() => {
+                setStatusFilter('all');
+                setOnlyInvalid((value) => !value);
+              }}
+            >
+              مسیر نامعتبر <span className="font-mono-num">{stats.invalidPaths}</span>
             </button>
             {(Object.keys(STATUS_LABELS) as Classification[]).map((status) =>
               counts[status] > 0 ? (
@@ -1243,8 +1381,11 @@ export function OrganizerWorkspace({
                   key={status}
                   type="button"
                   className="exo-btn"
-                  style={statusFilter === status ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
-                  onClick={() => setStatusFilter(status)}
+                  style={statusFilter === status && !onlyInvalid ? { background: 'var(--accent-soft)', color: 'var(--text)' } : undefined}
+                  onClick={() => {
+                    setStatusFilter(status);
+                    setOnlyInvalid(false);
+                  }}
                 >
                   {STATUS_LABELS[status]} <span className="font-mono-num">{counts[status]}</span>
                 </button>
@@ -1260,6 +1401,22 @@ export function OrganizerWorkspace({
               className="w-full bg-transparent text-[12px] outline-none"
               style={{ color: 'var(--text)' }}
             />
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              className="exo-btn"
+              disabled={checkingPaths}
+              onClick={() => void revalidatePaths(rawEntries.map((entry) => entry.file.path))}
+            >
+              {checkingPaths ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              بررسی مجدد مسیرها
+            </button>
+            <span className="text-[11px]" style={{ color: stats.invalidPaths > 0 ? 'var(--warning)' : 'var(--text-muted)' }}>
+              {stats.invalidPaths > 0
+                ? `${stats.invalidPaths.toLocaleString('fa-IR')} مسیر نامعتبر؛ اطلاعات شناسایی و تصمیم‌های دستی حفظ شده‌اند.`
+                : 'همه مسیرها در دسترس‌اند.'}
+            </span>
           </div>
         </div>
 
@@ -1319,6 +1476,11 @@ export function OrganizerWorkspace({
                     <span className="mt-0.5 block truncate font-latin text-[10.5px]" dir="ltr" style={{ color: 'var(--text-muted)' }}>
                       {entry.file.fileName}
                     </span>
+                    {entry.fileState !== 'available' ? (
+                      <span className="mt-0.5 block truncate text-[10.5px]" style={{ color: 'var(--warning)' }}>
+                        {PATH_STATE_LABELS[entry.fileState]}: {entry.fileMessage}
+                      </span>
+                    ) : null}
                     {chosen ? (
                       <span className="mt-0.5 block truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
                         {chosen.genres.slice(0, 3).join('، ')}
@@ -1355,6 +1517,9 @@ export function OrganizerWorkspace({
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1">
                     <span className={`exo-badge ${STATUS_TONES[entry.status]}`}>{STATUS_LABELS[entry.status]}</span>
+                    {entry.fileState !== 'available' ? (
+                      <span className={`exo-badge ${PATH_STATE_TONES[entry.fileState]}`}>{PATH_STATE_LABELS[entry.fileState]}</span>
+                    ) : null}
                     <span className="font-mono-num text-[10px]" style={{ color: 'var(--text-muted)' }}>
                       {humanBytes(entry.file.sizeBytes)}
                     </span>
@@ -1379,7 +1544,8 @@ export function OrganizerWorkspace({
           busy={Boolean(selectedEntry && busyPath === selectedEntry.file.path)}
           onDecision={updateDecision}
           onRetry={(entry) => void retryEntry(entry)}
-          onReveal={(path) => void revealPath(path).catch(() => undefined)}
+          onReveal={(path) => void handleReveal(path)}
+          pathStatus={selectedEntry?.pathStatus ?? null}
         />
       </div>
     </div>
@@ -1440,6 +1606,9 @@ export function OrganizerWorkspace({
                       <span>{AUDIO_LABELS[item.audio]}</span>
                       <span className="font-mono-num">{humanBytes(item.entry.file.sizeBytes)}</span>
                       <span className={`exo-badge ${STATUS_TONES[item.entry.status]}`}>{STATUS_LABELS[item.entry.status]}</span>
+                      {item.entry.fileState !== 'available' ? (
+                        <span className={`exo-badge ${PATH_STATE_TONES[item.entry.fileState]}`}>{PATH_STATE_LABELS[item.entry.fileState]}</span>
+                      ) : null}
                       {item.entry.queuedJobId ? <span className="exo-badge exo-badge-accent">در صف انتقال</span> : null}
                       {item.duplicate ? <span className="exo-badge exo-badge-warning">کیفیت/زبان یکسان (نیازمند بررسی هش)</span> : null}
                     </p>
@@ -1514,6 +1683,15 @@ export function OrganizerWorkspace({
               {checkingDest ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldAlert className="h-3.5 w-3.5" />}
               بررسی مقصد
             </button>
+            <button
+              type="button"
+              className="exo-btn"
+              disabled={checkingPaths}
+              onClick={() => void revalidatePaths(rawEntries.map((entry) => entry.file.path))}
+            >
+              {checkingPaths ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              بررسی مجدد مسیرها
+            </button>
           </div>
         </div>
 
@@ -1538,6 +1716,31 @@ export function OrganizerWorkspace({
                 {drive.online ? '' : ' (آفلاین)'}
               </span>
             ))}
+          </div>
+        ) : null}
+        {invalidPendingRows.length > 0 ? (
+          <div
+            className="mt-3 rounded-md border px-3 py-2 text-[11.5px]"
+            style={{ borderColor: 'var(--warning)', color: 'var(--warning)' }}
+          >
+            <p className="flex items-center gap-1.5 font-medium">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              انتقال غیرفعال است: {invalidPendingRows.length.toLocaleString('fa-IR')} فایل نامعتبر است.
+            </p>
+            <ul className="mt-1 space-y-0.5">
+              {invalidPendingRows.slice(0, 5).map((row) => (
+                <li key={row.entry.file.path} className="truncate">
+                  <span dir="ltr">{row.entry.file.path}</span> — {PATH_STATE_LABELS[row.entry.fileState]}: {row.entry.fileMessage}
+                </li>
+              ))}
+            </ul>
+            {invalidPendingRows.length > 5 ? (
+              <p className="mt-1">
+                و {(invalidPendingRows.length - 5).toLocaleString('fa-IR')} مورد دیگر. پس از اتصال مجدد هارد یا اصلاح مسیر، «بررسی مجدد مسیرها» را بزنید.
+              </p>
+            ) : (
+              <p className="mt-1">پس از اتصال مجدد هارد یا اصلاح مسیر، «بررسی مجدد مسیرها» را بزنید.</p>
+            )}
           </div>
         ) : null}
       </div>
@@ -1599,6 +1802,13 @@ export function OrganizerWorkspace({
                           <CheckCircle2 className="h-3 w-3" />
                           در صف انتقال
                         </span>
+                      ) : row.entry.fileState !== 'available' ? (
+                        <span
+                          className={`exo-badge ${PATH_STATE_TONES[row.entry.fileState]}`}
+                          title={row.entry.fileMessage}
+                        >
+                          {PATH_STATE_LABELS[row.entry.fileState]}
+                        </span>
                       ) : row.entry.queueError ? (
                         <span className="exo-badge exo-badge-danger">خطا در صف</span>
                       ) : warnings.length > 0 ? (
@@ -1645,7 +1855,9 @@ export function OrganizerWorkspace({
           <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3" style={{ borderColor: 'var(--border)' }}>
             <div className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
               {executing
-                ? 'در حال ثبت کارها در صف انتقال...'
+                ? 'در حال بررسی مجدد مسیرها و ثبت کارها در صف انتقال...'
+                : invalidPendingRows.length > 0
+                ? 'انتقال غیرفعال است تا همه مسیرهای نامعتبر در دسترس شوند؛ هیچ فایلی وارد صف نمی‌شود.'
                 : execResult
                 ? `${execResult.ok.toLocaleString('fa-IR')} کار در صف ثبت شد، ${execResult.failed.toLocaleString('fa-IR')} مورد ناموفق.`
                 : 'پس از تأیید، فایل‌ها با موتور انتقال (رزرو فضا، SHA-256، بازیابی) کپی یا منتقل می‌شوند.'}
@@ -1664,7 +1876,12 @@ export function OrganizerWorkspace({
               <button
                 type="button"
                 className="exo-btn exo-btn-primary"
-                disabled={executing || pendingRows.length === 0}
+                disabled={executing || pendingRows.length === 0 || invalidPendingRows.length > 0 || checkingPaths}
+                title={
+                  invalidPendingRows.length > 0
+                    ? 'ابتدا مسیرهای نامعتبر را بررسی و رفع کنید.'
+                    : undefined
+                }
                 onClick={() => setConfirmOpen(true)}
               >
                 {executing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlayCircle className="h-3.5 w-3.5" />}

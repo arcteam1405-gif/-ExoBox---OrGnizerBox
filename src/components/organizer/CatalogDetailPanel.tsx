@@ -17,14 +17,18 @@ import type {
   OrganizerCatalogSearchResult,
   OrganizerIdentifiedTitle,
   OrganizerIdentifyCandidate,
+  PathStatus,
 } from '../../lib/desktop/types';
 import type { MediaItem } from '../../types/media';
 import { CatalogPoster } from './CatalogPoster';
 import {
   MATCH_METHOD_LABELS,
+  PATH_STATE_HINTS,
+  PATH_STATE_LABELS,
+  PATH_STATE_TONES,
   STATUS_LABELS,
   STATUS_TONES,
-  dirNameOf,
+  fileStateFromStatus,
   humanBytes,
   normalizeTitle,
   titleIsInLibrary,
@@ -40,6 +44,7 @@ interface CatalogDetailPanelProps {
   onDecision: (entryPath: string, decision: Decision | null) => void;
   onRetry: (entry: Entry) => void;
   onReveal: (path: string) => void;
+  pathStatus: PathStatus | null;
 }
 
 function candidateToTitle(candidate: OrganizerIdentifyCandidate): OrganizerIdentifiedTitle {
@@ -85,6 +90,7 @@ export function CatalogDetailPanel({
   onDecision,
   onRetry,
   onReveal,
+  pathStatus,
 }: CatalogDetailPanelProps) {
   const [tab, setTab] = useState<'info' | 'search'>('info');
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -262,6 +268,8 @@ export function CatalogDetailPanel({
 
   const candidates = entry.result?.candidates ?? [];
   const confidence = Math.round((entry.confidence || 0) * 100);
+  const fileState = fileStateFromStatus(pathStatus);
+  const fileMessage = pathStatus?.message || PATH_STATE_HINTS[fileState];
   const inLibrary = titleIsInLibrary(detail ?? entry.chosen, library);
   const manualLocked = entry.decision?.action === 'confirm' && Boolean(entry.decision.manual);
 
@@ -424,10 +432,20 @@ export function CatalogDetailPanel({
       ) : (
         <div className="space-y-3 p-3">
           <div className="rounded-md p-2.5" style={{ background: 'var(--elevated)' }}>
-            <p className="truncate text-[12px] font-medium" dir="ltr">{entry.file.fileName}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="min-w-0 truncate text-[12px] font-medium" dir="ltr">{entry.file.fileName}</p>
+              <span className={`exo-badge shrink-0 ${PATH_STATE_TONES[fileState]}`}>
+                {PATH_STATE_LABELS[fileState]}
+              </span>
+            </div>
             <p className="mt-0.5 truncate text-[10.5px]" dir="ltr" style={{ color: 'var(--text-muted)' }}>
               {entry.file.path}
             </p>
+            {fileState !== 'available' ? (
+              <p className="mt-1 text-[10.5px]" style={{ color: 'var(--warning)' }}>
+                {fileMessage}
+              </p>
+            ) : null}
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
               <span className="font-mono-num">{humanBytes(entry.file.sizeBytes)}</span>
               {entry.result?.parsedTitle ? <span dir="ltr">عنوان استخراج‌شده: {entry.result.parsedTitle}</span> : null}
@@ -750,7 +768,7 @@ export function CatalogDetailPanel({
             <button
               type="button"
               className="exo-btn"
-              onClick={() => onReveal(dirNameOf(entry.file.path))}
+              onClick={() => onReveal(entry.file.path)}
             >
               <FolderOpen className="h-3.5 w-3.5" />
               باز کردن پوشه

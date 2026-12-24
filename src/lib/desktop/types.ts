@@ -650,13 +650,18 @@ export interface F2mRunStart {
   message: string;
 }
 
+export type PathAvailability = 'available' | 'missing' | 'offline' | 'permission_denied' | 'unknown';
+
 export interface PathStatus {
   path: string;
   exists: boolean;
   isDirectory: boolean;
   isFile: boolean;
-  state: string;
+  /** available | missing | offline | permission_denied | unknown (older builds: ok | not_a_media_path) */
+  state: PathAvailability | string;
   message: string;
+  sizeBytes?: number | null;
+  modifiedMs?: number | null;
 }
 
 export interface AppBuildInfo {

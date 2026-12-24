@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
@@ -18,9 +19,76 @@ pub struct PathStatus {
     pub exists: bool,
     pub is_directory: bool,
     pub is_file: bool,
-    /// ok | missing | not_a_media_path
+    /// available | missing | offline | permission_denied | unknown
     pub state: String,
     pub message: String,
+    pub size_bytes: Option<u64>,
+    pub modified_ms: Option<i64>,
+}
+
+/// Root of the volume/drive that owns a path (for example `J:\`).
+fn volume_root_of(path: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        if let Some(Component::Prefix(prefix)) = path.components().next() {
+            return match prefix.kind() {
+                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                    Some(PathBuf::from(format!("{}:\\", letter as char)))
+                }
+                Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                    let mut root = std::ffi::OsString::from(r"\\");
+                    root.push(server);
+                    root.push("\\");
+                    root.push(share);
+                    Some(PathBuf::from(root))
+                }
+                _ => Some(PathBuf::from(prefix.as_os_str())),
+            };
+        }
+    }
+    let _ = path;
+    None
+}
+
+/// True when the path lives on a drive/volume that is not present now.
+fn drive_unavailable(path: &Path) -> Option<String> {
+    let root = volume_root_of(path)?;
+    if root.exists() {
+        None
+    } else {
+        Some(root.to_string_lossy().to_string())
+    }
+}
+
+/// Map a failed path check to a stable state and a Persian message.
+fn classify_failure(
+    trimmed: &str,
+    error: &std::io::Error,
+    missing_drive: Option<&str>,
+) -> (String, String) {
+    if let Some(root) = missing_drive {
+        return (
+            "offline".to_string(),
+            format!(
+                "درایو یا هارد {root} در دسترس نیست (آفلاین یا جدا شده). فایل: {trimmed}"
+            ),
+        );
+    }
+    match error.kind() {
+        std::io::ErrorKind::NotFound => (
+            "missing".to_string(),
+            format!("فایل یا پوشه والد وجود ندارد یا حذف شده است: {trimmed}"),
+        ),
+        std::io::ErrorKind::PermissionDenied => (
+            "permission_denied".to_string(),
+            format!("دسترسی به این مسیر مجاز نیست: {trimmed}"),
+        ),
+        _ => (
+            "unknown".to_string(),
+            format!("وضعیت مسیر قابل تشخیص نیست ({error}): {trimmed}"),
+        ),
+    }
 }
 
 fn inspect_one(raw: &str) -> PathStatus {
@@ -33,6 +101,8 @@ fn inspect_one(raw: &str) -> PathStatus {
             is_file: false,
             state: "missing".to_string(),
             message: "مسیری برای این اثر ثبت نشده است.".to_string(),
+            size_bytes: None,
+            modified_ms: None,
         };
     }
 
@@ -41,41 +111,66 @@ fn inspect_one(raw: &str) -> PathStatus {
         Ok(metadata) => {
             let is_directory = metadata.is_dir();
             let is_file = metadata.is_file();
+            let modified_ms = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_millis() as i64);
             PathStatus {
                 path: trimmed.to_string(),
                 exists: true,
                 is_directory,
                 is_file,
-                state: "ok".to_string(),
+                state: "available".to_string(),
                 message: if is_directory {
-                    "پوشه مبدأ در دسترس است.".to_string()
+                    "پوشه در دسترس است.".to_string()
                 } else {
-                    "فایل مبدأ در دسترس است.".to_string()
+                    "فایل در دسترس است.".to_string()
                 },
+                size_bytes: if is_file { Some(metadata.len()) } else { None },
+                modified_ms,
             }
         }
         Err(error) => {
-            let kind = error.kind();
-            let message = match kind {
-                std::io::ErrorKind::NotFound => {
-                    "مسیر مبدأ روی دیسک پیدا نشد (هارد جدا شده یا مسیر قدیمی است)."
-                        .to_string()
-                }
-                std::io::ErrorKind::PermissionDenied => {
-                    "دسترسی به مسیر مبدأ مجاز نیست.".to_string()
-                }
-                _ => format!("مسیر مبدأ در دسترس نیست: {error}"),
-            };
+            let missing_drive = drive_unavailable(&path);
+            let (state, message) = classify_failure(trimmed, &error, missing_drive.as_deref());
             PathStatus {
                 path: trimmed.to_string(),
                 exists: false,
                 is_directory: false,
                 is_file: false,
-                state: "missing".to_string(),
+                state,
                 message,
+                size_bytes: None,
+                modified_ms: None,
             }
         }
     }
+}
+
+/// Validate a path before Explorer is started. Returns a precise Persian error
+/// instead of silently opening another folder.
+fn validate_reveal_target(raw: &str) -> Result<PathBuf, String> {
+    let cleaned = raw.trim();
+    if cleaned.is_empty() {
+        return Err("مسیری برای باز کردن مشخص نیست.".to_string());
+    }
+    let status = inspect_one(cleaned);
+    if status.exists {
+        return Ok(PathBuf::from(cleaned));
+    }
+    Err(match status.state.as_str() {
+        "offline" => format!(
+            "درایو یا هارد آفلاین است؛ ابتدا آن را وصل کنید. {}",
+            status.message
+        ),
+        "missing" => format!(
+            "پوشه یا فایل روی دیسک وجود ندارد؛ مسیر قدیمی یا حذف شده است. {}",
+            status.message
+        ),
+        "permission_denied" => format!("دسترسی به مسیر مجاز نیست. {}", status.message),
+        _ => status.message,
+    })
 }
 
 /// بررسی دسته‌ای مسیرها؛ فرانت یک‌بار برای کل کتابخانه صدا می‌زند.
@@ -90,18 +185,12 @@ pub fn inspect_path(path: String) -> PathStatus {
 }
 
 /// باز کردن مسیر در Explorer ویندوز (یا فایل‌منیجر سیستم).
+/// فایل موجود در Explorer انتخاب می‌شود؛ پوشه موجود باز می‌شود؛ مسیر ناموجود
+/// یا درایو آفلاین با خطای فارسی و دقیق برگردانده می‌شود.
 #[tauri::command]
 pub fn reveal_path(path: String) -> Result<(), String> {
-    let cleaned = path.trim();
-    if cleaned.is_empty() {
-        return Err("مسیری برای باز کردن مشخص نیست.".to_string());
-    }
-    let target = Path::new(cleaned);
-    if !target.exists() {
-        return Err(format!(
-            "مسیر در دسترس نیست؛ ابتدا هارد یا پوشه را بررسی کنید: {cleaned}"
-        ));
-    }
+    let target = validate_reveal_target(&path)?;
+    let target = target.as_path();
 
     #[cfg(windows)]
     {
@@ -109,14 +198,16 @@ pub fn reveal_path(path: String) -> Result<(), String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut command = Command::new("explorer.exe");
         if target.is_file() {
-            command.arg(format!("/select,{}", target.display()));
+            // Explorer needs the /select argument quoted as one switch when the
+            // path contains spaces or Persian names.
+            command.raw_arg(format!("/select,\"{}\"", target.display()));
         } else {
             command.arg(target);
         }
         command.creation_flags(CREATE_NO_WINDOW);
         command
             .spawn()
-            .map_err(|error| format!("باز کردن Explorer ناموفق بود: {error}"))?;
+            .map_err(|error| format!("باز کردن Windows Explorer ناموفق بود: {error}"))?;
     }
     #[cfg(not(windows))]
     {
@@ -240,8 +331,17 @@ mod tests {
     fn reports_missing_path_clearly() {
         let status = inspect_one("Z:\\definitely\\missing\\cinematec-test-path");
         assert!(!status.exists);
-        assert_eq!(status.state, "missing");
-        assert!(status.message.contains("پیدا نشد") || status.message.contains("در دسترس نیست"));
+        assert!(
+            status.state == "missing" || status.state == "offline",
+            "state={} message={}",
+            status.state,
+            status.message
+        );
+        assert!(
+            status.message.contains("وجود ندارد")
+                || status.message.contains("در دسترس نیست")
+                || status.message.contains("پیدا نشد")
+        );
     }
 
     #[test]
@@ -254,7 +354,155 @@ mod tests {
         let status = inspect_one(&path.to_string_lossy());
         assert!(status.exists);
         assert!(status.is_file);
-        assert_eq!(status.state, "ok");
+        assert_eq!(status.state, "available");
         let _ = std::fs::remove_file(path);
+    }
+
+    fn unused_drive_letter() -> Option<char> {
+        for letter in ('D'..='Z').rev() {
+            let root = format!("{letter}:\\");
+            if !Path::new(&root).exists() {
+                return Some(letter);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn missing_drive_is_reported_offline() {
+        let Some(letter) = unused_drive_letter() else {
+            return;
+        };
+        let path = format!("{letter}:\\Movies\\Cloud Girl\\Cloud Girl.mkv");
+        let status = inspect_one(&path);
+        assert_eq!(status.state, "offline", "message={}", status.message);
+        assert!(!status.exists);
+    }
+
+    #[test]
+    fn reveal_reports_offline_drive_before_explorer() {
+        let Some(letter) = unused_drive_letter() else {
+            return;
+        };
+        let path = format!("{letter}:\\Movies\\Cloud Girl\\Cloud Girl.mkv");
+        let error = reveal_path(path).expect_err("offline path must be rejected");
+        assert!(error.contains("آفلاین"), "message={error}");
+    }
+
+    #[test]
+    fn reveal_reports_missing_path_without_spawning_explorer() {
+        let path = std::env::temp_dir().join(format!(
+            "cinematec-missing-{}-cloud-girl.mkv",
+            std::process::id()
+        ));
+        let error = reveal_path(path.to_string_lossy().to_string())
+            .expect_err("missing path must be rejected");
+        assert!(error.contains("وجود ندارد"), "message={error}");
+    }
+
+    #[test]
+    fn existing_file_reports_size_and_parent_missing_is_missing() {
+        let dir = std::env::temp_dir().join(format!(
+            "cinematec-paths-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Cloud Girl.mkv");
+        std::fs::write(&file, b"0123456789").unwrap();
+        let status = inspect_one(&file.to_string_lossy());
+        assert_eq!(status.state, "available");
+        assert!(status.is_file);
+        assert_eq!(status.size_bytes, Some(10));
+        assert!(status.modified_ms.is_some());
+
+        // Deleted file -> missing.
+        std::fs::remove_file(&file).unwrap();
+        let deleted = inspect_one(&file.to_string_lossy());
+        assert_eq!(deleted.state, "missing", "message={}", deleted.message);
+
+        // Parent folder gone -> missing.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let no_parent = inspect_one(&file.to_string_lossy());
+        assert_eq!(no_parent.state, "missing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recreated_path_becomes_available_again() {
+        let dir = std::env::temp_dir().join(format!(
+            "cinematec-reconnect-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let file = dir.join("movie.mkv");
+        assert_eq!(inspect_one(&file.to_string_lossy()).state, "missing");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, b"video").unwrap();
+        assert_eq!(inspect_one(&file.to_string_lossy()).state, "available");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failure_kinds_map_to_stable_states() {
+        let not_found = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        let (state, message) = classify_failure("J:\\Movies\\X.mkv", &not_found, None);
+        assert_eq!(state, "missing");
+        assert!(message.contains("وجود ندارد"));
+
+        let (state, message) =
+            classify_failure("J:\\Movies\\X.mkv", &not_found, Some("J:\\"));
+        assert_eq!(state, "offline");
+        assert!(message.contains("آفلاین"));
+
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let (state, message) = classify_failure("J:\\Movies\\X.mkv", &denied, None);
+        assert_eq!(state, "permission_denied");
+        assert!(message.contains("دسترسی"));
+
+        let other = std::io::Error::new(std::io::ErrorKind::Other, "broken");
+        let (state, message) = classify_failure("J:\\Movies\\X.mkv", &other, None);
+        assert_eq!(state, "unknown");
+        assert!(message.contains("قابل تشخیص نیست"));
+    }
+
+    #[test]
+    fn path_with_spaces_and_persian_names_validates_for_reveal() {
+        let dir = std::env::temp_dir().join(format!(
+            "cinematec space persian {} {}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("فیلم مورد علاقه من.mkv");
+        std::fs::write(&file, b"data").unwrap();
+        let text = file.to_string_lossy().to_string();
+        let status = inspect_one(&text);
+        assert_eq!(status.state, "available");
+        assert!(validate_reveal_target(&text).is_ok());
+        assert!(validate_reveal_target(&dir.to_string_lossy()).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reveal_rejects_empty_and_missing_folder() {
+        let error = reveal_path("   ".to_string()).expect_err("blank path must fail");
+        assert!(error.contains("مشخص نیست"), "message={error}");
+        let missing = std::env::temp_dir().join(format!(
+            "cinematec-no-such-folder-{}",
+            std::process::id()
+        ));
+        let error = reveal_path(missing.to_string_lossy().to_string())
+            .expect_err("missing folder must fail");
+        assert!(error.contains("وجود ندارد"), "message={error}");
     }
 }

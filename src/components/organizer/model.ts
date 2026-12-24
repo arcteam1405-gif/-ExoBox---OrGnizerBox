@@ -2,6 +2,7 @@ import type {
   OrganizerIdentifyResult,
   OrganizerIdentifiedTitle,
   OrganizerScannedFile,
+  PathStatus,
 } from '../../lib/desktop/types';
 import type { MediaItem } from '../../types/media';
 
@@ -36,10 +37,123 @@ export interface OrganizerRawEntry {
   queueError: string | null;
 }
 
+export type PathFileState =
+  | 'available'
+  | 'missing'
+  | 'offline'
+  | 'permission_denied'
+  | 'unknown';
+
+export const PATH_STATE_LABELS: Record<PathFileState, string> = {
+  available: 'مسیر در دسترس',
+  missing: 'فایل پیدا نشد',
+  offline: 'درایو آفلاین',
+  permission_denied: 'بدون دسترسی',
+  unknown: 'وضعیت نامشخص',
+};
+
+export const PATH_STATE_TONES: Record<PathFileState, string> = {
+  available: 'exo-badge-success',
+  missing: 'exo-badge-warning',
+  offline: 'exo-badge-warning',
+  permission_denied: 'exo-badge-danger',
+  unknown: 'exo-badge',
+};
+
+export const PATH_STATE_HINTS: Record<PathFileState, string> = {
+  available: 'فایل روی دیسک موجود است.',
+  missing: 'فایل یا پوشه والد روی دیسک پیدا نشد.',
+  offline: 'درایو یا هارد در دسترس نیست (آفلاین یا جدا شده).',
+  permission_denied: 'دسترسی به فایل یا پوشه مجاز نیست.',
+  unknown: 'وضعیت واقعی مسیر هنوز بررسی نشده یا قابل تشخیص نیست.',
+};
+
+/** Convert the backend PathStatus into the stable file availability state. */
+export function fileStateFromStatus(status: PathStatus | null | undefined): PathFileState {
+  if (!status) return 'unknown';
+  if (status.exists || status.state === 'available' || status.state === 'ok') return 'available';
+  switch (status.state) {
+    case 'offline':
+      return 'offline';
+    case 'missing':
+      return 'missing';
+    case 'permission_denied':
+      return 'permission_denied';
+    default:
+      return 'unknown';
+  }
+}
+
+export interface TransferGateRow {
+  path: string;
+  expectedSize: number;
+}
+
+export interface TransferGateIssue {
+  path: string;
+  state: PathFileState;
+  message: string;
+}
+
+export interface TransferGateResult {
+  ok: boolean;
+  issues: TransferGateIssue[];
+  statusMap: Record<string, PathStatus>;
+}
+
+/**
+ * Group transfer guard: every source file must exist with the expected size.
+ * If even one row fails, the whole group must stop before any queue write.
+ */
+export function evaluateTransferGate(
+  rows: TransferGateRow[],
+  statuses: PathStatus[]
+): TransferGateResult {
+  const statusMap: Record<string, PathStatus> = {};
+  for (const status of statuses) statusMap[normalizePath(status.path)] = status;
+  const issues: TransferGateIssue[] = [];
+  for (const row of rows) {
+    const status = statusMap[normalizePath(row.path)];
+    const state = fileStateFromStatus(status);
+    if (!status || state !== 'available') {
+      issues.push({
+        path: row.path,
+        state,
+        message: status?.message || PATH_STATE_HINTS[state],
+      });
+      continue;
+    }
+    if (!status.isFile) {
+      issues.push({
+        path: row.path,
+        state,
+        message: 'مسیر ثبت‌شده یک فایل نیست.',
+      });
+      continue;
+    }
+    if (
+      row.expectedSize > 0 &&
+      typeof status.sizeBytes === 'number' &&
+      status.sizeBytes !== row.expectedSize
+    ) {
+      issues.push({
+        path: row.path,
+        state,
+        message: `حجم فایل با زمان اسکن فرق دارد (ثبت‌شده: ${row.expectedSize}، فعلی: ${status.sizeBytes}).`,
+      });
+    }
+  }
+  return { ok: issues.length === 0, issues, statusMap };
+}
+
 export interface Entry extends OrganizerRawEntry {
   status: Classification;
   chosen: OrganizerIdentifiedTitle | null;
   confidence: number;
+  /** Real file availability; computed separately from title identification. */
+  fileState: PathFileState;
+  fileMessage: string;
+  pathStatus: PathStatus | null;
 }
 
 export type AudioKind = 'dubbed' | 'sub' | 'original';

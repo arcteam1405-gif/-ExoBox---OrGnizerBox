@@ -87,7 +87,7 @@ import {
   persistLibrary,
   persistSiteProfiles,
 } from './lib/desktop/persistence';
-import { isDesktop, listenDesktopEvent } from './lib/desktop/tauri';
+import { isDesktop, listenDesktopEvent, toDisplayError } from './lib/desktop/tauri';
 
 const STORAGE_KEY = 'cinemamac_library_v1';
 
@@ -687,9 +687,15 @@ export default function App() {
   /** باز کردن پوشه واقعی اثر در Explorer؛ اول پوشه مقصد، بعد مسیر مبدأ. */
   const handleOpenFolder = (item: MediaItem) => {
     const path = item.targetFolderPath?.trim() || resolveItemSourcePath(item);
-    if (!path) return;
+    if (!path) {
+      setActionNotice('مسیری برای باز کردن ثبت نشده است.');
+      return;
+    }
     void revealPath(path).catch((error: unknown) => {
+      const message = toDisplayError(error, 'باز کردن پوشه ناموفق بود.');
       console.error('[library] باز کردن پوشه ناموفق بود:', error);
+      setActionNotice(message);
+      window.setTimeout(() => setActionNotice(null), 6000);
     });
   };
 
