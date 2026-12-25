@@ -126,6 +126,12 @@ jobs:
       - name: Organizer series architecture checks
         run: npx tsx scripts/organizer-series-architecture-test.ts
 
+      - name: Organizer Stage B identification checks
+        run: npx tsx scripts/organizer-stage-b-identification-test.ts
+
+      - name: Organizer Stage B UI and persistence checks
+        run: npx tsx scripts/organizer-stage-b-organizer-test.ts
+
       - name: Web production build
         run: npm run build:web
 

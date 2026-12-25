@@ -55,6 +55,10 @@ import { computeRoutingPlan, destinationFileFor } from '../utils/driveOrganizer'
 import { CatalogPoster } from './organizer/CatalogPoster';
 import { CatalogDetailPanel } from './organizer/CatalogDetailPanel';
 import {
+  ReadOnlyPreviewPanel,
+  SeriesOrganizationPanel,
+} from './organizer/SeriesOrganizationPanel';
+import {
   AUDIO_LABELS,
   MATCH_METHOD_LABELS,
   PATH_STATE_LABELS,
@@ -64,19 +68,25 @@ import {
   STATUS_TONES,
   analyzeVersions,
   buildMediaItem,
+  buildReadOnlyPreview,
   evaluateTransferGate,
   fileStateFromStatus,
   humanBytes,
   isRemainingEntry,
+  legacyFolderGroups,
   mediaIdForPath,
   normalizePath,
   parseTech,
   resolveEntry,
   seriesTransferBlockReason,
+  seriesTreesFromEntries,
+  shouldDisplayLegacyGroup,
   titleIsInLibrary,
   type Classification,
   type Decision,
   type Entry,
+  type ManualGroupMap,
+  type ManualGroupOverride,
   type OrganizerRawEntry,
   type OrganizerSection,
 } from './organizer/model';
@@ -193,6 +203,7 @@ export function OrganizerWorkspace({
   const [checkingPaths, setCheckingPaths] = useState(false);
   const [onlyInvalid, setOnlyInvalid] = useState(false);
   const [onlyRemaining, setOnlyRemaining] = useState(false);
+  const [manualGroups, setManualGroups] = useState<ManualGroupMap>({});
 
   const cancelRef = useRef(false);
   const decisionsRef = useRef<Record<string, Decision>>({});
@@ -221,6 +232,9 @@ export function OrganizerWorkspace({
         if (Array.isArray(parsed.excludes)) setExcludes(strList(parsed.excludes));
         if (parsed.decisions && typeof parsed.decisions === 'object') {
           decisionsRef.current = parsed.decisions as Record<string, Decision>;
+        }
+        if (parsed.manualGroups && typeof parsed.manualGroups === 'object') {
+          setManualGroups(parsed.manualGroups as ManualGroupMap);
         }
         if (Array.isArray(parsed.entries)) {
           const restored: OrganizerRawEntry[] = [];
@@ -261,6 +275,7 @@ export function OrganizerWorkspace({
       roots,
       excludes,
       decisions: decisionsRef.current,
+      manualGroups,
       entries: rawEntries.map((entry) => ({
         file: entry.file,
         result: entry.result,
@@ -278,7 +293,7 @@ export function OrganizerWorkspace({
       void saveOrganizerState(payload).catch(() => undefined);
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [hydrated, roots, excludes, rawEntries]);
+  }, [hydrated, roots, excludes, rawEntries, manualGroups]);
 
   const refreshDataStatus = useCallback(() => {
     void getDataManagerStatus()
@@ -467,6 +482,25 @@ export function OrganizerWorkspace({
     );
   }, []);
 
+  const updateManualGroup = useCallback(
+    (key: string, patch: Partial<ManualGroupOverride> | null) => {
+      setManualGroups((prev) => {
+        const next = { ...prev };
+        if (patch === null) {
+          delete next[key];
+        } else {
+          next[key] = {
+            ...(next[key] ?? { updatedAt: Date.now() }),
+            ...patch,
+            updatedAt: patch.updatedAt ?? Date.now(),
+          };
+        }
+        return next;
+      });
+    },
+    []
+  );
+
   const addRoot = async () => {
     const picked = await pickDirectory('انتخاب پوشه منبع برای اسکن');
     if (!picked) return;
@@ -640,6 +674,12 @@ export function OrganizerWorkspace({
   }, [entries, identifiedEntries, counts]);
 
   const versionData = useMemo(() => analyzeVersions(entries), [entries]);
+  const seriesTrees = useMemo(() => seriesTreesFromEntries(entries), [entries]);
+  const legacyGroups = useMemo(
+    () => legacyFolderGroups(entries, manualGroups).filter(shouldDisplayLegacyGroup),
+    [entries, manualGroups]
+  );
+  const previewSummary = useMemo(() => buildReadOnlyPreview(entries, manualGroups), [entries, manualGroups]);
 
   const openReview = (filter: 'all' | Classification) => {
     setStatusFilter(filter);
@@ -1406,7 +1446,22 @@ export function OrganizerWorkspace({
   );
 
   const renderReview = () => (
-    <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_420px]">
+    <div className="space-y-3">
+      <SeriesOrganizationPanel
+        entries={entries}
+        seriesTrees={seriesTrees}
+        legacyGroups={legacyGroups}
+        manualGroups={manualGroups}
+        onDecision={updateDecision}
+        onManualGroup={updateManualGroup}
+        onSelectEntry={(path) => {
+          setStatusFilter('all');
+          setOnlyInvalid(false);
+          setOnlyRemaining(false);
+          setSelectedPath(path);
+        }}
+      />
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_420px]">
       <div className="min-w-0 space-y-2">
         <div className="exo-surface p-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1621,6 +1676,7 @@ export function OrganizerWorkspace({
           pathStatus={selectedEntry?.pathStatus ?? null}
         />
       </div>
+      </div>
     </div>
   );
 
@@ -1729,6 +1785,7 @@ export function OrganizerWorkspace({
 
   const renderPreview = () => (
     <div className="space-y-4">
+      <ReadOnlyPreviewPanel summary={previewSummary} entries={entries} />
       <div className="exo-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
