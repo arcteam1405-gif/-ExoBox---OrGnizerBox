@@ -27,3 +27,4 @@
 4. تست RED→GREEN: تست Stage C اول شکست خورد (export نبود)؛ سپس همه پاس. محلی: tsc=0، build:web=0، Stage C=6، Stage B ID=8، Stage B UI=9، debug regression=7، architecture=10، path=17، diff-check=0.
 5. محدودیت: `rustc`/`cargo` روی VM نیست؛ تست‌های Rust جدید فقط در CI ویندوز اجرا می‌شوند. Database/Migration/TransferEngine/Trash/mover تغییر نکردند؛ هیچ فایل واقعی تغییر نکرد.
 6. کامیت کد `4adb289` روی `feature/storage-completion`؛ `main` دست‌نخورده. گزارش: `EXOBOX-STAGE-C-IDENTITY-REPORT.md`.
+7. Push: `c944225..db3658f` به `feature/storage-completion` (fast-forward، بدون Force)؛ `main` دست‌نخورده. این کامیت ثبت وضعیت Push، CI ویندوز برای کد `4adb289` را فعال می‌کند.
