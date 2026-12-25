@@ -930,22 +930,141 @@ export function missingOriginalNumbers(numbers: Array<number | null>): number[] 
   return missing;
 }
 
-function parentFolderOf(relativeOrPath: string): { key: string; name: string } | null {
-  const normalized = relativeOrPath.replace(/\\/g, '/');
+/** Maximum parent folders inspected for title context (mirrors backend). */
+const MAX_PARENT_FOLDERS = 4;
+
+const TECHNICAL_FOLDER_WORDS = new Set([
+  '480p', '720p', '1080p', '2160p', '4k', '8k', 'uhd', 'hdr', 'hdr10', 'webdl',
+  'webrip', 'bluray', 'brrip', 'bdrip', 'hdrip', 'dvdrip', 'remux', 'x264', 'x265',
+  'hevc', 'aac', 'ac3', 'dts', 'dubbed', 'dub', 'dual', 'sub', 'subbed', 'hardsub',
+  'softsub', 'farsi', 'persian', 'quality', 'version', 'دوبله', 'دوزبانه', 'زیرنویس',
+  'کیفیت', 'نسخه',
+]);
+
+const GENERIC_TITLE_WORDS = new Set([
+  'episode', 'ep', 'video', 'movie', 'film', 'clip', 'part', 'sample', 'unknown',
+  'vid', 'file', 'folder', 'folders', 'collection', 'collections', 'series', 'serial',
+  'tv', 'tvshow', 'tvshows', 'download', 'downloads', 'misc', 'other', 'media', 'temp',
+  'temporary', 'stuff', 'new', 'قسمت', 'فیلم', 'ویدیو', 'پارت', 'پوشه', 'مجموعه',
+  'سریال', 'دانلود', 'جدید',
+]);
+
+/** Technical quality/codec folder names are never series titles. */
+function isTechnicalFolderName(name: string): boolean {
+  const digits = latinDigits(name).trim();
+  const compact = digits.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  if (!compact || /^\d+$/.test(compact)) return true;
+  if (TECHNICAL_FOLDER_WORDS.has(compact)) return true;
+  if (/^(?:\d{3,4}p|web[ ._-]*dl|blu-?ray|hdr\d*)$/i.test(digits)) return true;
+  const tokens = digits.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return tokens.length > 0 && tokens.every((token) => TECHNICAL_FOLDER_WORDS.has(token));
+}
+
+/** Generic folder/file names (`Folder`, `Series`, `episode1`) carry no identity. */
+function isGenericFolderTitle(title: string): boolean {
+  const tokens = latinDigits(title).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (tokens.length === 0) return true;
+  return tokens.every((token) => {
+    const stem = token.replace(/\d+$/, '');
+    return stem.length === 0 || GENERIC_TITLE_WORDS.has(stem);
+  });
+}
+
+function parseFolderDisplay(folder: string): {
+  title: string;
+  display: string;
+  jalaliYear: number | null;
+  year: number | null;
+} {
+  const spaced = latinDigits(folder).replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const jalali = splitJalaliYear(spaced);
+  let year: number | null = null;
+  const kept: string[] = [];
+  for (const token of jalali.title.split(/\s+/).filter(Boolean)) {
+    if (year === null && /^\d{4}$/.test(token)) {
+      const value = Number(token);
+      if (value >= 1800 && value <= 2099) {
+        year = value;
+        continue;
+      }
+    }
+    kept.push(token);
+  }
+  const title = kept.join(' ').trim();
+  const display = year !== null && title ? `${title} (${year})` : title;
+  return { title, display, jalaliYear: jalali.year, year };
+}
+
+function embeddedSeasonFolderTitle(folder: string): string | null {
+  if (embeddedSeasonFromFolderName(folder) === null) return null;
+  const cleaned = latinDigits(folder).trim();
+  const match = cleaned.match(/^(.+?)[ ._-]+(?:s\d{1,3}|(?:season|series)[ ._-]+.+)$/i);
+  const raw = match ? match[1] : cleaned;
+  const parsed = parseFolderDisplay(raw);
+  if (!parsed.title || isGenericFolderTitle(parsed.title) || isTechnicalFolderName(parsed.title)) {
+    return null;
+  }
+  return parsed.display;
+}
+
+/**
+ * Resolve the series title folder from up to four parent folders. Season
+ * folders, technical folders, extras folders and generic folders such as
+ * `Series` or `Folder` are skipped, so `Season 01` is never used as a series
+ * title. If no valid identity exists the original parent name is kept.
+ */
+function resolveTitleFolder(parents: string[]): {
+  title: string | null;
+  jalaliYear: number | null;
+  sourceName: string;
+} {
+  const scope = parents.slice(-MAX_PARENT_FOLDERS);
+  const immediate = parents[parents.length - 1] ?? '';
+  for (let index = scope.length - 1; index >= 0; index -= 1) {
+    const folder = scope[index];
+    if (!folder || /^[a-z]:$/i.test(folder.trim())) continue;
+    if (isExtrasFolder(folder)) continue;
+    if (seasonFromFolderName(folder) !== null) continue;
+    if (isTechnicalFolderName(folder)) continue;
+    const embedded = embeddedSeasonFolderTitle(folder);
+    if (embedded) return { title: embedded, jalaliYear: null, sourceName: folder };
+    const parsed = parseFolderDisplay(folder);
+    if (!parsed.title || isGenericFolderTitle(parsed.title)) continue;
+    return { title: parsed.display, jalaliYear: parsed.jalaliYear, sourceName: folder };
+  }
+  return { title: null, jalaliYear: null, sourceName: immediate };
+}
+
+function parentFolderOfEntry(entry: Entry): {
+  key: string;
+  name: string;
+  baseKey: string;
+  title: string | null;
+  titleFolderName: string;
+  jalaliYear: number | null;
+} | null {
+  const normalized = (entry.file.relativePath || entry.file.path).replace(/\\/g, '/');
   const parts = normalized.split('/').filter((part) => part.length > 0 && part !== '.');
   if (parts.length <= 1) return null;
   const parents = parts.slice(0, -1);
-  return { key: parents.join('/').toLowerCase(), name: parents[parents.length - 1] };
+  const root = normalizePath(entry.file.root || '');
+  const relativeKey = parents.join('/').toLowerCase();
+  const baseKey = root ? `${root}::${relativeKey}` : relativeKey;
+  const resolved = resolveTitleFolder(parents);
+  return {
+    key: baseKey,
+    name: parents[parents.length - 1],
+    baseKey,
+    title: resolved.title,
+    titleFolderName: resolved.sourceName,
+    jalaliYear: resolved.jalaliYear,
+  };
 }
 
-function parentFolderOfEntry(
-  entry: Entry
-): { key: string; name: string; baseKey: string } | null {
-  const parent = parentFolderOf(entry.file.relativePath || entry.file.path);
-  if (!parent) return null;
-  const root = normalizePath(entry.file.root || '');
-  const baseKey = root ? `${root}::${parent.key}` : parent.key;
-  return { key: baseKey, name: parent.name, baseKey };
+function hasExplicitEpisodeMarker(fileName: string): boolean {
+  const lower = latinDigits(fileName).toLowerCase();
+  return /(?:^|[^a-z0-9])s\d{1,2}[ ._-]*e\d{1,3}(?:[^a-z0-9]|$)/i.test(lower)
+    || /(?:^|[^a-z0-9])\d{1,2}x\d{1,3}(?:[^a-z0-9]|$)/i.test(lower);
 }
 
 export function effectiveGroupKeyOfEntry(entry: Entry): string | null {
@@ -1002,6 +1121,9 @@ export function legacyFolderGroups(
     string,
     {
       name: string;
+      originalName: string;
+      title: string | null;
+      jalaliYear: number | null;
       entries: Entry[];
       backend: OrganizerFolderGroup | null;
       baseKey: string;
@@ -1011,7 +1133,17 @@ export function legacyFolderGroups(
   // Pre-pass: real folder groups and their keys/names, so a manual move to an
   // existing group name merges into that real folder group instead of making a
   // second group with the same title.
-  const baseGroups = new Map<string, { key: string; name: string; baseKey: string }>();
+  const baseGroups = new Map<
+    string,
+    {
+      key: string;
+      name: string;
+      baseKey: string;
+      title: string | null;
+      originalName: string;
+      jalaliYear: number | null;
+    }
+  >();
   for (const entry of entries) {
     if (entry.status === 'ignored' || entry.decision?.removedFromGroup) continue;
     if (entry.decision?.groupKey?.trim()) continue;
@@ -1023,6 +1155,9 @@ export function legacyFolderGroups(
         key: parent.key,
         name: parent.name,
         baseKey: parent.baseKey,
+        title: parent.title,
+        originalName: parent.titleFolderName,
+        jalaliYear: parent.jalaliYear,
       });
     }
   }
@@ -1040,6 +1175,9 @@ export function legacyFolderGroups(
     if (!parent && !manualKey) continue;
     let key = parent!.key;
     let display = parent!.name;
+    let originalName = parent!.titleFolderName;
+    let displayTitle: string | null = parent!.title;
+    let groupJalaliYear: number | null = parent!.jalaliYear;
     let baseKey = parent!.baseKey;
     let manualMembership = false;
     if (manualKey) {
@@ -1053,6 +1191,9 @@ export function legacyFolderGroups(
       if (namedTarget) {
         key = namedTarget.key;
         display = namedTarget.name;
+        originalName = namedTarget.originalName;
+        displayTitle = namedTarget.title;
+        groupJalaliYear = namedTarget.jalaliYear;
         baseKey = namedTarget.baseKey;
       } else {
         key = `manual:${normalizedManual}`;
@@ -1060,6 +1201,9 @@ export function legacyFolderGroups(
           entry.decision?.groupTitle?.trim() ||
           manualKey.replace(/\\/g, '/').split('/').filter(Boolean).pop() ||
           manualKey;
+        originalName = display;
+        displayTitle = display;
+        groupJalaliYear = null;
         baseKey = key;
       }
     }
@@ -1067,6 +1211,9 @@ export function legacyFolderGroups(
     if (!bucket) {
       bucket = {
         name: display,
+        originalName,
+        title: displayTitle,
+        jalaliYear: groupJalaliYear,
         entries: [],
         backend: null,
         baseKey,
@@ -1087,8 +1234,13 @@ export function legacyFolderGroups(
     const override = manualGroups[folderKey] ?? manualGroups[bucket.baseKey];
     const parsedFolder = splitJalaliYear(bucket.name);
     const manualTitle = override?.title?.trim() || null;
-    const folderTitle = manualTitle || backend?.folderTitle?.trim() || parsedFolder.title || bucket.name;
-    const jalaliYear = override?.jalaliYear ?? backend?.jalaliYear ?? parsedFolder.year;
+    const backendTitle = backend?.folderTitle?.trim() || null;
+    const folderTitle =
+      manualTitle || backendTitle || bucket.title || parsedFolder.title || bucket.name;
+    const jalaliYear =
+      override?.jalaliYear ?? backend?.jalaliYear ?? bucket.jalaliYear ?? parsedFolder.year;
+    const titleUnresolved = !manualTitle && !backendTitle && !bucket.title;
+    const titleIsGeneric = isGenericFolderTitle(folderTitle) || isTechnicalFolderName(folderTitle);
 
     const entryByName = new Map<string, Entry>();
     for (const entry of bucket.entries) {
@@ -1139,16 +1291,17 @@ export function legacyFolderGroups(
     ).sort();
     const mixedExtensions = extensions.length > 1;
     const numberedCount = files.filter((file) => file.originalNumber !== null).length;
+    const explicitCount = files.filter((file) => hasExplicitEpisodeMarker(file.name)).length;
     const computedPattern: LegacyFolderGroup['pattern'] =
       files.length === 0
         ? 'unnumbered'
-        : numberedCount === files.length
-          ? backend?.pattern === 'explicit' && !bucket.manualMembership
-            ? 'explicit'
-            : 'numbered'
-          : numberedCount === 0
-            ? 'unnumbered'
-            : 'mixed';
+        : explicitCount > 0 || (backend?.pattern === 'explicit' && !bucket.manualMembership)
+          ? 'explicit'
+          : numberedCount === files.length
+            ? 'numbered'
+            : numberedCount === 0
+              ? 'unnumbered'
+              : 'mixed';
     const pattern = computedPattern;
     const seasonValues = Array.from(
       new Set(
@@ -1165,10 +1318,18 @@ export function legacyFolderGroups(
       )
     ).sort((left, right) => left - right);
     const season = backend?.season ?? (seasonValues.length === 1 ? seasonValues[0] : null);
+    // Mirrors backend analyze_legacy_folder: bare numbers need a real
+    // (non-generic) folder identity; unnumbered files need a series title
+    // hint; explicit S01E01 markers are strong evidence on their own.
+    const titleIdentity = !titleUnresolved && !titleIsGeneric;
+    const seriesHint =
+      /series|serial|سریال/i.test(folderTitle) || /series|serial|سریال/i.test(bucket.name);
     const seriesLikely =
       backend?.seriesLikely ??
       (files.length >= 2 &&
-        (pattern === 'numbered' || /series|serial|سریال/i.test(folderTitle)));
+        (pattern === 'explicit' ||
+          (pattern === 'numbered' && titleIdentity) ||
+          (pattern === 'unnumbered' && seriesHint)));
     let numberedEpisodeCount = 0;
     const qualities = new Set<number>();
     const audios = new Set<AudioKind>();
@@ -1187,7 +1348,9 @@ export function legacyFolderGroups(
     const confirmed = Boolean(override?.confirmed);
     const ignored = Boolean(override?.ignored);
     const needsReview =
-      !confirmed && !ignored && (confidence < 0.85 || !seriesLikely);
+      !confirmed &&
+      !ignored &&
+      (confidence < 0.85 || !seriesLikely || titleUnresolved || titleIsGeneric);
     const titleSource: LegacyFolderGroup['titleSource'] = manualTitle
       ? 'manual'
       : 'parent_folder';
@@ -1197,7 +1360,7 @@ export function legacyFolderGroups(
     groups.push({
       folderKey,
       folderTitle,
-      originalFolderName: bucket.name,
+      originalFolderName: bucket.originalName,
       files,
       entries: bucket.entries,
       extensions,

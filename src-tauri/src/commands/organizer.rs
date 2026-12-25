@@ -1252,6 +1252,11 @@ async fn identify_with_pool(
         }
     });
     let mut effective_year = request.year.or(parsed.year);
+    // A Gregorian year in a parent folder is independent evidence: keep it when
+    // the file name carries no year and the user did not force a title.
+    if effective_year.is_none() && request_title.is_none() {
+        effective_year = folder_ctx.year;
+    }
     if let (Some(file_year), Some(meta_year)) = (effective_year, sidecar.year) {
         if file_year != meta_year {
             warnings.push(format!(
@@ -1822,7 +1827,44 @@ fn batch_file_name(file: &OrganizerBatchFile) -> String {
     }
 }
 
-fn batch_file_parent(file: &OrganizerBatchFile, name: &str) -> Option<(String, String)> {
+/// Resolve the series/folder title from the nearest meaningful parent folder.
+/// Season folders (`Season 01`, `Dark.S01`), extra folders, technical folders
+/// and generic folders (`Series`, `Folder`, `New folder`) are skipped. The
+/// Gregorian year in the folder name is kept with the title when present.
+fn batch_folder_title(parents: &[&str]) -> Option<String> {
+    for folder in parents.iter().rev().take(MAX_PARENT_FOLDERS) {
+        let lower = folder.to_lowercase();
+        if lower.is_empty() || lower.ends_with(':') {
+            continue;
+        }
+        if super::video_role::is_extras_folder_name(folder) {
+            continue;
+        }
+        if super::video_role::is_irrelevant_folder_name(folder) {
+            continue;
+        }
+        if super::video_role::parse_season_folder_number(folder).is_some() {
+            continue;
+        }
+        let parsed_folder = normalize::parse_folder_name(folder);
+        let (clean_title, _) = series::split_jalali_year(&parsed_folder.title);
+        if let Some(title) = series::folder_title_candidate(&clean_title) {
+            return Some(match parsed_folder.year {
+                Some(year) => format!("{title} ({year})"),
+                None => title.to_string(),
+            });
+        }
+        // A folder such as `Dark.S01` carries the title and a season number.
+        // parse_folder_name already separates them; this branch is reached
+        // only when the title above was rejected as generic/technical.
+    }
+    None
+}
+
+/// Returns (root-aware group key, original immediate folder name, resolved
+/// group title). The group key keeps the full relative parent path so two
+/// series with equal season folder names never merge and seasons never merge.
+fn batch_file_parent(file: &OrganizerBatchFile, name: &str) -> Option<(String, String, Option<String>)> {
     let raw = if !file.relative_path.trim().is_empty() {
         file.relative_path.trim()
     } else {
@@ -1846,6 +1888,7 @@ fn batch_file_parent(file: &OrganizerBatchFile, name: &str) -> Option<(String, S
         return None;
     }
     let display = parents[parents.len() - 1].to_string();
+    let title = batch_folder_title(&parents);
     let relative_key = parents.join("/").replace('\\', "/").to_lowercase();
     let root_key = file.root.trim().replace('\\', "/").to_lowercase();
     let key = if root_key.is_empty() {
@@ -1853,7 +1896,7 @@ fn batch_file_parent(file: &OrganizerBatchFile, name: &str) -> Option<(String, S
     } else {
         format!("{root_key}::{relative_key}")
     };
-    Some((key, display))
+    Some((key, display, title))
 }
 
 async fn identify_batch_with_pool(
@@ -1872,7 +1915,7 @@ async fn identify_batch_with_pool(
     let mut folder_titles: HashMap<String, Option<String>> = HashMap::new();
     for file in files {
         let name = batch_file_name(file);
-        let Some((key, display)) = batch_file_parent(file, &name) else {
+        let Some((key, _display, title)) = batch_file_parent(file, &name) else {
             continue;
         };
         let size_bytes = std::fs::metadata(&file.path)
@@ -1882,14 +1925,7 @@ async fn identify_batch_with_pool(
             .entry(key.clone())
             .or_default()
             .push(series::LegacyFileInput { name, size_bytes });
-        folder_titles.entry(key).or_insert_with(|| {
-            if super::video_role::is_irrelevant_folder_name(&display) {
-                return None;
-            }
-            let parsed_folder = normalize::parse_folder_name(&display);
-            let (clean_title, _) = series::split_jalali_year(&parsed_folder.title);
-            series::folder_title_candidate(&clean_title).map(str::to_string)
-        });
+        folder_titles.entry(key).or_insert(title);
     }
     let mut folder_groups: HashMap<String, series::LegacyFolderGroup> = HashMap::new();
     for (key, inputs) in folder_inputs {
@@ -1900,7 +1936,7 @@ async fn identify_batch_with_pool(
     for file in files {
         let name = batch_file_name(file);
         let group = batch_file_parent(file, &name)
-            .and_then(|(key, _)| folder_groups.get(&key));
+            .and_then(|(key, _display, _title)| folder_groups.get(&key));
         let request = IdentifyMediaRequest {
             raw_name: Some(name.clone()),
             path: Some(file.path.clone()),
@@ -4261,6 +4297,99 @@ mod tests {
             let group = result.folder_group.as_ref().expect("folder group");
             assert_eq!(group.video_count, 1, "same-name folders must not merge");
             assert_eq!(group.folder_title.as_deref(), Some("Old Series"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nested_parent_folder_title_season_and_year_are_separated() {
+        // Series title and year live in the grandparent folder, the season in
+        // the immediate parent folder; the episode comes from the file name.
+        let ctx = build_folder_context(
+            &request_for("Sevdigim-Sensin-2026/Season 01/Sevdigim.Sensin.S01E04.mkv"),
+            "Sevdigim.Sensin.S01E04.mkv",
+        );
+        assert_eq!(ctx.title.as_deref(), Some("Sevdigim Sensin"));
+        assert_eq!(ctx.year, Some(2026));
+        assert_eq!(ctx.season, Some(1));
+
+        let cases = [
+            ("Dark/Season 01/Dark.S01E01.mkv", Some("Dark"), Some(1)),
+            ("Dark.S01/Dark.S01E01.mkv", Some("Dark"), Some(1)),
+            ("Breaking Bad/Season 02/Breaking.Bad.S02E01.mkv", Some("Breaking Bad"), Some(2)),
+            ("Turkish/Sevdigim Sensin/Season 01/episode1.mkv", Some("Sevdigim Sensin"), Some(1)),
+            ("Series/Dark/Season 01/01.mkv", Some("Dark"), Some(1)),
+            ("Series/Season 01/01.mkv", None, Some(1)),
+            ("Folder/Season 01/01.mp4", None, Some(1)),
+        ];
+        for (relative, expected_title, expected_season) in cases {
+            let file_name = relative.rsplit('/').next().unwrap_or(relative);
+            let ctx = build_folder_context(&request_for(relative), file_name);
+            assert_eq!(ctx.title.as_deref(), expected_title, "title for {relative}");
+            assert_eq!(ctx.season, expected_season, "season for {relative}");
+        }
+        // Files directly inside the series folder still work without a season.
+        let flat = build_folder_context(&request_for("Dark/episode1.mkv"), "episode1.mkv");
+        assert_eq!(flat.title.as_deref(), Some("Dark"));
+        assert_eq!(flat.season, None);
+    }
+
+    #[tokio::test]
+    async fn nested_series_batch_uses_parent_title_and_keeps_seasons_apart() {
+        let (dir, pool) = series_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let files = [
+            "Sevdigim-Sensin-2026/Season 01/Sevdigim.Sensin.S01E04.mkv",
+            "Sevdigim-Sensin-2026/Season 01/Sevdigim.Sensin.S01E05.mkv",
+            "Sevdigim-Sensin-2026/Season 01/Sevdigim.Sensin.S01E06.mkv",
+        ]
+        .map(batch_file);
+        let batch = identify_batch_at(&db_path, &dir, &files).await;
+        assert_eq!(batch.items.len(), 3);
+        for item in &batch.items {
+            let result = item.result.as_ref().expect("result");
+            let group = result.folder_group.as_ref().expect("legacy folder group");
+            assert_eq!(group.folder_title.as_deref(), Some("Sevdigim Sensin (2026)"));
+            assert_eq!(group.video_count, 3);
+            assert_eq!(group.pattern, "explicit");
+            assert!(group.series_likely);
+            assert_eq!(result.parsed_title, "Sevdigim Sensin");
+            assert_eq!(result.parsed_season, Some(1));
+            assert_eq!(result.parsed_year, Some(2026), "folder year kept as evidence");
+        }
+
+        // Two different series with equal season folder names stay separate.
+        let separate = [
+            "A/Show/Season 01/Show.S01E01.mkv",
+            "B/Show/Season 01/Show.S01E01.mkv",
+        ]
+        .map(batch_file);
+        let split = identify_batch_at(&db_path, &dir, &separate).await;
+        assert_eq!(split.items.len(), 2);
+        for item in &split.items {
+            let result = item.result.as_ref().expect("result");
+            let group = result.folder_group.as_ref().expect("legacy folder group");
+            assert_eq!(group.video_count, 1, "same season names in two series must not merge");
+            assert_eq!(group.folder_title.as_deref(), Some("Show"));
+        }
+
+        // Generic folders never become the group title; numbered files in a
+        // generic folder are kept for review, not confirmed as a series.
+        let generic = [
+            "Folder/01.mp4",
+            "Folder/02.mp4",
+            "Folder/03.mp4",
+        ]
+        .map(batch_file);
+        let review = identify_batch_at(&db_path, &dir, &generic).await;
+        for item in &review.items {
+            let result = item.result.as_ref().expect("result");
+            let group = result.folder_group.as_ref().expect("legacy folder group");
+            assert_eq!(group.folder_title, None);
+            assert_eq!(group.pattern, "numbered");
+            assert!(!group.series_likely, "bare numbers without identity need review");
+            assert!(group.proposed_episodes.iter().all(|value| value.is_none()));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

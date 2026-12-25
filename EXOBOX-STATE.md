@@ -14,3 +14,10 @@
 - NOT VERIFIED: GUI ویندوز، کلیک واقعی کنترل‌ها/درخت، اسکن آرشیو/هارد/کاتالوگ واقعی، نصب build 28.
 - `.vibe-changes/` وجود ندارد/BLOCKED؛ مستندات ریشه (`EXOBOX-HANDOFF.md`، `EXOBOX-STATE.md`، `EXOBOX-NEXT.md`، `EXOBOX-LOG.md`) ساخته شدند.
 - قواعد حفظ‌شده: TransferEngine، mover، Trash، DB/Migration، main و آرشیو واقعی تغییر نکردند؛ هیچ انتقال واقعی انجام نشد.
+
+## به‌روزرسانی ۲۰۲۶-۱۲-۲۵ — رفع باگ‌های Organizer (نام سریال/فصل/شماره‌دار)
+- گزارش کامل: `EXOBOX-ORGANIZER-DEBUG-HANDOFF.md`
+- رفع: عنوان گروه از والد بالاتر (نه `Season 01`) در `batch_folder_title` (Rust) و `resolveTitleFolder` (TS)؛ سال میلادی والد به‌عنوان شاهد در `parsed_year`؛ رد پوشه‌های عمومی/فنی/فصل؛ کلید گروه Root-aware بدون تغییر.
+- رفع: `analyze_legacy_folder` دیگر صرفاً با شماره فایل سریال قطعی اعلام نمی‌کند؛ بدون هویت پوشه معتبر (و با `large_file_hint` بزرگ) نیازمند بررسی است؛ TS هم‌راستا شد و الگوی `explicit` تشخیص داده می‌شود.
+- تست‌ها: tsc=0، build:web=0، path=17، architecture=10، Stage B identification=8، Stage B organizer=9، regression جدید=7، Rust standalone series=12، rustfmt parse=0، diff-check=0.
+- CI ویندوز کامیت جدید: بعد از push ثبت می‌شود (build 28 قبلی این اصلاحات را ندارد).

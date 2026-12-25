@@ -12,3 +12,10 @@
 8. CI ویندوز: run #28 روی `22b6499` — completed / success؛ Stage B identification/UI، Core Rust tests، Main Tauri Rust check، TransferEngine tests و build/انتشار موفق. Release build 28 با Commit `22b6499` و NSIS SHA-256 `8eeedede48824640b9e0506b619bc3bfe98e66c0deb4f1dd48f3339c0637c6b8` منتشر شد.
 9. ثبت مستندات: به‌روزرسانی `EXOBOX-STAGE-B-IDENTIFICATION-REPORT.md` و `EXOBOX-MASTER-ROADMAP.md`؛ ساخت `EXOBOX-HANDOFF.md`، `EXOBOX-STATE.md`، `EXOBOX-NEXT.md`، `EXOBOX-LOG.md`؛ `.vibe-changes/` BLOCKED/موجود نیست.
 10. توقف طبق مأموریت: GUI ویندوز/آرشیو/هارد واقعی NOT VERIFIED؛ هیچ Stage C/Storage/انتقال/Artwork شروع نشد.
+
+## ۲۰۲۶-۱۲-۲۵ — Organizer debugging (باگ عنوان والد و شماره‌دار)
+1. ممیزی Phase 1: `batch_file_parent` در Rust و `parentFolderOfEntry` در TS فقط آخرین والد (`Season 01`) را برمی‌گرداندند؛ سال والد در `parsed_year` استفاده نمی‌شد؛ `analyze_legacy_folder` هر گروه شماره‌دار را سریال قطعی می‌گرفت و `large_file_hint` بی‌اثر بود؛ `folder_title_candidate` پوشه‌های عمومی مانند `Series`/`Folder` را رد نمی‌کرد.
+2. اصلاح Backend: `batch_folder_title` (حداکثر ۴ والد، رد فصل/فنی/عمومی)، عنوان `Title (Year)` در گروه، سال والد در `parsed_year`، `is_generic_title` با عدد انتهایی، `analyze_legacy_folder` نیازمند هویت پوشه برای شماره‌دارها.
+3. اصلاح Frontend: `resolveTitleFolder` در `model.ts` هم‌راستا با Rust؛ `originalFolderName` از پوشه صاحب عنوان؛ `seriesLikely` و الگوی `explicit` هم‌راستا؛ کلید Root-aware تغییر نکرد.
+4. تست‌ها: `scripts/organizer-debug-regression-test.ts` جدید ۷ پاس؛ Rust `series.rs` ۱۲ پاس؛ همه تست‌های قبلی TS (path 17، architecture 10، Stage B ID 8، Stage B UI 9) و tsc/build:web/diff-check پاس. `cargo check` محلی به‌دلیل offline نبودن crate `base64` ممکن نشد.
+5. CI ویندوز کامیت جدید: بعد از push بررسی و ثبت می‌شود. گزارش کامل: `EXOBOX-ORGANIZER-DEBUG-HANDOFF.md`.

@@ -96,8 +96,9 @@ pub fn is_technical_folder_name(name: &str) -> bool {
 }
 
 /// A folder-derived title must carry at least one letter and must not be a
-/// technical quality/codec folder. Numeric-only folder names such as `01` are
-/// never accepted as series title evidence.
+/// technical quality/codec folder or a generic folder name such as `Series`,
+/// `Folder` or `New folder`. Numeric-only folder names such as `01` are never
+/// accepted as series title evidence.
 pub fn folder_title_candidate(title: &str) -> Option<&str> {
     let trimmed = title.trim();
     if trimmed.is_empty() {
@@ -106,28 +107,37 @@ pub fn folder_title_candidate(title: &str) -> Option<&str> {
     let has_letter = trimmed
         .chars()
         .any(|ch| ch.is_alphabetic() && !ch.is_ascii_digit());
-    if !has_letter || is_technical_folder_name(trimmed) {
+    if !has_letter || is_technical_folder_name(trimmed) || is_generic_title(trimmed) {
         return None;
     }
     Some(trimmed)
 }
 
-/// Generic file names such as `episode.mkv` or `video.mp4` carry no title, so
-/// the parent folder title is used instead.
+/// Generic file/folder names such as `episode.mkv`, `episode1.mkv`,
+/// `video.mp4`, `Folder`, `Series` or `Collection` carry no title identity, so
+/// the parent folder title is used instead. Trailing digits are ignored during
+/// the check (`episode1` is still generic).
 pub fn is_generic_title(title: &str) -> bool {
-    let tokens: Vec<String> = title
+    let normalized = latin_digits(title).to_lowercase();
+    let tokens: Vec<String> = normalized
         .split(|ch: char| !ch.is_alphanumeric())
         .filter(|token| !token.is_empty())
-        .map(str::to_lowercase)
+        .map(str::to_string)
         .collect();
     if tokens.is_empty() {
         return true;
     }
     const GENERIC: &[&str] = &[
         "episode", "ep", "video", "movie", "film", "clip", "part", "sample", "unknown",
-        "vid", "file", "قسمت", "فیلم", "ویدیو", "قسمت", "پارت",
+        "vid", "file", "folder", "folders", "collection", "collections", "series", "serial",
+        "tv", "tvshow", "tvshows", "download", "downloads", "misc", "other", "media", "temp",
+        "temporary", "stuff", "new", "قسمت", "فیلم", "ویدیو", "پارت", "پوشه", "مجموعه",
+        "سریال", "دانلود", "جدید",
     ];
-    tokens.iter().all(|token| GENERIC.contains(&token.as_str()))
+    tokens.iter().all(|token| {
+        let stem = token.trim_end_matches(|ch: char| ch.is_ascii_digit());
+        stem.is_empty() || GENERIC.contains(&stem)
+    })
 }
 
 /// Missing numbers in a legacy numbered sequence (for example 1,2,4,5 -> [3]).
@@ -486,10 +496,28 @@ pub fn analyze_legacy_folder(
             "چند فایل با نشانه صریح فصل/قسمت در یک پوشه یافت شد.".to_string(),
         )
     } else if pattern == "numbered" {
-        (
-            true,
-            "چند فایل شماره‌دار با نام‌گذاری هم‌خانواده در یک پوشه یافت شد؛ فصل نامشخص است.".to_string(),
-        )
+        // A bare file number alone is not series evidence. A folder identity
+        // (valid, non-generic title) is required; large files without a title
+        // are more likely standalone movies/clips and need manual review.
+        let identity = title.as_deref().filter(|value| !is_generic_title(value));
+        if let Some(identity) = identity {
+            (
+                true,
+                format!(
+                    "چند فایل شماره‌دار در پوشه «{identity}» یافت شد؛ شماره فایل به‌تنهایی شماره قسمت قطعی نیست و فصل نامشخص است."
+                ),
+            )
+        } else if large_file_hint {
+            (
+                false,
+                "فایل‌های شماره‌دار با حجم بزرگ در پوشه‌ای بدون نام معتبر یافت شد؛ احتمال فیلم یا کلیپ مستقل است و نیاز به بازبینی دارد.".to_string(),
+            )
+        } else {
+            (
+                false,
+                "فایل‌های شماره‌دار بدون نام پوشه معتبر سریال‌بودن را ثابت نمی‌کنند؛ فقط به‌عنوان گروه نامشخص نگه داشته می‌شوند.".to_string(),
+            )
+        }
     } else if pattern == "unnumbered" && has_series_title_hint(title.as_deref()) {
         (
             true,
@@ -627,13 +655,106 @@ mod tests {
         for technical in ["1080p", "720p", "WEB-DL", "BluRay", "x265", "HDR"] {
             assert_eq!(folder_title_candidate(technical), None, "{technical}");
         }
+        for generic in ["Series", "Folder", "New folder", "Collection", "سریال", "پوشه"] {
+            assert_eq!(folder_title_candidate(generic), None, "{generic}");
+        }
+        assert_eq!(folder_title_candidate("Show"), Some("Show"));
         assert_eq!(folder_title_candidate("Series Name 1080p"), Some("Series Name 1080p"));
         assert!(is_generic_title("episode"));
+        assert!(is_generic_title("episode1"));
         assert!(is_generic_title("video"));
+        assert!(is_generic_title("Folder"));
+        assert!(is_generic_title("New folder"));
         assert!(!is_generic_title("Dark"));
+        assert!(!is_generic_title("Show"));
+        assert!(!is_generic_title("سریال قدیمی"));
         assert_eq!(missing_original_numbers(&[Some(1), Some(2), Some(4), Some(5)]), vec![3]);
         assert_eq!(missing_original_numbers(&[Some(1), Some(2)]), Vec::<i64>::new());
         assert_eq!(missing_original_numbers(&[None, None]), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn numbered_files_alone_are_not_certain_series_evidence() {
+        // Scenario A: bare numbers in a generic folder are not a certain series.
+        let generic = analyze_legacy_folder(
+            Some("Folder"),
+            &[
+                legacy_file("01.mp4", 200_000_000),
+                legacy_file("02.mp4", 210_000_000),
+                legacy_file("03.mp4", 205_000_000),
+            ],
+        );
+        assert_eq!(generic.pattern, "numbered");
+        assert_eq!(generic.folder_title, None);
+        assert!(!generic.series_likely, "generic folder + bare numbers needs review");
+        assert!(generic.proposed_episodes.iter().all(|value| value.is_none()));
+        assert_eq!(generic.season, None);
+
+        // Scenario B: explicit S01E01 markers are real series evidence.
+        let explicit = analyze_legacy_folder(
+            Some("Folder"),
+            &[
+                legacy_file("Show.S01E01.mkv", 300_000_000),
+                legacy_file("Show.S01E02.mkv", 300_000_000),
+                legacy_file("Show.S01E03.mkv", 300_000_000),
+            ],
+        );
+        assert_eq!(explicit.pattern, "explicit");
+        assert!(explicit.series_likely);
+        assert_eq!(explicit.season, None, "legacy group never invents a season");
+
+        // Scenario C: numbered files in a named folder are a possible series
+        // group, but the numbers are still not certain episode numbers.
+        let named = analyze_legacy_folder(
+            Some("Show"),
+            &[
+                legacy_file("1.mp4", 300_000_000),
+                legacy_file("2.mp4", 300_000_000),
+                legacy_file("3.mp4", 300_000_000),
+            ],
+        );
+        assert_eq!(named.folder_title.as_deref(), Some("Show"));
+        assert!(named.series_likely);
+        assert!(named.proposed_episodes.iter().all(|value| value.is_none()));
+        assert_eq!(named.original_numbers, vec![Some(1), Some(2), Some(3)]);
+
+        // Scenario D: mixed formats stay one group.
+        let mixed = analyze_legacy_folder(
+            Some("Show"),
+            &[
+                legacy_file("01.mp4", 1),
+                legacy_file("02.mkv", 1),
+                legacy_file("03.avi", 1),
+            ],
+        );
+        assert_eq!(mixed.video_count, 3);
+        assert_eq!(mixed.extensions, vec!["avi", "mkv", "mp4"]);
+        assert!(mixed.mixed_extensions);
+
+        // Scenario E: unrelated files are not a certain series.
+        let unrelated = analyze_legacy_folder(
+            Some("Collection"),
+            &[
+                legacy_file("01.mp4", 1),
+                legacy_file("02.mkv", 1),
+                legacy_file("Trailer.avi", 1),
+            ],
+        );
+        assert_eq!(unrelated.folder_title, None);
+        assert_eq!(unrelated.pattern, "mixed");
+        assert!(!unrelated.series_likely);
+
+        // Large files without a folder identity are movies/clips until reviewed.
+        let large = analyze_legacy_folder(
+            Some("Folder"),
+            &[
+                legacy_file("01.mp4", 900_000_000),
+                legacy_file("02.mp4", 1_000_000_000),
+            ],
+        );
+        assert!(large.large_file_hint);
+        assert!(!large.series_likely);
+        assert!(large.reason.contains("بازبینی"), "{}", large.reason);
     }
 
     #[test]
