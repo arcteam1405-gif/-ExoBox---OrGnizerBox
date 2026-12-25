@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::models::*;
 use crate::state::{db_error, AppState};
+use super::organizer::identity;
 use super::organizer::series;
 
 fn s(row: &SqliteRow, name: &str) -> String {
@@ -82,6 +83,31 @@ fn clean_path_text(value: Option<&str>) -> Option<String> {
         .map(|text| text.trim_end_matches(['\\', '/']).replace('\\', "/").to_lowercase())
 }
 
+fn series_identity_of(item: &MediaItem) -> Option<String> {
+    let fallback = item
+        .original_title
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(item.title.as_str());
+    identity::series_identity_key(item.series_id.as_deref(), Some(fallback), item.year)
+}
+
+fn file_identity_of(item: &MediaItem) -> String {
+    identity::file_identity_key(
+        item.source_path.as_deref(),
+        item.media_files
+            .as_ref()
+            .and_then(|meta| meta.primary_file_path.as_deref()),
+        item.media_files
+            .as_ref()
+            .and_then(|meta| meta.primary_file_name.as_deref()),
+        None,
+        Some(item.id.as_str()),
+    )
+    .unwrap_or_default()
+}
+
 fn identity_matches(left: &MediaItem, right: &MediaItem) -> bool {
     let left_source = clean_path_text(left.source_path.as_deref());
     let right_source = clean_path_text(right.source_path.as_deref());
@@ -111,25 +137,69 @@ fn identity_matches(left: &MediaItem, right: &MediaItem) -> bool {
             return false;
         }
     }
+    // Stage C: the physical file name is file evidence too. Two distinct
+    // files with the same title/year keep their own records.
+    let left_name = left
+        .media_files
+        .as_ref()
+        .and_then(|meta| meta.primary_file_name.as_deref())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_lowercase);
+    let right_name = right
+        .media_files
+        .as_ref()
+        .and_then(|meta| meta.primary_file_name.as_deref())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_lowercase);
+    if let (Some(a), Some(b)) = (left_name.as_deref(), right_name.as_deref()) {
+        if a != b {
+            return false;
+        }
+    }
 
-    // Series episodes and versions must keep their own identity: same series
-    // with a different season/episode is a different record. Legacy whole-series
-    // rows have no episode identity and keep the previous behaviour.
+    // Series → Season → Episode → File identity. A different series, season or
+    // episode is never merged because of a shared title or year. Unnumbered
+    // files and extras keep a per-file episode key.
     if is_series_like(left) && is_series_like(right) {
-        let left_series = left.series_id.as_deref().map(str::trim).filter(|v| !v.is_empty());
-        let right_series = right.series_id.as_deref().map(str::trim).filter(|v| !v.is_empty());
-        if let (Some(a), Some(b)) = (left_series, right_series) {
-            if !a.eq_ignore_ascii_case(b) {
+        let left_series = series_identity_of(left);
+        let right_series = series_identity_of(right);
+        if let (Some(a), Some(b)) = (left_series.as_deref(), right_series.as_deref()) {
+            if a != b {
                 return false;
             }
         }
-        let left_has_episode = left.season_number.is_some() || left.episode_number.is_some();
-        let right_has_episode = right.season_number.is_some() || right.episode_number.is_some();
-        if (left_has_episode || right_has_episode)
-            && (left.season_number != right.season_number
-                || left.episode_number != right.episode_number)
-        {
-            return false;
+        let left_role = left.media_role.as_deref().map(str::trim).unwrap_or_default();
+        let right_role = right
+            .media_role
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+        let left_has_episode = left_role == "episode"
+            || left.season_number.is_some()
+            || left.episode_number.is_some();
+        let right_has_episode = right_role == "episode"
+            || right.season_number.is_some()
+            || right.episode_number.is_some();
+        if left_has_episode && right_has_episode {
+            let left_episode = identity::episode_identity_key(
+                left_series.as_deref().unwrap_or("unknown"),
+                left.season_number,
+                left.episode_number,
+                Some(left_role),
+                &file_identity_of(left),
+            );
+            let right_episode = identity::episode_identity_key(
+                right_series.as_deref().unwrap_or("unknown"),
+                right.season_number,
+                right.episode_number,
+                Some(right_role),
+                &file_identity_of(right),
+            );
+            if left_episode != right_episode {
+                return false;
+            }
         }
     }
 
@@ -225,6 +295,22 @@ fn merge_media(base: &MediaItem, incoming: &MediaItem) -> MediaItem {
     );
     if merged.tmdb_id.is_none() {
         merged.tmdb_id = base.tmdb_id;
+    }
+    // Stage C: an incomplete payload never erases stored series identity.
+    if blank(merged.series_id.as_deref()) {
+        merged.series_id = base.series_id.clone();
+    }
+    if merged.season_number.is_none() {
+        merged.season_number = base.season_number;
+    }
+    if merged.episode_number.is_none() {
+        merged.episode_number = base.episode_number;
+    }
+    if blank(merged.episode_title.as_deref()) {
+        merged.episode_title = base.episode_title.clone();
+    }
+    if blank(merged.media_role.as_deref()) {
+        merged.media_role = base.media_role.clone();
     }
 
     merged.target_folder_path = keep_path(
@@ -536,6 +622,12 @@ struct StoredPaths {
     age_rating: Option<String>,
     is_kids: bool,
     needs_review: bool,
+    /// Stage C: stored series identity survives an incomplete payload.
+    series_id: Option<String>,
+    season_number: Option<i64>,
+    episode_number: Option<i64>,
+    episode_title: Option<String>,
+    media_role: Option<String>,
     seasons: HashMap<i64, Option<String>>,
 }
 
@@ -575,7 +667,8 @@ async fn load_stored_paths(
     let mut map: HashMap<String, StoredPaths> = HashMap::new();
     let rows = sqlx::query(
         "SELECT id, organization_status, target_folder_path, primary_file_path, poster_path,
-                trailer_path, metadata_path, age_rating, is_kids, needs_review
+                trailer_path, metadata_path, age_rating, is_kids, needs_review,
+                series_id, season_number, episode_number, episode_title, media_role
          FROM media_items",
     )
     .fetch_all(pool)
@@ -594,6 +687,11 @@ async fn load_stored_paths(
                 age_rating: os(row, "age_rating"),
                 is_kids: i(row, "is_kids") != 0,
                 needs_review: i(row, "needs_review") != 0,
+                series_id: os(row, "series_id"),
+                season_number: oi(row, "season_number"),
+                episode_number: oi(row, "episode_number"),
+                episode_title: os(row, "episode_title"),
+                media_role: os(row, "media_role"),
                 seasons: HashMap::new(),
             },
         );
@@ -770,6 +868,63 @@ async fn insert_item(
     } else {
         item.needs_review || stored_needs_review
     };
+    // Stage C: a partial payload without series identity or media role keeps
+    // the stored series identity. A payload with an explicit role is applied
+    // as-is, so real edits and manual clears still work.
+    let incoming_identity_missing = item
+        .series_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .is_none()
+        && item
+            .media_role
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .is_none();
+    let effective_series_id = match item
+        .series_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => Some(value.to_string()),
+        None if incoming_identity_missing => stored.and_then(|value| value.series_id.clone()),
+        None => None,
+    };
+    let effective_season_number = if incoming_identity_missing {
+        item.season_number
+            .or_else(|| stored.and_then(|value| value.season_number))
+    } else {
+        item.season_number
+    };
+    let effective_episode_number = if incoming_identity_missing {
+        item.episode_number
+            .or_else(|| stored.and_then(|value| value.episode_number))
+    } else {
+        item.episode_number
+    };
+    let effective_episode_title = match item
+        .episode_title
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => Some(value.to_string()),
+        None if incoming_identity_missing => stored.and_then(|value| value.episode_title.clone()),
+        None => None,
+    };
+    let effective_media_role = match item
+        .media_role
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => Some(value.to_string()),
+        None if incoming_identity_missing => stored.and_then(|value| value.media_role.clone()),
+        None => None,
+    };
 
     sqlx::query(
         "INSERT INTO media_items (
@@ -859,11 +1014,11 @@ async fn insert_item(
     .bind(poster_path.as_deref())
     .bind(trailer_path.as_deref())
     .bind(metadata_path.as_deref())
-    .bind(item.series_id.as_deref())
-    .bind(item.season_number)
-    .bind(item.episode_number)
-    .bind(item.episode_title.as_deref())
-    .bind(item.media_role.as_deref())
+    .bind(effective_series_id.as_deref())
+    .bind(effective_season_number)
+    .bind(effective_episode_number)
+    .bind(effective_episode_title.as_deref())
+    .bind(effective_media_role.as_deref())
     .bind(item.notes.as_deref())
     .bind(item.created_at)
     .execute(&mut **tx)

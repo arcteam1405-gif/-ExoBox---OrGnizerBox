@@ -710,7 +710,52 @@ export function seriesIdentityOf(item: MediaItem): string {
   const explicit = item.seriesId?.trim();
   if (explicit) return explicit;
   const title = (item.originalTitle || item.title || '').trim().toLowerCase();
-  return `title:${title}`;
+  // The year keeps two different shows with the same title apart when the
+  // catalog id is missing; it is never used to merge two records.
+  return `title:${title}|${item.year ?? ''}`;
+}
+
+/**
+ * Identity keys for one physical file record.
+ *
+ * Series → Season → Episode → Physical file are independent layers:
+ * - `seriesKey` comes from the catalog id (or title + year fallback).
+ * - `seasonKey` is series + season; unknown is explicit, never Season 01.
+ * - `episodeKey` is shared only by real versions of one numbered episode.
+ *   Files without an episode number or extras keep a per-file episode key,
+ *   so they never collapse into one episode or one version group.
+ * - `fileKey` is unique for each physical source path.
+ */
+export interface MediaIdentityKeys {
+  seriesKey: string | null;
+  seasonKey: string | null;
+  episodeKey: string;
+  fileKey: string;
+}
+
+export function fileIdentityOfItem(item: MediaItem): string {
+  const path =
+    item.sourcePath ||
+    item.mediaFiles?.primaryFilePath ||
+    item.mediaFiles?.sourcePathHint ||
+    item.id;
+  return hashPath(normalizePath(path));
+}
+
+export function mediaIdentityKeys(item: MediaItem): MediaIdentityKeys {
+  const fileKey = fileIdentityOfItem(item);
+  if (!isSeriesMediaItem(item)) {
+    return { seriesKey: null, seasonKey: null, episodeKey: `file:${fileKey}`, fileKey };
+  }
+  const seriesKey = seriesIdentityOf(item);
+  const seasonKey = `${seriesKey}|season:${item.seasonNumber ?? 'unknown'}`;
+  const role = (item.mediaRole || '').trim();
+  const episode = item.episodeNumber ?? null;
+  const numbered = role === 'episode' && episode !== null && episode > 0;
+  const episodeKey = numbered
+    ? `${seasonKey}|episode:${episode}`
+    : `${seasonKey}|file:${fileKey}`;
+  return { seriesKey, seasonKey, episodeKey, fileKey };
 }
 
 export function isSeriesMediaItem(item: MediaItem): boolean {
@@ -761,11 +806,10 @@ export function aggregateSeries(items: MediaItem[]): SeriesTree[] {
       tree.seasons.push(seasonNode);
     }
     // Known episode numbers group versions of the same episode together.
-    // Unknown episode numbers stay separate files instead of a fake episode.
-    const episodeKey =
-      episode === null
-        ? `${seriesId}|${seasonKey}|unknown:${item.id}`
-        : `${seriesId}|${seasonKey}|episode:${episode}`;
+    // Unknown episode numbers and extras keep a per-file key and never form
+    // a fake episode or a shared version group.
+    const identity = mediaIdentityKeys(item);
+    const episodeKey = identity.episodeKey;
     let episodeNode = seasonNode.episodes.find((node) => node.key === episodeKey);
     if (!episodeNode) {
       episodeNode = { key: episodeKey, seriesId, season, episode, files: [] };
@@ -1491,14 +1535,13 @@ export function analyzeVersions(entries: Entry[]): {
       entry.file.relativePath || entry.file.path,
       entry.decision
     );
-    // Episode identity is series + season + episode. Series files with an
-    // unknown episode number must not collapse into one "unknown" episode;
-    // each keeps its own group. Extra/trailer files never join an episode group.
-    const isSeries = entry.chosen.kind === 'series';
-    let key = `${entry.chosen.id}|${tech.season ?? ''}|${tech.episode ?? ''}|${tech.mediaRole}`;
-    if (tech.mediaRole !== 'episode' || (isSeries && tech.episode === null)) {
-      key = `${key}|file:${hashPath(entry.file.path)}`;
-    }
+    // Episode identity is shared with the series tree (mediaIdentityKeys):
+    // real versions of one numbered episode collapse into one group; unknown
+    // episode numbers, extras and trailers keep their own per-file group.
+    const identityItem = buildMediaItem(entry, null, 0);
+    const key = identityItem
+      ? mediaIdentityKeys(identityItem).episodeKey
+      : `${entry.chosen.id}|${tech.season ?? ''}|${tech.episode ?? ''}|${tech.mediaRole}|file:${hashPath(entry.file.path)}`;
     let group = map.get(key);
     if (!group) {
       group = {

@@ -13,6 +13,7 @@
 //!
 //! Weak or ambiguous evidence returns `needs_review`; nothing is saved here.
 
+pub mod identity;
 mod normalize;
 mod ranking;
 pub mod series;
@@ -3999,6 +4000,240 @@ mod tests {
         let library = crate::commands::media::fetch_library(&pool).await.unwrap();
         assert_eq!(library.len(), 2, "two different files must stay two records");
         first.id = "org-movie-a".to_string();
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn stage_c_media_item(
+        id: &str,
+        media_type: crate::models::MediaType,
+        title: &str,
+    ) -> crate::models::MediaItem {
+        use crate::models::MediaItem;
+        MediaItem {
+            id: id.to_string(),
+            media_type,
+            title: title.to_string(),
+            original_title: Some(title.to_string()),
+            year: Some(2026),
+            created_at: 1,
+            ..Default::default()
+        }
+    }
+
+    async fn stage_c_pool() -> (std::path::PathBuf, sqlx::SqlitePool) {
+        let dir = std::env::temp_dir()
+            .join(format!("exo-stage-c-identity-{}", uuid::Uuid::new_v4()));
+        let pool = crate::db::init(&dir).await.unwrap();
+        (dir, pool)
+    }
+
+    #[tokio::test]
+    async fn stage_c_incomplete_upsert_preserves_series_identity() {
+        use crate::models::MediaType;
+        let (dir, pool) = stage_c_pool().await;
+        let mut item = series_db_item(
+            "org-stage-c-ep1",
+            "01.mkv",
+            1,
+            4,
+            vec![season_row(1, "01.mkv")],
+        );
+        item.episode_title = Some("قسمت چهارم".to_string());
+        let stored = crate::commands::media::upsert_item(&pool, &item)
+            .await
+            .unwrap();
+        assert_eq!(stored, "org-stage-c-ep1");
+
+        // Partial payload without series identity or media role: stored
+        // episode/series identity and season files must survive.
+        let mut partial = stage_c_media_item("org-stage-c-ep1", MediaType::Series, "تاریک");
+        partial.seasons = Vec::new();
+        crate::commands::media::upsert_item(&pool, &partial)
+            .await
+            .unwrap();
+        let reloaded = crate::commands::media::load_item(&pool, "org-stage-c-ep1")
+            .await
+            .unwrap();
+        assert_eq!(reloaded.series_id.as_deref(), Some("t-dark"));
+        assert_eq!(reloaded.season_number, Some(1));
+        assert_eq!(reloaded.episode_number, Some(4));
+        assert_eq!(reloaded.media_role.as_deref(), Some("episode"));
+        assert_eq!(reloaded.episode_title.as_deref(), Some("قسمت چهارم"));
+        assert_eq!(reloaded.seasons.len(), 1);
+        assert_eq!(
+            reloaded.seasons[0].episode_files,
+            Some(vec!["01.mkv".to_string()])
+        );
+
+        // A payload with an explicit role is applied as-is, so manual edits
+        // still work and are not frozen by the preserved value.
+        let mut edited = reloaded.clone();
+        edited.media_role = Some("episode".to_string());
+        edited.episode_number = Some(9);
+        crate::commands::media::upsert_item(&pool, &edited)
+            .await
+            .unwrap();
+        let after_edit = crate::commands::media::load_item(&pool, "org-stage-c-ep1")
+            .await
+            .unwrap();
+        assert_eq!(after_edit.episode_number, Some(9));
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn stage_c_same_title_files_and_unknown_episodes_stay_separate() {
+        use crate::models::{MediaFileMeta, MediaType};
+        let (dir, pool) = stage_c_pool().await;
+
+        let mut first_movie = stage_c_media_item("org-stage-c-movie-a", MediaType::Movie, "Verity");
+        first_movie.media_files = Some(MediaFileMeta {
+            primary_file_name: Some("Verity.1080p.mkv".to_string()),
+            total_size_bytes: Some(1000),
+            ..Default::default()
+        });
+        let mut second_movie = stage_c_media_item("org-stage-c-movie-b", MediaType::Movie, "Verity");
+        second_movie.media_files = Some(MediaFileMeta {
+            primary_file_name: Some("Verity.720p.mkv".to_string()),
+            total_size_bytes: Some(1000),
+            ..Default::default()
+        });
+        assert_eq!(
+            crate::commands::media::upsert_item(&pool, &first_movie)
+                .await
+                .unwrap(),
+            "org-stage-c-movie-a"
+        );
+        assert_eq!(
+            crate::commands::media::upsert_item(&pool, &second_movie)
+                .await
+                .unwrap(),
+            "org-stage-c-movie-b",
+            "different file names must not merge by title/year"
+        );
+
+        let mut first_unknown = stage_c_media_item("org-stage-c-unk-a", MediaType::Series, "تاریک");
+        first_unknown.series_id = Some("t-dark".to_string());
+        first_unknown.season_number = Some(1);
+        first_unknown.episode_number = None;
+        first_unknown.media_role = Some("episode".to_string());
+        first_unknown.target_folder_path = Some("D:/Archive/Dark/Season 01".to_string());
+        let mut second_unknown = first_unknown.clone();
+        second_unknown.id = "org-stage-c-unk-b".to_string();
+        assert_eq!(
+            crate::commands::media::upsert_item(&pool, &first_unknown)
+                .await
+                .unwrap(),
+            "org-stage-c-unk-a"
+        );
+        assert_eq!(
+            crate::commands::media::upsert_item(&pool, &second_unknown)
+                .await
+                .unwrap(),
+            "org-stage-c-unk-b",
+            "unnumbered files in one season folder stay separate records"
+        );
+
+        let library = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert_eq!(library.len(), 4);
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn stage_c_two_versions_keep_file_identity_and_distinct_episodes_never_merge() {
+        use crate::models::{MediaFileMeta, MediaType};
+        let (dir, pool) = stage_c_pool().await;
+        let source_a = "J:/Archive/Dark/Season 01/Dark.S01E01.1080p.mkv".to_string();
+        let mut version_a = series_db_item(
+            "org-stage-c-ver-a",
+            "Dark.S01E01.1080p.mkv",
+            1,
+            1,
+            vec![season_row(1, "Dark.S01E01.1080p.mkv")],
+        );
+        version_a.source_path = Some(source_a.clone());
+        if let Some(meta) = version_a.media_files.as_mut() {
+            meta.primary_file_name = Some("Dark.S01E01.1080p.mkv".to_string());
+            meta.source_path_hint = Some(source_a);
+        }
+        let source_b = "J:/Archive/Dark/Season 01/Dark.S01E01.720p.mkv".to_string();
+        let mut version_b = version_a.clone();
+        version_b.id = "org-stage-c-ver-b".to_string();
+        version_b.source_path = Some(source_b.clone());
+        if let Some(meta) = version_b.media_files.as_mut() {
+            meta.primary_file_name = Some("Dark.S01E01.720p.mkv".to_string());
+            meta.source_path_hint = Some(source_b);
+        }
+        assert_eq!(
+            crate::commands::media::upsert_item(&pool, &version_a)
+                .await
+                .unwrap(),
+            "org-stage-c-ver-a"
+        );
+        assert_eq!(
+            crate::commands::media::upsert_item(&pool, &version_b)
+                .await
+                .unwrap(),
+            "org-stage-c-ver-b"
+        );
+
+        let source_ep2 = "J:/Archive/Dark/Season 01/Dark.S01E02.1080p.mkv".to_string();
+        let mut other_episode = series_db_item(
+            "org-stage-c-ep2",
+            "Dark.S01E02.1080p.mkv",
+            1,
+            2,
+            vec![season_row(1, "Dark.S01E02.1080p.mkv")],
+        );
+        other_episode.source_path = Some(source_ep2.clone());
+        if let Some(meta) = other_episode.media_files.as_mut() {
+            meta.primary_file_name = Some("Dark.S01E02.1080p.mkv".to_string());
+            meta.source_path_hint = Some(source_ep2);
+        }
+        assert_eq!(
+            crate::commands::media::upsert_item(&pool, &other_episode)
+                .await
+                .unwrap(),
+            "org-stage-c-ep2"
+        );
+
+        // Two different catalog series with the same title/year are separate.
+        let source_other = "J:/Archive/Dark Remake/Season 01/Dark.S01E01.mkv".to_string();
+        let mut other_series = stage_c_media_item("org-stage-c-other-series", MediaType::Series, "تاریک");
+        other_series.series_id = Some("t-dark-remake".to_string());
+        other_series.media_role = Some("episode".to_string());
+        other_series.source_path = Some(source_other.clone());
+        other_series.media_files = Some(MediaFileMeta {
+            primary_file_name: Some("Dark.S01E01.mkv".to_string()),
+            source_path_hint: Some(source_other),
+            ..Default::default()
+        });
+        assert_eq!(
+            crate::commands::media::upsert_item(&pool, &other_series)
+                .await
+                .unwrap(),
+            "org-stage-c-other-series"
+        );
+
+        let library = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert_eq!(library.len(), 4, "two versions, one other episode, one other series");
+        let a = library
+            .iter()
+            .find(|item| item.id == "org-stage-c-ver-a")
+            .unwrap();
+        let b = library
+            .iter()
+            .find(|item| item.id == "org-stage-c-ver-b")
+            .unwrap();
+        assert_eq!(a.series_id.as_deref(), Some("t-dark"));
+        assert_eq!(b.series_id.as_deref(), Some("t-dark"));
+        assert_eq!(a.season_number, Some(1));
+        assert_eq!(b.season_number, Some(1));
+        assert_eq!(a.episode_number, Some(1));
+        assert_eq!(b.episode_number, Some(1));
+        assert_ne!(a.source_path, b.source_path);
         pool.close().await;
         let _ = std::fs::remove_dir_all(&dir);
     }

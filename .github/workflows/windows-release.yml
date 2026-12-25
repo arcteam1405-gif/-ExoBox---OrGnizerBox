@@ -135,6 +135,9 @@ jobs:
       - name: Organizer debugging regression checks
         run: npx tsx scripts/organizer-debug-regression-test.ts
 
+      - name: Organizer Stage C identity checks
+        run: npx tsx scripts/organizer-stage-c-identity-test.ts
+
       - name: Web production build
         run: npm run build:web
 
