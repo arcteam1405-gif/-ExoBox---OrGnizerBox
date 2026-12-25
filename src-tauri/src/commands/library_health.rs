@@ -2624,7 +2624,7 @@ where
                 continue;
             }
             let is_folder = !crate::fsutil::is_video_file(&row.file_name);
-            expanded.push(FileSpec {
+            let preserved = FileSpec {
                 path: row.expected_path.clone(),
                 normalized: row.normalized_path.clone(),
                 file_name: row.file_name.clone(),
@@ -2633,7 +2633,12 @@ where
                 expected_size: row.expected_size_bytes.map(|value| value as u64),
                 season: None,
                 episode: None,
-            });
+            };
+            for extra in expand_specs(vec![preserved]) {
+                if !expanded.iter().any(|spec| spec.normalized == extra.normalized) {
+                    expanded.push(extra);
+                }
+            }
         }
         let existing_by_norm: HashMap<String, StoredHealthFile> = existing
             .into_iter()
