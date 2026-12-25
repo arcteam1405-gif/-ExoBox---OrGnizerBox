@@ -22,6 +22,7 @@ import {
   Puzzle,
   ScanSearch,
   Settings,
+  ShieldCheck,
   Shapes,
   Star,
   Trash2,
@@ -88,6 +89,7 @@ const GROUPS: NavGroup[] = [
       { key: 'library:series', label: 'سریال‌ها', icon: Tv, target: { type: 'library', section: 'series' } },
       { key: 'library:animation', label: 'انیمیشن و مستند', icon: Shapes, target: { type: 'library', section: 'animation' } },
       { key: 'library:favorites', label: 'علاقه‌مندی‌ها', icon: Star, target: { type: 'library', section: 'favorites' } },
+      { key: 'health', label: 'سلامت کتابخانه', icon: ShieldCheck, target: { type: 'workspace', mode: 'health' } },
     ],
   },
   {

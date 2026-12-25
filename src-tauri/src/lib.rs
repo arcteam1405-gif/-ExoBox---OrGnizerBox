@@ -178,6 +178,17 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
     };
     transfer_engine.set_trash_handler(std::sync::Arc::new(trash_handler));
 
+    // Library Health Phase 1: اجرای نیمه‌کاره قبلی را «interrupted» علامت بزن؛
+    // وضعیت تأییدشده رکوردها دست‌نخورده می‌ماند.
+    let health_recovery_pool = pool.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) =
+            commands::library_health::recover_interrupted_runs(&health_recovery_pool).await
+        {
+            eprintln!("[library-health] interrupted run recovery failed: {error}");
+        }
+    });
+
     app.manage(AppState {
         pool,
         app_dir,
@@ -387,6 +398,13 @@ pub fn run() {
             commands::library_scanner::library_scan_status,
             commands::library_scanner::library_scan_history,
             commands::library_scanner::library_scan_files,
+            // Library Health Phase 1: بررسی فقط‌خواندنی سلامت کتابخانه
+            commands::library_health::library_health_start,
+            commands::library_health::library_health_cancel,
+            commands::library_health::library_health_status,
+            commands::library_health::library_health_history,
+            commands::library_health::library_health_records,
+            commands::library_health::library_health_record_detail,
             commands::organizer::organizer_identify_batch,
             commands::organizer::organizer_catalog_search,
             commands::organizer::organizer_catalog_title,

@@ -51,6 +51,11 @@ import type {
   LibraryScanRoot,
   LibraryScanStatus,
   LibraryScanFile,
+  LibraryHealthRecord,
+  LibraryHealthRecordDetail,
+  LibraryHealthRun,
+  LibraryHealthStartRequest,
+  LibraryHealthStatus,
   TrashBulkResult,
   TrashItem,
   OrganizerScanResult,
@@ -1013,6 +1018,87 @@ export function listenLibraryScanProgress(
   handler: (progress: LibraryScanRun) => void
 ): Promise<() => void> {
   return listenDesktopEvent<LibraryScanRun>('library-scan-progress', handler);
+}
+
+// Library Health Phase 1 — read-only verification
+export async function startLibraryHealth(
+  request: LibraryHealthStartRequest
+): Promise<LibraryHealthStatus> {
+  if (!isDesktop()) {
+    throw new Error('بررسی سلامت کتابخانه فقط در نسخه دسکتاپ در دسترس است.');
+  }
+  return invokeCommand<LibraryHealthStatus>('library_health_start', { request });
+}
+
+export async function cancelLibraryHealth(): Promise<boolean> {
+  if (!isDesktop()) return false;
+  return invokeCommand<boolean>('library_health_cancel');
+}
+
+export async function getLibraryHealthStatus(
+  runId?: number | null
+): Promise<LibraryHealthStatus> {
+  if (!isDesktop()) {
+    return {
+      active: false,
+      run: null,
+      summary: {
+        recordsTotal: 0,
+        recordsVerified: 0,
+        recordsWithIssues: 0,
+        filesTotal: 0,
+        healthyFiles: 0,
+        missingFiles: 0,
+        offlineFiles: 0,
+        permissionDeniedFiles: 0,
+        pathChangedFiles: 0,
+        corruptFiles: 0,
+        unknownFiles: 0,
+        pendingFiles: 0,
+        lastVerifiedAt: null,
+      },
+    };
+  }
+  return invokeCommand<LibraryHealthStatus>('library_health_status', {
+    runId: runId ?? null,
+  });
+}
+
+export async function getLibraryHealthHistory(limit?: number): Promise<LibraryHealthRun[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<LibraryHealthRun[]>('library_health_history', {
+    limit: limit ?? null,
+  });
+}
+
+export async function getLibraryHealthRecords(options?: {
+  status?: string;
+  search?: string;
+  limit?: number;
+}): Promise<LibraryHealthRecord[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<LibraryHealthRecord[]>('library_health_records', {
+    status: options?.status ?? null,
+    search: options?.search ?? null,
+    limit: options?.limit ?? null,
+  });
+}
+
+export async function getLibraryHealthRecordDetail(
+  mediaId: string
+): Promise<LibraryHealthRecordDetail> {
+  if (!isDesktop()) {
+    throw new Error('جزئیات سلامت فقط در نسخه دسکتاپ در دسترس است.');
+  }
+  return invokeCommand<LibraryHealthRecordDetail>('library_health_record_detail', {
+    mediaId,
+  });
+}
+
+export function listenLibraryHealthProgress(
+  handler: (progress: LibraryHealthRun) => void
+): Promise<() => void> {
+  return listenDesktopEvent<LibraryHealthRun>('library-health-progress', handler);
 }
 
 // Internal Trash / Recovery

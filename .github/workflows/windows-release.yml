@@ -138,6 +138,9 @@ jobs:
       - name: Organizer Stage C identity checks
         run: npx tsx scripts/organizer-stage-c-identity-test.ts
 
+      - name: Library Health Phase 1 UI checks
+        run: npx tsx scripts/library-health-ui-test.ts
+
       - name: Web production build
         run: npm run build:web
 
@@ -169,10 +172,10 @@ jobs:
             throw "cargo check failed with exit code $code"
           }
 
-      - name: Core Rust tests (organizer, scanner, video_role, trash, mover)
+      - name: Core Rust tests (organizer, scanner, health, identity, data, video_role, trash, mover)
         shell: pwsh
         run: |
-          $filters = @('organizer::', 'scanner::', 'video_role::', 'trash::', 'mover::', 'files::')
+          $filters = @('organizer::', 'scanner::', 'library_health::', 'disk_identity::', 'data_manager::', 'enrichment::', 'local_assets::', 'video_role::', 'trash::', 'mover::', 'files::')
           foreach ($filter in $filters) {
             $safe = $filter.Replace(':', '')
             $log = Join-Path $env:RUNNER_TEMP "cargo-test-$safe.log"

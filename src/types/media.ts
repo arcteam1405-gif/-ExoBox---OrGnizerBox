@@ -135,6 +135,7 @@ export type WorkspaceMode =
   | 'trash'
   | 'verify'
   | 'inbox'
+  | 'health'
   | 'f2m';
 export type SidebarFilter = 'all' | 'movie' | 'series' | 'animation' | 'incomplete' | 'complete';
 

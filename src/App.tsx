@@ -33,6 +33,7 @@ import { NetworkToolsModal } from './components/NetworkToolsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Dashboard } from './components/Dashboard';
 import { LibraryToolbar, EMPTY_LIBRARY_FILTERS, type LibraryFilters, type PosterSize } from './components/LibraryToolbar';
+import { LibraryHealthWorkspace } from './components/LibraryHealthWorkspace';
 import { MovieDetailsDrawer } from './components/MovieDetailsDrawer';
 import { TransferHistory } from './components/TransferHistory';
 import { TrashWorkspace } from './components/TrashWorkspace';
@@ -943,6 +944,8 @@ export default function App() {
       ? 'مدیریت و ترتیب بازیگران'
       : workspaceMode === 'drives'
       ? 'مدیریت هاردها و انتقال خودکار'
+      : workspaceMode === 'health'
+      ? 'سلامت کتابخانه'
       : workspaceMode === 'verify'
       ? 'اعتبارسنجی متادیتا با TMDB'
       : workspaceMode === 'inbox'
@@ -1220,6 +1223,10 @@ export default function App() {
                 setLibrary((prev) => [...prev, item])
               }
             />
+          </WorkspaceErrorBoundary>
+        ) : workspaceMode === 'health' ? (
+          <WorkspaceErrorBoundary title="سلامت کتابخانه">
+            <LibraryHealthWorkspace drives={drives} />
           </WorkspaceErrorBoundary>
         ) : workspaceMode === 'verify' ? (
           <WorkspaceErrorBoundary title="اعتبارسنجی متادیتا">

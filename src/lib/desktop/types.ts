@@ -1032,6 +1032,125 @@ export interface LibraryScanFile {
   removedAt: number | null;
 }
 
+// Library Health Phase 1 — read-only media verification
+export interface LibraryHealthStartRequest {
+  scope: 'all' | 'drive' | 'folder';
+  driveId?: string | null;
+  folderPath?: string | null;
+  incremental?: boolean | null;
+}
+
+export interface LibraryHealthRun {
+  id: number;
+  scope: string;
+  target: string;
+  status: string;
+  incremental: boolean;
+  startedAt: number;
+  finishedAt: number | null;
+  recordsTotal: number;
+  recordsChecked: number;
+  recordsUnchanged: number;
+  filesTotal: number;
+  healthy: number;
+  missing: number;
+  offline: number;
+  permissionDenied: number;
+  pathChanged: number;
+  corrupt: number;
+  unknown: number;
+  pending: number;
+  recovered: number;
+  currentPath: string;
+  message: string;
+}
+
+export interface LibraryHealthSummary {
+  recordsTotal: number;
+  recordsVerified: number;
+  recordsWithIssues: number;
+  filesTotal: number;
+  healthyFiles: number;
+  missingFiles: number;
+  offlineFiles: number;
+  permissionDeniedFiles: number;
+  pathChangedFiles: number;
+  corruptFiles: number;
+  unknownFiles: number;
+  pendingFiles: number;
+  lastVerifiedAt: number | null;
+}
+
+export interface LibraryHealthStatus {
+  active: boolean;
+  run: LibraryHealthRun | null;
+  summary: LibraryHealthSummary;
+}
+
+export interface LibraryHealthFile {
+  id: string;
+  mediaId: string;
+  expectedPath: string;
+  resolvedPath: string | null;
+  fileName: string;
+  volumeId: string;
+  volumeRoot: string;
+  expectedSizeBytes: number | null;
+  actualSizeBytes: number | null;
+  modifiedMs: number | null;
+  status: string;
+  message: string;
+  recoveryState: string;
+  recoveredFrom: string;
+  candidates: string[];
+  lastRunId: number | null;
+  firstSeenAt: number;
+  lastVerifiedAt: number;
+}
+
+export interface LibraryHealthRecord {
+  mediaId: string;
+  title: string;
+  mediaType: string;
+  mediaRole: string | null;
+  seriesId: string | null;
+  seasonNumber: number | null;
+  episodeNumber: number | null;
+  status: string;
+  filesTotal: number;
+  filesHealthy: number;
+  filesMissing: number;
+  filesOffline: number;
+  filesPermissionDenied: number;
+  filesPathChanged: number;
+  filesCorrupt: number;
+  filesUnknown: number;
+  filesPending: number;
+  activeInLibrary: boolean;
+  message: string;
+  lastRunId: number | null;
+  firstVerifiedAt: number | null;
+  lastVerifiedAt: number | null;
+  files: LibraryHealthFile[];
+}
+
+export interface LibraryHealthEvent {
+  id: number;
+  mediaId: string;
+  fileId: string;
+  runId: number | null;
+  fromStatus: string;
+  toStatus: string;
+  path: string;
+  message: string;
+  createdAt: number;
+}
+
+export interface LibraryHealthRecordDetail {
+  record: LibraryHealthRecord;
+  events: LibraryHealthEvent[];
+}
+
 // Internal Trash / Recovery
 export interface TrashItem {
   id: string;

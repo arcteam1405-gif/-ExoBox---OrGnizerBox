@@ -567,6 +567,10 @@ pub fn test_register_archive_root(root: &Path) {
 pub static TEST_VOLUME_IDS: std::sync::Mutex<Vec<(String, String, bool)>> =
     std::sync::Mutex::new(Vec::new());
 
+/// فقط تست: ریشه‌های مصنوعی که باید «آفلاین» گزارش شوند (بدون حذف واقعی فایل).
+#[cfg(test)]
+pub static TEST_OFFLINE_ROOTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 #[cfg(test)]
 pub fn test_register_volume_id(root: &Path, stable_id: &str, confirmed: bool) {
     let text = root.to_string_lossy().to_lowercase();
@@ -575,9 +579,145 @@ pub fn test_register_volume_id(root: &Path, stable_id: &str, confirmed: bool) {
     entries.push((text, stable_id.to_string(), confirmed));
 }
 
+#[cfg(test)]
+pub fn test_unregister_volume_id(root: &Path) {
+    let text = root.to_string_lossy().to_lowercase();
+    if let Ok(mut entries) = TEST_VOLUME_IDS.lock() {
+        entries.retain(|(registered, _, _)| registered != &text);
+    }
+}
+
+#[cfg(test)]
+pub fn test_register_offline_root(root: &Path) {
+    let text = root.to_string_lossy().to_lowercase();
+    if let Ok(mut entries) = TEST_OFFLINE_ROOTS.lock() {
+        if !entries.contains(&text) {
+            entries.push(text);
+        }
+    }
+}
+
+#[cfg(test)]
+pub fn test_registered_volume_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = TEST_VOLUME_IDS.lock() {
+        for (registered, _, _) in entries.iter() {
+            roots.push(PathBuf::from(registered));
+        }
+    }
+    if let Ok(entries) = TEST_OFFLINE_ROOTS.lock() {
+        for registered in entries.iter() {
+            roots.push(PathBuf::from(registered));
+        }
+    }
+    roots
+}
+
+#[cfg(test)]
+fn registered_root_match(list: &[String], text: &str) -> Option<String> {
+    list.iter()
+        .filter(|registered| {
+            let backslash = format!("{registered}\\");
+            let slash = format!("{registered}/");
+            text == registered.as_str()
+                || text.starts_with(&backslash)
+                || text.starts_with(&slash)
+        })
+        .max_by_key(|registered| registered.len())
+        .cloned()
+}
+
+/// ریشهٔ mount واقعی یک مسیر: روی ویندوز حرف درایو/UNC و در تست ریشهٔ ثبت‌شده.
+pub fn mount_root_for(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy().to_lowercase();
+    #[cfg(test)]
+    {
+        if let Ok(roots) = TEST_OFFLINE_ROOTS.lock() {
+            if let Some(found) = registered_root_match(&roots, &text) {
+                return PathBuf::from(found);
+            }
+        }
+        if let Ok(entries) = TEST_VOLUME_IDS.lock() {
+            let registered: Vec<String> = entries.iter().map(|(root, _, _)| root.clone()).collect();
+            if let Some(found) = registered_root_match(&registered, &text) {
+                return PathBuf::from(found);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        if let Some(Component::Prefix(prefix)) = path.components().next() {
+            match prefix.kind() {
+                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                    return PathBuf::from(format!("{}:\\", letter as char));
+                }
+                Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                    let mut root = std::ffi::OsString::from(r"\\");
+                    root.push(server);
+                    root.push("\\");
+                    root.push(share);
+                    return PathBuf::from(root);
+                }
+                _ => {}
+            }
+        }
+    }
+    let _ = text;
+    PathBuf::from(std::path::MAIN_SEPARATOR.to_string())
+}
+
+/// ریشه‌های متصل ممکن برای جست‌وجوی همان Volume روی mount جدید (تغییر حرف درایو).
+pub fn connected_volume_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    #[cfg(test)]
+    {
+        for root in test_registered_volume_roots() {
+            roots.push(root);
+        }
+    }
+    #[cfg(windows)]
+    {
+        for letter in b'A'..=b'Z' {
+            let root = PathBuf::from(format!("{}:\\", letter as char));
+            if root.exists() {
+                roots.push(root);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        roots.push(PathBuf::from("/"));
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut unique: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        let key = root.to_string_lossy().to_lowercase();
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        unique.push(root);
+    }
+    unique
+}
+
 pub fn probe_root(root: &Path) -> VolumeSnapshot {
     #[cfg(test)]
     {
+        if let Ok(offline) = TEST_OFFLINE_ROOTS.lock() {
+            let text = root.to_string_lossy().to_lowercase();
+            if let Some(found) = registered_root_match(&offline, &text) {
+                return VolumeSnapshot {
+                    stable_id: format!("unknown:{found}"),
+                    mount_paths: vec![found],
+                    connected: false,
+                    identity_confirmed: false,
+                    role: "unknown".into(),
+                    ..Default::default()
+                };
+            }
+        }
         if let Ok(entries) = TEST_VOLUME_IDS.lock() {
             let text = root.to_string_lossy().to_lowercase();
             if let Some((_, stable_id, confirmed)) = entries.iter().find(|(registered, _, _)| {

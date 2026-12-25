@@ -28,5 +28,6 @@ export const WORKSPACE_LABELS: Record<WorkspaceMode, string> = {
   trash: 'سطل بازیافت',
   verify: 'اعتبارسنجی متادیتا',
   inbox: 'اسکن و شناسایی',
+  health: 'سلامت کتابخانه',
   f2m: 'پایگاه‌داده فیلم‌ها و اسکرپر',
 };
