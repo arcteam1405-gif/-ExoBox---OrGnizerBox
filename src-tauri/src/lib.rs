@@ -375,6 +375,7 @@ pub fn run() {
             commands::catalog::catalog_people_merge,
             // آرشیو
             commands::media::load_library,
+            commands::media::load_library_archive,
             commands::media::save_library,
             commands::media::upsert_media_item,
             commands::media::delete_media_item,
@@ -405,6 +406,7 @@ pub fn run() {
             commands::library_health::library_health_history,
             commands::library_health::library_health_records,
             commands::library_health::library_health_record_detail,
+            commands::library_health::library_health_confirm_path,
             commands::organizer::organizer_identify_batch,
             commands::organizer::organizer_catalog_search,
             commands::organizer::organizer_catalog_title,

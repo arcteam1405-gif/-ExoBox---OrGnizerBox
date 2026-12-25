@@ -34,6 +34,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { Dashboard } from './components/Dashboard';
 import { LibraryToolbar, EMPTY_LIBRARY_FILTERS, type LibraryFilters, type PosterSize } from './components/LibraryToolbar';
 import { LibraryHealthWorkspace } from './components/LibraryHealthWorkspace';
+import { RecoveryCenterWorkspace } from './components/RecoveryCenterWorkspace';
 import { MovieDetailsDrawer } from './components/MovieDetailsDrawer';
 import { TransferHistory } from './components/TransferHistory';
 import { TrashWorkspace } from './components/TrashWorkspace';
@@ -79,7 +80,7 @@ import {
 } from './utils/driveOrganizer';
 import { collectFilesFromDataTransfer } from './utils/htmlParser';
 import { loadSiteProfiles, saveSiteProfiles } from './utils/siteProfiles';
-import { getTmdbStatus, listF2mItems } from './lib/desktop/api';
+import { getTmdbStatus, listF2mItems, loadActiveLibrary, loadLibraryArchive } from './lib/desktop/api';
 import { resolveItemSourcePath } from './lib/desktop/media';
 import {
   loadDesktopSnapshot,
@@ -925,8 +926,17 @@ export default function App() {
     }
   };
 
-  const handleExportLibrary = () => {
-    const blob = new Blob([JSON.stringify(library, null, 2)], {
+  const handleExportLibrary = async () => {
+    // Export must not silently lose inactive (all-missing) records.
+    let items = library;
+    if (isDesktop()) {
+      try {
+        items = await loadLibraryArchive();
+      } catch {
+        items = library;
+      }
+    }
+    const blob = new Blob([JSON.stringify(items, null, 2)], {
       type: 'application/json;charset=utf-8',
     });
     const url = URL.createObjectURL(blob);
@@ -935,6 +945,20 @@ export default function App() {
     a.download = `cinemamac-archive-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  // After a health scan or manual recovery the active library may change:
+  // all-missing records are hidden and recovered records return with their ID.
+  const refreshActiveLibrary = () => {
+    if (!isDesktop()) return;
+    void loadActiveLibrary()
+      .then((items) => {
+        setLibrary(items);
+        setSelectedId((prev) =>
+          prev && items.some((item) => item.id === prev) ? prev : items[0]?.id ?? null
+        );
+      })
+      .catch(() => undefined);
   };
 
   const sectionHeading =
@@ -946,6 +970,8 @@ export default function App() {
       ? 'مدیریت هاردها و انتقال خودکار'
       : workspaceMode === 'health'
       ? 'سلامت کتابخانه'
+      : workspaceMode === 'recovery'
+      ? 'بازیابی کتابخانه'
       : workspaceMode === 'verify'
       ? 'اعتبارسنجی متادیتا با TMDB'
       : workspaceMode === 'inbox'
@@ -1224,9 +1250,13 @@ export default function App() {
               }
             />
           </WorkspaceErrorBoundary>
+        ) : workspaceMode === 'recovery' ? (
+          <WorkspaceErrorBoundary title="بازیابی کتابخانه">
+            <RecoveryCenterWorkspace onLibraryChanged={refreshActiveLibrary} />
+          </WorkspaceErrorBoundary>
         ) : workspaceMode === 'health' ? (
           <WorkspaceErrorBoundary title="سلامت کتابخانه">
-            <LibraryHealthWorkspace drives={drives} />
+            <LibraryHealthWorkspace drives={drives} onLibraryChanged={refreshActiveLibrary} />
           </WorkspaceErrorBoundary>
         ) : workspaceMode === 'verify' ? (
           <WorkspaceErrorBoundary title="اعتبارسنجی متادیتا">

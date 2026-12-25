@@ -583,11 +583,37 @@ pub(crate) async fn attach_relations(pool: &SqlitePool, items: &mut [MediaItem])
     Ok(())
 }
 
-pub async fn fetch_library(pool: &SqlitePool) -> Result<Vec<MediaItem>, String> {
+/// Full archive view: includes records hidden from the active library because
+/// all their verified files are missing. Used for dedupe, upsert, and export.
+pub async fn fetch_library_including_inactive(
+    pool: &SqlitePool,
+) -> Result<Vec<MediaItem>, String> {
     let rows = sqlx::query("SELECT * FROM media_items ORDER BY custom_order ASC, created_at ASC")
         .fetch_all(pool)
         .await
         .map_err(db_error)?;
+
+    let mut items: Vec<MediaItem> = rows.iter().map(row_to_media).collect();
+    attach_relations(pool, &mut items).await?;
+    Ok(items)
+}
+
+/// Active library view. Records whose files are all confirmed missing have
+/// `library_health_records.active_in_library = 0` and are excluded here. The
+/// original `media_items` row stays intact and remains available through
+/// Library Health / Recovery and `fetch_library_including_inactive`.
+pub async fn fetch_library(pool: &SqlitePool) -> Result<Vec<MediaItem>, String> {
+    let rows = sqlx::query(
+        "SELECT m.* FROM media_items m
+         WHERE NOT EXISTS (
+             SELECT 1 FROM library_health_records r
+             WHERE r.media_id = m.id AND r.active_in_library = 0
+         )
+         ORDER BY m.custom_order ASC, m.created_at ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_error)?;
 
     let mut items: Vec<MediaItem> = rows.iter().map(row_to_media).collect();
     attach_relations(pool, &mut items).await?;
@@ -1186,9 +1212,9 @@ pub async fn persist_library(pool: &SqlitePool, items: &[MediaItem]) -> Result<u
         .collect();
 
     let stored = load_stored_paths(pool).await?;
-    // رکوردهای قبلی پیش از پاک‌شدن خوانده می‌شوند تا تکرارها با هم ادغام شوند و
-    // مسیرهای منتقل‌شده از دست نروند.
-    let existing = fetch_library(pool).await?;
+    // رکوردهای قبلی (از جمله رکوردهای موقتاً خارج از کتابخانه فعال) پیش از
+    // به‌روزرسانی خوانده می‌شوند تا تکرارها ادغام شوند و شناسه اصلی حفظ شود.
+    let existing = fetch_library_including_inactive(pool).await?;
     let unique = dedupe_items(items, &existing);
 
     // به‌روزرسانی مبتنی بر شناسه: فقط رکوردهای ورودی درج/به‌روز می‌شوند تا روابط
@@ -1258,7 +1284,8 @@ pub async fn upsert_item(pool: &SqlitePool, item: &MediaItem) -> Result<String, 
     let stored = load_stored_paths(pool).await?;
     // اگر همین اثر با شناسه دیگری وجود دارد، در همان تراکنش ادغام می‌شود؛ شناسه رکورد
     // قبلی حفظ می‌شود تا روابط فرزند آن (فصل، بازیگر، صف افزونه) از بین نروند.
-    let existing = fetch_library(pool).await?;
+    // رکوردهای خارج از کتابخانه فعال هم بررسی می‌شوند تا رکورد تکراری ساخته نشود.
+    let existing = fetch_library_including_inactive(pool).await?;
     let duplicate = existing
         .iter()
         .find(|candidate| candidate.id != item.id && identity_matches(candidate, item))
@@ -1297,6 +1324,11 @@ pub async fn upsert_item(pool: &SqlitePool, item: &MediaItem) -> Result<String, 
 /// جستجوی فیلترشده روی SQLite (نوع، ژانر، کشور، بازیگر، هارد، وضعیت و مرتب‌سازی).
 pub async fn search(pool: &SqlitePool, filter: &MediaFilter) -> Result<Vec<MediaItem>, String> {
     let mut builder: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT * FROM media_items WHERE 1=1");
+    // Search results respect the health state: all-missing records are hidden
+    // from normal search but stay available through Library Health / Recovery.
+    builder.push(
+        " AND NOT EXISTS (SELECT 1 FROM library_health_records r WHERE r.media_id = media_items.id AND r.active_in_library = 0)",
+    );
 
     if let Some(query) = filter
         .query
@@ -1406,6 +1438,15 @@ pub async fn search(pool: &SqlitePool, filter: &MediaFilter) -> Result<Vec<Media
 #[tauri::command]
 pub async fn load_library(state: tauri::State<'_, AppState>) -> Result<Vec<MediaItem>, String> {
     fetch_library(&state.pool).await
+}
+
+/// Export/backup helper: returns every catalog record, including records
+/// currently hidden from the active library because all files are missing.
+#[tauri::command]
+pub async fn load_library_archive(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<MediaItem>, String> {
+    fetch_library_including_inactive(&state.pool).await
 }
 
 #[tauri::command]

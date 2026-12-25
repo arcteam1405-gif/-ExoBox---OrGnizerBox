@@ -18,6 +18,7 @@
 //!   engine is built here.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -121,6 +122,10 @@ pub async fn ensure_schema(pool: &SqlitePool) -> Result<(), String> {
             recovery_state TEXT NOT NULL DEFAULT 'none',
             recovered_from TEXT NOT NULL DEFAULT '',
             candidates_json TEXT NOT NULL DEFAULT '[]',
+            readable INTEGER NOT NULL DEFAULT 0,
+            size_matches INTEGER,
+            container_signature TEXT NOT NULL DEFAULT '',
+            stream_decodable TEXT NOT NULL DEFAULT 'not_checked',
             last_run_id INTEGER,
             first_seen_at INTEGER NOT NULL,
             last_verified_at INTEGER NOT NULL,
@@ -146,6 +151,35 @@ pub async fn ensure_schema(pool: &SqlitePool) -> Result<(), String> {
     .execute(pool)
     .await
     .map_err(db_error)?;
+    // Additive columns for existing build-33 databases (no table rebuild).
+    let columns = sqlx::query("PRAGMA table_info(library_health_files)")
+        .fetch_all(pool)
+        .await
+        .map_err(db_error)?;
+    let existing_columns: Vec<String> = columns
+        .iter()
+        .map(|row| text_of(row, "name"))
+        .collect();
+    let additions = [
+        ("readable", "readable INTEGER NOT NULL DEFAULT 0"),
+        ("size_matches", "size_matches INTEGER"),
+        (
+            "container_signature",
+            "container_signature TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "stream_decodable",
+            "stream_decodable TEXT NOT NULL DEFAULT 'not_checked'",
+        ),
+    ];
+    for (name, ddl) in additions {
+        if !existing_columns.iter().any(|column| column == name) {
+            sqlx::raw_sql(&format!("ALTER TABLE library_health_files ADD COLUMN {ddl}"))
+                .execute(pool)
+                .await
+                .map_err(db_error)?;
+        }
+    }
     Ok(())
 }
 
@@ -281,7 +315,16 @@ pub struct HealthFileView {
     pub modified_ms: Option<i64>,
     pub status: String,
     pub message: String,
-    /// none | reconnected | needs_review | restored
+    /// File exists and could be opened (bounded check, not full validation).
+    pub readable: bool,
+    /// True/False when an expected size is known; None when unknown.
+    pub size_matches: Option<bool>,
+    /// Bounded header signature: matroska | mp4 | avi | flv | asf | mpeg_ts |
+    /// mpeg_ps | directory | empty | unknown | unreadable.
+    pub container_signature: String,
+    /// Video stream decode is NOT checked in Phase 1 (`not_checked`).
+    pub stream_decodable: String,
+    /// none | reconnected | needs_review | restored | manual_confirmed
     pub recovery_state: String,
     pub recovered_from: String,
     pub candidates: Vec<String>,
@@ -337,6 +380,14 @@ pub struct HealthEventView {
 pub struct HealthRecordDetail {
     pub record: HealthRecordView,
     pub events: Vec<HealthEventView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthConfirmPathRequest {
+    pub media_id: String,
+    pub file_id: String,
+    pub new_path: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -405,6 +456,10 @@ struct StoredHealthFile {
     recovery_state: String,
     recovered_from: String,
     candidates_json: String,
+    readable: bool,
+    size_matches: Option<bool>,
+    container_signature: String,
+    stream_decodable: String,
     last_run_id: Option<i64>,
     first_seen_at: i64,
     last_verified_at: i64,
@@ -455,6 +510,10 @@ struct FileOutcome {
     candidates: Vec<String>,
     recovery_state: String,
     unchanged: bool,
+    readable: bool,
+    size_matches: Option<bool>,
+    container_signature: String,
+    stream_decodable: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -488,6 +547,64 @@ fn modified_ms_of(meta: &std::fs::Metadata) -> Option<i64> {
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis() as i64)
+}
+
+/// Bounded container header classification. Only a few leading bytes are
+/// inspected; this is informational and NEVER marks a file corrupt.
+pub fn container_signature_from_bytes(bytes: &[u8]) -> &'static str {
+    if bytes.is_empty() {
+        return "empty";
+    }
+    if bytes.len() >= 4
+        && bytes[0] == 0x1A
+        && bytes[1] == 0x45
+        && bytes[2] == 0xDF
+        && bytes[3] == 0xA3
+    {
+        return "matroska";
+    }
+    if bytes.len() >= 8 && &bytes[4..8] == b"ftyp" {
+        return "mp4";
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"AVI " {
+        return "avi";
+    }
+    if bytes.len() >= 3 && &bytes[0..3] == b"FLV" {
+        return "flv";
+    }
+    if bytes.len() >= 4
+        && bytes[0] == 0x30
+        && bytes[1] == 0x26
+        && bytes[2] == 0xB2
+        && bytes[3] == 0x75
+    {
+        return "asf";
+    }
+    if bytes[0] == 0x47 {
+        return "mpeg_ts";
+    }
+    if bytes.len() >= 4
+        && bytes[0] == 0x00
+        && bytes[1] == 0x00
+        && bytes[2] == 0x01
+        && (bytes[3] == 0xBA || bytes[3] == 0xB3)
+    {
+        return "mpeg_ps";
+    }
+    "unknown"
+}
+
+fn sniff_container(path: &Path) -> String {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return "unreadable".to_string();
+    };
+    let mut buffer = [0u8; 64];
+    let read = match file.read(&mut buffer) {
+        Ok(0) => 0,
+        Ok(count) => count.min(buffer.len()),
+        Err(_) => return "unknown".to_string(),
+    };
+    container_signature_from_bytes(&buffer[..read]).to_string()
 }
 
 /// Remap an expected path from an old mount root to a new mount root.
@@ -831,6 +948,83 @@ fn relocation_candidates(
     out
 }
 
+fn ancestor_matching_folder(row_path: &str, folder_name: &str) -> Option<String> {
+    let wanted = normalize_name(folder_name);
+    if wanted.is_empty() {
+        return None;
+    }
+    let sep = if row_path.contains('\\') { '\\' } else { '/' };
+    let parts: Vec<&str> = row_path.split(sep).collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    for index in (0..parts.len() - 1).rev() {
+        if normalize_name(parts[index]) == wanted {
+            let prefix = parts[..=index].join(&sep.to_string());
+            if !prefix.trim().is_empty() {
+                return Some(prefix);
+            }
+        }
+    }
+    None
+}
+
+/// Scanner-based candidates for legacy records that have no recorded volume
+/// identity (for example folder-only anchors). These are proposals for manual
+/// review only; the caller never auto-accepts them.
+fn legacy_anchor_candidates(spec: &FileSpec, recorded_id: &str, ctx: &VerifyContext) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    if spec.is_folder {
+        for row in ctx.scanner_present.iter() {
+            if !recorded_id.trim().is_empty()
+                && !row.volume_id.trim().is_empty()
+                && !eq_ignore_case(&row.volume_id, recorded_id)
+            {
+                continue;
+            }
+            if let Some(folder) = ancestor_matching_folder(&row.path, &spec.file_name) {
+                let normalized = normalize_path_text(&folder);
+                if normalized == spec.normalized {
+                    continue;
+                }
+                if seen.insert(normalized) {
+                    out.push(folder);
+                }
+                if out.len() >= 20 {
+                    break;
+                }
+            }
+        }
+    } else {
+        let wanted = normalize_name(&spec.file_name);
+        if wanted.is_empty() {
+            return out;
+        }
+        for row in ctx.scanner_present.iter() {
+            if row.normalized_path == spec.normalized {
+                continue;
+            }
+            if !recorded_id.trim().is_empty()
+                && !row.volume_id.trim().is_empty()
+                && !eq_ignore_case(&row.volume_id, recorded_id)
+            {
+                continue;
+            }
+            if normalize_name(&row.file_name) != wanted {
+                continue;
+            }
+            if seen.insert(row.normalized_path.clone()) {
+                out.push(row.path.clone());
+            }
+            if out.len() >= 20 {
+                break;
+            }
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Verification core (synchronous per file; no awaits inside)
 // ---------------------------------------------------------------------------
@@ -928,6 +1122,20 @@ fn classify_missing(
                                 out.recovery_state = "reconnected".to_string();
                                 out.actual_size = meta.is_file().then(|| meta.len() as i64);
                                 out.modified_ms = modified_ms_of(&meta);
+                                out.readable = true;
+                                out.size_matches = meta.is_file().then(|| {
+                                    spec.expected_size.map(|expected| expected == meta.len())
+                                }).flatten();
+                                out.container_signature = if spec.is_folder {
+                                    "directory".to_string()
+                                } else {
+                                    sniff_container(candidate_path)
+                                };
+                                out.stream_decodable = if spec.is_folder {
+                                    "not_applicable".to_string()
+                                } else {
+                                    "not_checked".to_string()
+                                };
                                 return out;
                             }
                             return status_outcome(
@@ -987,6 +1195,20 @@ fn classify_missing(
             &mount_root.to_string_lossy(),
         );
     }
+    // Legacy record (folder anchor or no volume identity): use existing scanner
+    // evidence only as manual-review candidates; never auto-accept.
+    let candidates = legacy_anchor_candidates(spec, "", ctx);
+    if !candidates.is_empty() {
+        let mut out = status_outcome(
+            STATUS_UNKNOWN,
+            "هویت تاریخی حجم نامشخص است؛ کاندیدها از شواهد اسکنر برای بازبینی دستی پیشنهاد شدند و به‌صورت خودکار پذیرفته نشدند.",
+            "",
+            &mount_root.to_string_lossy(),
+        );
+        out.recovery_state = "needs_review".to_string();
+        out.candidates = candidates;
+        return out;
+    }
     status_outcome(
         STATUS_UNKNOWN,
         "هویت تاریخی حجم نامشخص است؛ برای جلوگیری از اشتباه، مفقود اعلام نشد.",
@@ -1021,6 +1243,21 @@ fn apply_relocation_candidates(
     ctx: &VerifyContext,
 ) -> FileOutcome {
     if spec.is_folder {
+        let candidates = legacy_anchor_candidates(spec, recorded_id, ctx);
+        if !candidates.is_empty() {
+            base.recovery_state = "needs_review".to_string();
+            base.candidates = candidates;
+            base.message = "پوشه در مسیر مورد انتظار نیست؛ مسیرهای کاندید از شواهد اسکنر برای تأیید دستی پیشنهاد شدند و خودکار پذیرفته نشدند.".to_string();
+        }
+        return base;
+    }
+    if recorded_id.trim().is_empty() {
+        let candidates = legacy_anchor_candidates(spec, recorded_id, ctx);
+        if !candidates.is_empty() {
+            base.recovery_state = "needs_review".to_string();
+            base.candidates = candidates;
+            base.message = "هویت حجم نامشخص است؛ کاندیدها برای تأیید دستی پیشنهاد شدند و خودکار پذیرفته نشدند.".to_string();
+        }
         return base;
     }
     let candidates = relocation_candidates(
@@ -1046,6 +1283,10 @@ fn apply_relocation_candidates(
                 base.recovery_state = "reconnected".to_string();
                 base.actual_size = Some(meta.len() as i64);
                 base.modified_ms = modified_ms_of(&meta);
+                base.readable = true;
+                base.size_matches = Some(true);
+                base.container_signature = sniff_container(candidate_path);
+                base.stream_decodable = "not_checked".to_string();
                 return base;
             }
         }
@@ -1152,6 +1393,9 @@ fn evaluate_spec(
                         modified_ms: mtime,
                         volume_id,
                         volume_root,
+                        readable: true,
+                        container_signature: "directory".to_string(),
+                        stream_decodable: "not_applicable".to_string(),
                         ..Default::default()
                     };
                 }
@@ -1165,6 +1409,9 @@ fn evaluate_spec(
                     volume_id,
                     volume_root,
                     unchanged,
+                    readable: true,
+                    container_signature: "directory".to_string(),
+                    stream_decodable: "not_applicable".to_string(),
                     ..Default::default()
                 };
             }
@@ -1218,6 +1465,7 @@ fn evaluate_spec(
                     &recorded_root,
                 );
             }
+            let container_signature = sniff_container(path);
             let size = meta.len();
             let mtime = modified_ms_of(&meta);
             let volume_id = current_id.clone().unwrap_or_else(|| recorded_id.clone());
@@ -1240,6 +1488,10 @@ fn evaluate_spec(
                 volume_id,
                 volume_root,
                 unchanged: incremental && same_cache,
+                readable: true,
+                size_matches: spec.expected_size.map(|expected| expected == size),
+                container_signature,
+                stream_decodable: "not_checked".to_string(),
                 ..Default::default()
             };
             if size == 0 && spec.expected_size.unwrap_or(0) > 0 {
@@ -1476,6 +1728,10 @@ fn stored_file_from_row(row: &sqlx::sqlite::SqliteRow) -> StoredHealthFile {
         recovery_state: text_of(row, "recovery_state"),
         recovered_from: text_of(row, "recovered_from"),
         candidates_json: text_of(row, "candidates_json"),
+        readable: int_of(row, "readable") != 0,
+        size_matches: opt_int_of(row, "size_matches").map(|value| value != 0),
+        container_signature: text_of(row, "container_signature"),
+        stream_decodable: text_of(row, "stream_decodable"),
         last_run_id: opt_int_of(row, "last_run_id"),
         first_seen_at: int_of(row, "first_seen_at"),
         last_verified_at: int_of(row, "last_verified_at"),
@@ -1706,6 +1962,10 @@ async fn persist_record_evaluation(
             .map(|row| row.status.clone())
             .unwrap_or_default();
         let mut recovery_state = outcome.recovery_state.clone();
+        let previous_recovery = previous
+            .as_ref()
+            .map(|row| row.recovery_state.clone())
+            .unwrap_or_default();
         let mut recovered_from = previous
             .as_ref()
             .map(|row| row.recovered_from.clone())
@@ -1717,6 +1977,11 @@ async fn persist_record_evaluation(
                 .map(|row| row.expected_path.clone())
                 .filter(|value| !value.is_empty())
                 .unwrap_or_else(|| spec.path.clone());
+        } else if outcome.status == STATUS_HEALTHY
+            && recovery_state.is_empty()
+            && (previous_recovery == "manual_confirmed" || previous_recovery == "reconnected")
+        {
+            recovery_state = previous_recovery.clone();
         }
         if outcome.status != STATUS_MISSING && recovery_state == "needs_review" {
             recovery_state = "none".to_string();
@@ -1790,8 +2055,9 @@ async fn persist_record_evaluation(
                 (id, media_id, expected_path, normalized_path, resolved_path, file_name,
                  volume_id, volume_root, expected_size_bytes, actual_size_bytes, modified_ms,
                  status, message, recovery_state, recovered_from, candidates_json,
+                 readable, size_matches, container_signature, stream_decodable,
                  last_run_id, first_seen_at, last_verified_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET
                 expected_path = excluded.expected_path,
                 normalized_path = excluded.normalized_path,
@@ -1807,6 +2073,10 @@ async fn persist_record_evaluation(
                 recovery_state = excluded.recovery_state,
                 recovered_from = excluded.recovered_from,
                 candidates_json = excluded.candidates_json,
+                readable = excluded.readable,
+                size_matches = excluded.size_matches,
+                container_signature = excluded.container_signature,
+                stream_decodable = excluded.stream_decodable,
                 last_run_id = excluded.last_run_id,
                 last_verified_at = excluded.last_verified_at",
         )
@@ -1826,6 +2096,10 @@ async fn persist_record_evaluation(
         .bind(&recovery_final)
         .bind(&recovered_final)
         .bind(candidates_to_json(&outcome.candidates))
+        .bind(if outcome.readable { 1i64 } else { 0i64 })
+        .bind(outcome.size_matches.map(|value| if value { 1i64 } else { 0i64 }))
+        .bind(&outcome.container_signature)
+        .bind(&outcome.stream_decodable)
         .bind(run_id)
         .bind(first_seen_at)
         .bind(now)
@@ -2323,8 +2597,40 @@ where
             .map(|rows| rows.as_slice())
             .unwrap_or(&[]);
         let specs = collect_file_specs(item, seasons);
-        let expanded = expand_specs(specs);
+        let mut expanded = expand_specs(specs);
         let existing = load_existing_files(pool, &item.id).await?;
+        // Keep manual/reconnected paths authoritative even when a legacy media
+        // row could not store the new path (for example one episode of a season).
+        let mut superseded: HashSet<String> = HashSet::new();
+        for row in existing.iter() {
+            if (row.recovery_state == "manual_confirmed" || row.recovery_state == "reconnected")
+                && !row.recovered_from.trim().is_empty()
+            {
+                superseded.insert(normalize_path_text(&row.recovered_from));
+            }
+        }
+        if !superseded.is_empty() {
+            expanded.retain(|spec| !superseded.contains(&spec.normalized));
+        }
+        for row in existing.iter() {
+            if row.recovery_state != "manual_confirmed" && row.recovery_state != "reconnected" {
+                continue;
+            }
+            if expanded.iter().any(|spec| spec.normalized == row.normalized_path) {
+                continue;
+            }
+            let is_folder = !crate::fsutil::is_video_file(&row.file_name);
+            expanded.push(FileSpec {
+                path: row.expected_path.clone(),
+                normalized: row.normalized_path.clone(),
+                file_name: row.file_name.clone(),
+                is_folder,
+                folder_empty: false,
+                expected_size: row.expected_size_bytes.map(|value| value as u64),
+                season: None,
+                episode: None,
+            });
+        }
         let existing_by_norm: HashMap<String, StoredHealthFile> = existing
             .into_iter()
             .map(|row| (row.normalized_path.clone(), row))
@@ -2540,6 +2846,10 @@ fn file_view_from_row(row: &sqlx::sqlite::SqliteRow) -> HealthFileView {
         modified_ms: opt_int_of(row, "modified_ms"),
         status: text_of(row, "status"),
         message: text_of(row, "message"),
+        readable: int_of(row, "readable") != 0,
+        size_matches: opt_int_of(row, "size_matches").map(|value| value != 0),
+        container_signature: text_of(row, "container_signature"),
+        stream_decodable: text_of(row, "stream_decodable"),
         recovery_state: text_of(row, "recovery_state"),
         recovered_from: text_of(row, "recovered_from"),
         candidates: candidates_from_json(&text_of(row, "candidates_json")),
@@ -2683,6 +2993,267 @@ pub async fn record_detail_at(
     Ok(HealthRecordDetail { record, events })
 }
 
+/// Update folder anchors (record target folder and season folder) when a
+/// manual confirmation points to a new folder. Only exact old path matches
+/// are changed; other files/volumes of the record stay untouched.
+async fn update_media_folder_paths_after_confirm(
+    pool: &SqlitePool,
+    media_id: &str,
+    old_norm: &str,
+    new_path: &str,
+) -> Result<bool, String> {
+    let mut updated = false;
+    let rows = sqlx::query("SELECT id, target_folder_path FROM media_items WHERE id = ?")
+        .bind(media_id)
+        .fetch_all(pool)
+        .await
+        .map_err(db_error)?;
+    for row in rows.iter() {
+        if let Some(target) = opt_text_of(row, "target_folder_path") {
+            if normalize_path_text(&target) == old_norm {
+                sqlx::query("UPDATE media_items SET target_folder_path = ? WHERE id = ?")
+                    .bind(new_path)
+                    .bind(media_id)
+                    .execute(pool)
+                    .await
+                    .map_err(db_error)?;
+                updated = true;
+            }
+        }
+    }
+    let season_rows = sqlx::query(
+        "SELECT season_number, folder_path FROM seasons WHERE media_id = ?",
+    )
+    .bind(media_id)
+    .fetch_all(pool)
+    .await
+    .map_err(db_error)?;
+    for row in season_rows.iter() {
+        if let Some(folder) = opt_text_of(row, "folder_path") {
+            if normalize_path_text(&folder) == old_norm {
+                let season_number = int_of(row, "season_number");
+                sqlx::query(
+                    "UPDATE seasons SET folder_path = ? WHERE media_id = ? AND season_number = ?",
+                )
+                .bind(new_path)
+                .bind(media_id)
+                .bind(season_number)
+                .execute(pool)
+                .await
+                .map_err(db_error)?;
+                updated = true;
+            }
+        }
+    }
+    Ok(updated)
+}
+
+/// Manual path confirmation for one verified health file row. This never
+/// inserts a media record, never deletes a row, and never moves a file. It
+/// updates only the matching health file row and exact historical path fields
+/// of the existing record, then refreshes the aggregate and records history.
+pub async fn confirm_path_at(
+    pool: &SqlitePool,
+    request: &HealthConfirmPathRequest,
+) -> Result<HealthRecordDetail, String> {
+    ensure_schema(pool).await?;
+    let media_id = request.media_id.trim();
+    let file_id = request.file_id.trim();
+    let new_path = request.new_path.trim();
+    if media_id.is_empty() || file_id.is_empty() {
+        return Err("شناسه رکورد یا فایل برای تأیید مسیر مشخص نیست.".to_string());
+    }
+    if new_path.is_empty() {
+        return Err("مسیر تأییدشده خالی است.".to_string());
+    }
+    let row = sqlx::query("SELECT * FROM library_health_files WHERE id = ? AND media_id = ?")
+        .bind(file_id)
+        .bind(media_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| "فایل سلامت با این شناسه پیدا نشد.".to_string())?;
+    let file = stored_file_from_row(&row);
+    let old_norm = file.normalized_path.clone();
+    let new_norm = normalize_path_text(new_path);
+    if new_norm.is_empty() {
+        return Err("مسیر تأییدشده نامعتبر است.".to_string());
+    }
+    let target = Path::new(new_path);
+    let metadata = std::fs::metadata(target)
+        .map_err(|error| format!("مسیر تأییدشده در دسترس نیست: {error}"))?;
+    let is_folder = !crate::fsutil::is_video_file(&file.file_name);
+    let now = now_ms();
+    let (status, message, actual_size, modified_ms, container_signature, stream_decodable) =
+        if is_folder {
+            if !metadata.is_dir() {
+                return Err("مسیر تأییدشده باید یک پوشه باشد.".to_string());
+            }
+            let mut has_video = false;
+            match std::fs::read_dir(target) {
+                Ok(entries) => {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.is_file() {
+                            let name = path
+                                .file_name()
+                                .map(|value| value.to_string_lossy().to_string())
+                                .unwrap_or_default();
+                            if crate::fsutil::is_video_file(&name) {
+                                has_video = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    return Err(format!("خواندن پوشه تأییدشده ناموفق بود: {error}"));
+                }
+            }
+            let mtime = modified_ms_of(&metadata);
+            if has_video {
+                (
+                    STATUS_HEALTHY.to_string(),
+                    "مسیر پوشه با تأیید دستی کاربر ثبت شد.".to_string(),
+                    None,
+                    mtime,
+                    "directory".to_string(),
+                    "not_applicable".to_string(),
+                )
+            } else {
+                (
+                    STATUS_UNKNOWN.to_string(),
+                    "پوشه با تأیید دستی ثبت شد اما هیچ فایل ویدیویی در آن پیدا نشد.".to_string(),
+                    None,
+                    mtime,
+                    "directory".to_string(),
+                    "not_applicable".to_string(),
+                )
+            }
+        } else {
+            if !metadata.is_file() {
+                return Err("مسیر تأییدشده باید یک فایل باشد.".to_string());
+            }
+            if let Err(error) = std::fs::File::open(target) {
+                return Err(format!("فایل تأییدشده قابل خواندن نیست: {error}"));
+            }
+            let size = metadata.len();
+            let signature = sniff_container(target);
+            let mtime = modified_ms_of(&metadata);
+            if size == 0 && file.expected_size_bytes.unwrap_or(0) > 0 {
+                (
+                    STATUS_CORRUPT.to_string(),
+                    "فایل تأییدشده صفر بایت است در حالی که حجم غیرصفر ثبت شده بود.".to_string(),
+                    Some(size as i64),
+                    mtime,
+                    signature,
+                    "not_checked".to_string(),
+                )
+            } else {
+                (
+                    STATUS_HEALTHY.to_string(),
+                    "مسیر فایل با تأیید دستی کاربر ثبت شد.".to_string(),
+                    Some(size as i64),
+                    mtime,
+                    signature,
+                    "not_checked".to_string(),
+                )
+            }
+        };
+    let size_matches_bind = file
+        .expected_size_bytes
+        .zip(actual_size)
+        .map(|(expected, actual)| if expected == actual { 1i64 } else { 0i64 });
+    let from_status = file.status.clone();
+    let previous_run: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(last_run_id, 0) FROM library_health_records WHERE media_id = ?",
+    )
+    .bind(media_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_error)?
+    .unwrap_or(0);
+
+    // Never steal a path that already belongs to another health row or record.
+    let conflict_health: Option<String> = sqlx::query_scalar(
+        "SELECT media_id FROM library_health_files WHERE normalized_path = ? AND id <> ? LIMIT 1",
+    )
+    .bind(&new_norm)
+    .bind(file_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_error)?;
+    if conflict_health.is_some() {
+        return Err("این مسیر قبلاً برای فایل یا رکورد دیگری ثبت شده است.".to_string());
+    }
+    let other_rows = sqlx::query(
+        "SELECT id, primary_file_path, source_path, target_folder_path FROM media_items WHERE id <> ?",
+    )
+    .bind(media_id)
+    .fetch_all(pool)
+    .await
+    .map_err(db_error)?;
+    for other in other_rows.iter() {
+        let mut paths: Vec<String> = Vec::new();
+        for column in ["primary_file_path", "source_path", "target_folder_path"] {
+            if let Some(value) = opt_text_of(other, column) {
+                paths.push(normalize_path_text(&value));
+            }
+        }
+        if paths.iter().any(|path| path == &new_norm) {
+            let other_id = text_of(other, "id");
+            return Err(format!(
+                "این مسیر قبلاً به رکورد دیگری («{other_id}») متصل است."
+            ));
+        }
+    }
+
+    let mut tx = pool.begin().await.map_err(db_error)?;
+    sqlx::query(
+        "UPDATE library_health_files SET
+            expected_path = ?, normalized_path = ?, resolved_path = ?, status = ?, message = ?,
+            recovery_state = 'manual_confirmed', recovered_from = ?, candidates_json = '[]',
+            readable = 1, size_matches = ?, container_signature = ?, stream_decodable = ?,
+            actual_size_bytes = ?, modified_ms = ?, last_verified_at = ?
+         WHERE id = ? AND media_id = ?",
+    )
+    .bind(new_path)
+    .bind(&new_norm)
+    .bind(new_path)
+    .bind(&status)
+    .bind(&message)
+    .bind(&file.expected_path)
+    .bind(size_matches_bind)
+    .bind(&container_signature)
+    .bind(&stream_decodable)
+    .bind(actual_size)
+    .bind(modified_ms)
+    .bind(now)
+    .bind(file_id)
+    .bind(media_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_error)?;
+    insert_event(
+        &mut tx,
+        media_id,
+        file_id,
+        previous_run,
+        &from_status,
+        &status,
+        new_path,
+        &message,
+        now,
+    )
+    .await?;
+    tx.commit().await.map_err(db_error)?;
+
+    update_media_path_after_reconnect(pool, media_id, &file.expected_path, new_path).await?;
+    update_media_folder_paths_after_confirm(pool, media_id, &old_norm, new_path).await?;
+    refresh_record_aggregate(pool, media_id, previous_run, now).await?;
+    record_detail_at(pool, media_id).await
+}
+
 // ---------------------------------------------------------------------------
 // Tauri commands
 // ---------------------------------------------------------------------------
@@ -2771,6 +3342,14 @@ pub async fn library_health_record_detail(
     media_id: String,
 ) -> Result<HealthRecordDetail, String> {
     record_detail_at(&state.pool, &media_id).await
+}
+
+#[tauri::command]
+pub async fn library_health_confirm_path(
+    state: tauri::State<'_, AppState>,
+    request: HealthConfirmPathRequest,
+) -> Result<HealthRecordDetail, String> {
+    confirm_path_at(&state.pool, &request).await
 }
 
 // ---------------------------------------------------------------------------
@@ -2926,6 +3505,10 @@ mod tests {
         assert_eq!(file_row.status, "healthy");
         assert_eq!(file_row.volume_id, "vol:health-movie");
         assert!(file_row.last_verified_at > 0);
+        assert!(file_row.readable, "opened file must be readable");
+        assert_eq!(file_row.size_matches, Some(true));
+        assert_eq!(file_row.container_signature, "unknown");
+        assert_eq!(file_row.stream_decodable, "not_checked");
 
         // Incremental second run marks the unchanged healthy file.
         let second = run_verify(&pool, "all", None, None).await;
@@ -2990,6 +3573,10 @@ mod tests {
         assert!(record.active_in_library, "offline volume must not hide the record");
         assert_eq!(record.files[0].status, "offline");
         assert_eq!(media_count(&pool).await, 1);
+        let active = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert!(active.iter().any(|item| item.id == "m-off"), "offline record must remain visible in the active library");
+        let filter = crate::models::MediaFilter::default();
+        assert!(!crate::commands::media::search(&pool, &filter).await.unwrap().is_empty());
 
         std::fs::rename(&moved, &root).unwrap();
         disk_identity::test_unregister_volume_id(&root);
@@ -3213,6 +3800,8 @@ mod tests {
         assert_eq!(healthy.status, "healthy");
         assert_eq!(missing.status, "missing");
         assert_eq!(media_count(&pool).await, 1);
+        let active = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert!(active.iter().any(|item| item.id == "s-partial"), "partially missing series must stay in the active library");
         disk_identity::test_unregister_volume_id(&root);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3267,6 +3856,8 @@ mod tests {
         assert_eq!(record.files[0].status, "unknown");
         assert!(record.files[0].message.contains("نامشخص"));
         assert!(record.active_in_library);
+        let active = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert!(active.iter().any(|item| item.id == "m-unknown"), "unknown state must not hide the record");
         disk_identity::test_unregister_volume_id(&root);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3515,6 +4106,291 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn hidden_missing_record_leaves_active_library_but_stays_in_archive() {
+        let root = temp_root("active-lib");
+        disk_identity::test_register_volume_id(&root, "vol:health-active", true);
+        let file = root.join("Movies").join("Hidden.mkv");
+        write_file(&file, 64);
+        let (_db_dir, pool) = test_pool().await;
+        insert_movie(&pool, "m-active", "Hidden", &text(&file), Some(&text(&file)), 64).await;
+        assert_eq!(run_verify(&pool, "all", None, None).await.healthy, 1);
+        assert_eq!(
+            crate::commands::media::fetch_library(&pool).await.unwrap().len(),
+            1
+        );
+
+        std::fs::remove_file(&file).unwrap();
+        let run = run_verify(&pool, "all", None, None).await;
+        assert_eq!(run.missing, 1);
+        let active = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert!(active.is_empty(), "all-missing record must be hidden from the active library");
+        let archive = crate::commands::media::fetch_library_including_inactive(&pool)
+            .await
+            .unwrap();
+        assert_eq!(archive.len(), 1, "export archive must keep inactive records");
+        assert_eq!(archive[0].id, "m-active");
+        let filter = crate::models::MediaFilter {
+            query: Some("Hidden".to_string()),
+            ..Default::default()
+        };
+        assert!(
+            crate::commands::media::search(&pool, &filter).await.unwrap().is_empty(),
+            "search must respect health state"
+        );
+        let all_filter = crate::models::MediaFilter::default();
+        assert!(crate::commands::media::search(&pool, &all_filter)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(media_count(&pool).await, 1, "original media row must remain intact");
+
+        write_file(&file, 64);
+        run_verify(&pool, "all", None, None).await;
+        let active = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, "m-active", "restored record must keep its original ID");
+        assert!(!crate::commands::media::search(&pool, &filter).await.unwrap().is_empty());
+        assert_eq!(media_count(&pool).await, 1);
+        disk_identity::test_unregister_volume_id(&root);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn save_library_does_not_erase_health_state() {
+        let root = temp_root("save-health");
+        disk_identity::test_register_volume_id(&root, "vol:health-save", true);
+        let file = root.join("Movies").join("KeepState.mkv");
+        write_file(&file, 48);
+        let (_db_dir, pool) = test_pool().await;
+        insert_movie(&pool, "m-save", "Keep State", &text(&file), Some(&text(&file)), 48).await;
+        assert_eq!(run_verify(&pool, "all", None, None).await.healthy, 1);
+        std::fs::remove_file(&file).unwrap();
+        run_verify(&pool, "all", None, None).await;
+        assert!(!record_view(&pool, "m-save").await.active_in_library);
+
+        let mut item = crate::commands::media::load_item(&pool, "m-save").await.unwrap();
+        item.title = "Edited Title".to_string();
+        crate::commands::media::persist_library(&pool, &[item.clone()])
+            .await
+            .unwrap();
+
+        let record = record_view(&pool, "m-save").await;
+        assert_eq!(record.status, "missing", "save_library must not erase health state");
+        assert!(!record.active_in_library);
+        assert_eq!(record.files_total, 1);
+        assert_eq!(record.files[0].status, "missing");
+        let title: String = sqlx::query_scalar("SELECT title FROM media_items WHERE id = 'm-save'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(title, "Edited Title");
+        assert_eq!(media_count(&pool).await, 1);
+
+        write_file(&file, 48);
+        run_verify(&pool, "all", None, None).await;
+        let active = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert!(active.iter().any(|row| row.id == "m-save"));
+        disk_identity::test_unregister_volume_id(&root);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn legacy_folder_anchor_needs_manual_confirmation_and_keeps_identity() {
+        let old_root = temp_root("legacy-old");
+        let new_root = temp_root("legacy-new");
+        disk_identity::test_register_volume_id(&old_root, "vol:health-legacy-old", true);
+        disk_identity::test_register_volume_id(&new_root, "vol:health-legacy-new", true);
+        let old_folder = old_root.join("Show").join("Season 01");
+        let new_folder = new_root.join("Library").join("Show").join("Season 01");
+        write_file(&new_folder.join("E01.mkv"), 50);
+        let (_db_dir, pool) = test_pool().await;
+        sqlx::query(
+            "INSERT INTO media_items (id, media_type, title, target_folder_path, created_at)
+             VALUES ('s-legacy', 'series', 'Legacy Show', ?, 1)",
+        )
+        .bind(text(&old_folder))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO seasons (media_id, season_number, episode_count, folder_name, episode_files_json, folder_path)
+             VALUES ('s-legacy', 1, 1, 'Season 01', '[]', ?)",
+        )
+        .bind(text(&old_folder))
+        .execute(&pool)
+        .await
+        .unwrap();
+        crate::commands::library_scanner::scan_root_at(
+            &pool,
+            &text(&new_root),
+            &[],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+        let run = run_verify(&pool, "all", None, None).await;
+        assert_eq!(run.missing, 0, "legacy record without volume identity must not be missing");
+        let record = record_view(&pool, "s-legacy").await;
+        assert_eq!(record.status, "unknown");
+        assert!(record.active_in_library);
+        let file = record.files[0].clone();
+        assert_eq!(file.recovery_state, "needs_review");
+        assert!(
+            file.candidates
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(&text(&new_folder))),
+            "scanner folder candidate expected, got {:?}",
+            file.candidates
+        );
+        assert_eq!(media_count(&pool).await, 1);
+
+        let detail = confirm_path_at(
+            &pool,
+            &HealthConfirmPathRequest {
+                media_id: "s-legacy".to_string(),
+                file_id: file.id.clone(),
+                new_path: text(&new_folder),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(detail.record.status, "healthy");
+        assert!(detail.record.active_in_library);
+        assert_eq!(detail.record.files[0].recovery_state, "manual_confirmed");
+        assert!(detail
+            .events
+            .iter()
+            .any(|event| event.to_status == "healthy" && event.message.contains("تأیید دستی")));
+        assert_eq!(media_count(&pool).await, 1, "manual recovery must not create duplicates");
+        let stored_id: String = sqlx::query_scalar("SELECT id FROM media_items WHERE id = 's-legacy'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(stored_id, "s-legacy");
+        let season_folder: String = sqlx::query_scalar(
+            "SELECT folder_path FROM seasons WHERE media_id = 's-legacy' AND season_number = 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(season_folder.eq_ignore_ascii_case(&text(&new_folder)));
+        let target: String = sqlx::query_scalar(
+            "SELECT target_folder_path FROM media_items WHERE id = 's-legacy'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(target.eq_ignore_ascii_case(&text(&new_folder)));
+        let active = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert!(active.iter().any(|item| item.id == "s-legacy"));
+
+        let later = run_verify(&pool, "all", None, None).await;
+        assert_eq!(later.healthy, 1);
+        assert_eq!(media_count(&pool).await, 1);
+        disk_identity::test_unregister_volume_id(&old_root);
+        disk_identity::test_unregister_volume_id(&new_root);
+        let _ = std::fs::remove_dir_all(&old_root);
+        let _ = std::fs::remove_dir_all(&new_root);
+    }
+
+    #[tokio::test]
+    async fn manual_confirmation_rejects_path_owned_by_another_record() {
+        let root = temp_root("confirm-conflict");
+        disk_identity::test_register_volume_id(&root, "vol:health-conflict", true);
+        let file_a = root.join("Movies").join("A.mkv");
+        let file_b = root.join("Movies").join("B.mkv");
+        write_file(&file_a, 40);
+        write_file(&file_b, 50);
+        let (_db_dir, pool) = test_pool().await;
+        insert_movie(&pool, "m-a", "A", &text(&file_a), Some(&text(&file_a)), 40).await;
+        insert_movie(&pool, "m-b", "B", &text(&file_b), Some(&text(&file_b)), 50).await;
+        assert_eq!(run_verify(&pool, "all", None, None).await.healthy, 2);
+        std::fs::remove_file(&file_a).unwrap();
+        run_verify(&pool, "all", None, None).await;
+        let record = record_view(&pool, "m-a").await;
+        let file = record.files[0].clone();
+        let error = confirm_path_at(
+            &pool,
+            &HealthConfirmPathRequest {
+                media_id: "m-a".to_string(),
+                file_id: file.id.clone(),
+                new_path: text(&file_b),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.contains("رکورد دیگری") || error.contains("ثبت شده"),
+            "unexpected error: {error}"
+        );
+        assert_eq!(media_count(&pool).await, 2);
+        let after = record_view(&pool, "m-a").await;
+        assert_eq!(after.status, "missing");
+        assert!(!after.active_in_library);
+        let active = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert!(!active.iter().any(|item| item.id == "m-a"));
+        assert!(active.iter().any(|item| item.id == "m-b"));
+        disk_identity::test_unregister_volume_id(&root);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn ambiguous_legacy_match_is_not_auto_accepted() {
+        let root = temp_root("legacy-ambiguous");
+        disk_identity::test_register_volume_id(&root, "vol:health-ambiguous", true);
+        let first = root.join("A").join("Ambiguous.mkv");
+        let second = root.join("B").join("Ambiguous.mkv");
+        write_file(&first, 30);
+        write_file(&second, 30);
+        let old_file = root.join("Movies").join("Ambiguous.mkv");
+        let (_db_dir, pool) = test_pool().await;
+        insert_movie(&pool, "m-ambiguous", "Ambiguous", &text(&old_file), Some(&text(&old_file)), 30)
+            .await;
+        crate::commands::library_scanner::scan_root_at(
+            &pool,
+            &text(&root),
+            &[],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let run = run_verify(&pool, "all", None, None).await;
+        assert_eq!(run.path_changed, 0, "ambiguous legacy match must not auto-reconnect");
+        let record = record_view(&pool, "m-ambiguous").await;
+        assert_eq!(record.status, "unknown");
+        let file = record.files[0].clone();
+        assert_eq!(file.recovery_state, "needs_review");
+        assert_eq!(file.candidates.len(), 2);
+        assert!(record.active_in_library);
+        assert_eq!(media_count(&pool).await, 1);
+        let active = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert!(active.iter().any(|item| item.id == "m-ambiguous"));
+        disk_identity::test_unregister_volume_id(&root);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn container_signature_is_bounded_and_informational() {
+        assert_eq!(container_signature_from_bytes(b""), "empty");
+        assert_eq!(
+            container_signature_from_bytes(&[0x1A, 0x45, 0xDF, 0xA3, 0, 0, 0, 0]),
+            "matroska"
+        );
+        assert_eq!(
+            container_signature_from_bytes(b"\0\0\0\x18ftypisom"),
+            "mp4"
+        );
+        assert_eq!(
+            container_signature_from_bytes(b"RIFF\0\0\0\0AVI LIST"),
+            "avi"
+        );
+        assert_eq!(container_signature_from_bytes(&[7u8; 16]), "unknown");
+    }
+
+    #[tokio::test]
     async fn database_migration_backs_up_previous_version_and_keeps_tables() {
         assert_eq!(crate::db::SCHEMA_VERSION, 5);
         let dir = temp_root("migration");
@@ -3551,6 +4427,25 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(tables, 4, "additive health tables must exist after migration");
+        let file_columns = sqlx::query("PRAGMA table_info(library_health_files)")
+            .fetch_all(&reopened)
+            .await
+            .unwrap();
+        let names: Vec<String> = file_columns
+            .iter()
+            .map(|row| text_of(row, "name"))
+            .collect();
+        for required in ["readable", "size_matches", "container_signature", "stream_decodable"] {
+            assert!(
+                names.iter().any(|name| name == required),
+                "missing additive integrity column: {required}"
+            );
+        }
+        let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_one(&reopened)
+            .await
+            .unwrap();
+        assert!(integrity.eq_ignore_ascii_case("ok"));
         reopened.close().await;
         let _ = std::fs::remove_dir_all(&dir);
     }

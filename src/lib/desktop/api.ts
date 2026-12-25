@@ -51,6 +51,7 @@ import type {
   LibraryScanRoot,
   LibraryScanStatus,
   LibraryScanFile,
+  LibraryHealthConfirmPathRequest,
   LibraryHealthRecord,
   LibraryHealthRecordDetail,
   LibraryHealthRun,
@@ -1099,6 +1100,29 @@ export function listenLibraryHealthProgress(
   handler: (progress: LibraryHealthRun) => void
 ): Promise<() => void> {
   return listenDesktopEvent<LibraryHealthRun>('library-health-progress', handler);
+}
+
+export async function confirmLibraryHealthPath(
+  request: LibraryHealthConfirmPathRequest
+): Promise<LibraryHealthRecordDetail> {
+  if (!isDesktop()) {
+    throw new Error('تأیید دستی مسیر فقط در نسخه دسکتاپ در دسترس است.');
+  }
+  return invokeCommand<LibraryHealthRecordDetail>('library_health_confirm_path', {
+    request,
+  });
+}
+
+/** Active library view (records with all files missing are excluded by the backend). */
+export async function loadActiveLibrary(): Promise<MediaItem[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<MediaItem[]>('load_library');
+}
+
+/** Full archive for export: includes inactive records hidden from the active library. */
+export async function loadLibraryArchive(): Promise<MediaItem[]> {
+  if (!isDesktop()) return [];
+  return invokeCommand<MediaItem[]>('load_library_archive');
 }
 
 // Internal Trash / Recovery

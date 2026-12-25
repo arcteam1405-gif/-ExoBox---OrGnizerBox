@@ -63,7 +63,37 @@ export const RECOVERY_STATE_LABELS: Record<string, string> = {
   reconnected: 'اتصال مجدد خودکار',
   needs_review: 'نیاز به بازبینی دستی',
   restored: 'بازگشته در همان مسیر',
+  manual_confirmed: 'تأیید دستی مسیر',
 };
+
+export const CONTAINER_SIGNATURE_LABELS: Record<string, string> = {
+  matroska: 'Matroska / WebM',
+  mp4: 'MP4 / MOV',
+  avi: 'AVI',
+  flv: 'FLV',
+  asf: 'ASF / WMV',
+  mpeg_ts: 'MPEG-TS',
+  mpeg_ps: 'MPEG-PS',
+  directory: 'پوشه',
+  empty: 'خالی',
+  unreadable: 'خوانده نشد',
+  unknown: 'نامشخص (سرآیند شناخته نشد)',
+};
+
+export function containerSignatureLabel(signature: string): string {
+  return CONTAINER_SIGNATURE_LABELS[signature] || signature || '—';
+}
+
+export function sizeMatchLabel(matches: boolean | null | undefined): string {
+  if (matches === null || matches === undefined) return 'نامشخص';
+  return matches ? 'یکسان' : 'متفاوت';
+}
+
+export function streamDecodableLabel(value: string): string {
+  if (value === 'not_checked' || !value) return 'بررسی‌نشده (خارج از محدوده Phase 1)';
+  if (value === 'not_applicable') return 'موضوعیت ندارد (پوشه)';
+  return value;
+}
 
 export const HEALTH_FILTER_LABELS: Record<HealthFilterKey, string> = {
   all: 'همه',

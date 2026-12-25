@@ -90,6 +90,7 @@ const GROUPS: NavGroup[] = [
       { key: 'library:animation', label: 'انیمیشن و مستند', icon: Shapes, target: { type: 'library', section: 'animation' } },
       { key: 'library:favorites', label: 'علاقه‌مندی‌ها', icon: Star, target: { type: 'library', section: 'favorites' } },
       { key: 'health', label: 'سلامت کتابخانه', icon: ShieldCheck, target: { type: 'workspace', mode: 'health' } },
+      { key: 'recovery', label: 'بازیابی کتابخانه', icon: FolderInput, target: { type: 'workspace', mode: 'recovery' } },
     ],
   },
   {

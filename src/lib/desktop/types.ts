@@ -1100,12 +1100,22 @@ export interface LibraryHealthFile {
   modifiedMs: number | null;
   status: string;
   message: string;
+  readable: boolean;
+  sizeMatches: boolean | null;
+  containerSignature: string;
+  streamDecodable: string;
   recoveryState: string;
   recoveredFrom: string;
   candidates: string[];
   lastRunId: number | null;
   firstSeenAt: number;
   lastVerifiedAt: number;
+}
+
+export interface LibraryHealthConfirmPathRequest {
+  mediaId: string;
+  fileId: string;
+  newPath: string;
 }
 
 export interface LibraryHealthRecord {

@@ -29,5 +29,6 @@ export const WORKSPACE_LABELS: Record<WorkspaceMode, string> = {
   verify: 'اعتبارسنجی متادیتا',
   inbox: 'اسکن و شناسایی',
   health: 'سلامت کتابخانه',
+  recovery: 'بازیابی کتابخانه',
   f2m: 'پایگاه‌داده فیلم‌ها و اسکرپر',
 };

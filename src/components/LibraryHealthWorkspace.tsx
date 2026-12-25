@@ -32,6 +32,7 @@ import type {
 import type { StorageDrive } from '../types/media';
 import {
   computeRunProgress,
+  containerSignatureLabel,
   countRecordsByFilter,
   fileDisplayPath,
   filterHealthRecords,
@@ -45,6 +46,8 @@ import {
   recordTypeLabel,
   recoveryStateLabel,
   runStatusLabel,
+  sizeMatchLabel,
+  streamDecodableLabel,
   summaryCards,
   HEALTH_FILTER_LABELS,
   type HealthFilterKey,
@@ -89,7 +92,13 @@ function isRunPayload(value: unknown): value is LibraryHealthRun {
   return typeof candidate.status === 'string' && typeof candidate.recordsTotal === 'number';
 }
 
-export function LibraryHealthWorkspace({ drives = [] }: { drives?: StorageDrive[] }) {
+export function LibraryHealthWorkspace({
+  drives = [],
+  onLibraryChanged,
+}: {
+  drives?: StorageDrive[];
+  onLibraryChanged?: () => void;
+}) {
   const [status, setStatus] = useState<LibraryHealthStatus>(EMPTY_STATUS);
   const [records, setRecords] = useState<LibraryHealthRecord[]>([]);
   const [history, setHistory] = useState<LibraryHealthRun[]>([]);
@@ -105,6 +114,11 @@ export function LibraryHealthWorkspace({ drives = [] }: { drives?: StorageDrive[
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const mountedRef = useRef(true);
+  const onLibraryChangedRef = useRef(onLibraryChanged);
+
+  useEffect(() => {
+    onLibraryChangedRef.current = onLibraryChanged;
+  }, [onLibraryChanged]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -147,6 +161,8 @@ export function LibraryHealthWorkspace({ drives = [] }: { drives?: StorageDrive[
         setStatus((prev) => ({ ...prev, active: payload.status === 'running', run: payload }));
         if (isTerminalRun(payload)) {
           void loadAll();
+          // Active library changed: hidden/restored records must refresh now.
+          onLibraryChangedRef.current?.();
         }
       } else {
         const failed = payload as unknown as { status?: string; message?: string };
@@ -257,7 +273,7 @@ export function LibraryHealthWorkspace({ drives = [] }: { drives?: StorageDrive[
               سلامت کتابخانه
             </h1>
             <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-              بررسی فقط‌خواندنی فایل‌های کتابخانه: هیچ فایلی جابه‌جا، تغییرنام یا حذف نمی‌شود و هیچ رکورد کتابخانه‌ای حذف نمی‌شود.
+              بررسی فقط‌خواندنی فایل‌های کتابخانه: وجود فایل، خوانا بودن، تطابق اندازه و بررسی محدود سرآیند محفظه (فقط چند بایت اول) کنترل می‌شود. پخش‌پذیری کامل جریان ویدئو در این فاز بررسی نمی‌شود. هیچ فایلی جابه‌جا، تغییرنام یا حذف نمی‌شود و هیچ رکورد کتابخانه‌ای حذف نمی‌شود.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -616,7 +632,7 @@ export function LibraryHealthWorkspace({ drives = [] }: { drives?: StorageDrive[
                       style={{ borderColor: 'var(--border)' }}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[11.5px] font-medium" dir="ltr">
+                        <span className="min-w-0 break-all text-[11.5px] font-medium" dir="ltr">
                           {file.fileName}
                         </span>
                         <span className={`exo-badge ${healthStatusTone(file.status)} shrink-0`}>
@@ -631,6 +647,13 @@ export function LibraryHealthWorkspace({ drives = [] }: { drives?: StorageDrive[
                         <span>حجم واقعی: {formatHealthBytes(file.actualSizeBytes)}</span>
                         <span dir="ltr">Volume: {file.volumeId || '—'}</span>
                         <span dir="ltr">Root: {file.volumeRoot || '—'}</span>
+                      </div>
+                      <div className="mt-1 grid grid-cols-2 gap-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                        <span>خوانا: {file.readable ? 'بله' : 'خیر'}</span>
+                        <span>تطابق اندازه: {sizeMatchLabel(file.sizeMatches)}</span>
+                        <span>سرآیند محفظه: {containerSignatureLabel(file.containerSignature)}</span>
+                        <span>ساختار کامل محفظه: فقط سرآیند بررسی شد (اعتبارسنجی کامل انجام نشد)</span>
+                        <span>پخش‌پذیری جریان: {streamDecodableLabel(file.streamDecodable)}</span>
                       </div>
                       {file.recoveryState && file.recoveryState !== 'none' ? (
                         <p className="mt-1 text-[10.5px]" style={{ color: 'var(--text-secondary)' }}>

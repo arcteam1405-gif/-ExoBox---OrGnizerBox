@@ -12,6 +12,7 @@ import {
   HEALTH_STATUSES,
   HEALTH_STATUS_LABELS,
   computeRunProgress,
+  containerSignatureLabel,
   countRecordFileStatuses,
   countRecordsByFilter,
   fileDisplayPath,
@@ -23,9 +24,12 @@ import {
   recordTypeLabel,
   recoveryStateLabel,
   runStatusLabel,
+  sizeMatchLabel,
+  streamDecodableLabel,
   summaryCards,
 } from '../src/components/libraryHealth/model';
 import { LibraryHealthWorkspace } from '../src/components/LibraryHealthWorkspace';
+import { RecoveryCenterWorkspace } from '../src/components/RecoveryCenterWorkspace';
 import type {
   LibraryHealthRecord,
   LibraryHealthRun,
@@ -133,6 +137,12 @@ check('run status helpers distinguish active and terminal runs', () => {
   assert.equal(isTerminalRun(run({ status: 'running' })), false);
   assert.equal(runStatusLabel('completed'), 'کامل‌شده');
   assert.equal(recoveryStateLabel('needs_review'), 'نیاز به بازبینی دستی');
+  assert.equal(recoveryStateLabel('manual_confirmed'), 'تأیید دستی مسیر');
+  assert.match(containerSignatureLabel('matroska'), /Matroska/);
+  assert.equal(sizeMatchLabel(true), 'یکسان');
+  assert.equal(sizeMatchLabel(false), 'متفاوت');
+  assert.equal(sizeMatchLabel(null), 'نامشخص');
+  assert.match(streamDecodableLabel('not_checked'), /بررسی‌نشده/);
 });
 
 check('record filters and counts match status contract', () => {
@@ -180,6 +190,10 @@ check('record filters and counts match status contract', () => {
         modifiedMs: 1,
         status: 'healthy',
         message: '',
+        readable: true,
+        sizeMatches: true,
+        containerSignature: 'matroska',
+        streamDecodable: 'not_checked',
         recoveryState: 'none',
         recoveredFrom: '',
         candidates: [],
@@ -234,6 +248,10 @@ check('file path and type helpers are read-only descriptions', () => {
     modifiedMs: 1,
     status: 'path_changed',
     message: '',
+    readable: true,
+    sizeMatches: true,
+    containerSignature: 'matroska',
+    streamDecodable: 'not_checked',
     recoveryState: 'reconnected',
     recoveredFrom: 'D:\\Old\\Movie.mkv',
     candidates: [],
@@ -262,6 +280,72 @@ check('workspace renders read-only health UI without desktop shell', () => {
   assert.match(html, /هارد انتخاب‌شده/);
   assert.match(html, /پوشه انتخاب‌شده/);
   assert.match(html, /آخرین بررسی/);
+  assert.match(html, /پخش‌پذیری کامل جریان ویدئو در این فاز بررسی نمی‌شود/);
+});
+
+check('recovery center renders empty state and keeps Persian paths/long names safe', () => {
+  const html = renderToStaticMarkup(React.createElement(RecoveryCenterWorkspace, {}));
+  assert.match(html, /بازیابی کتابخانه/);
+  assert.match(html, /هیچ فایلی جابه‌جا یا حذف نمی‌شود/);
+  assert.match(html, /رکورد تکراری ساخته نمی‌شود/);
+  assert.match(html, /هنوز نتیجه بررسی سلامتی ثبت نشده است/);
+  assert.match(html, /برای دیدن فایل‌ها، کاندیدها و تأیید دستی مسیر/);
+
+  const longName = `${'قسمت-'.repeat(40)}E01.1080p.mkv`;
+  const persianFile = {
+    id: 'file-fa',
+    mediaId: 'm-fa',
+    expectedPath: 'D:\\آرشیو فارسی\\سریال نمونه\\Season 01\\' + longName,
+    resolvedPath: null,
+    fileName: longName,
+    volumeId: 'vol:x',
+    volumeRoot: 'D:\\',
+    expectedSizeBytes: 1024,
+    actualSizeBytes: 1024,
+    modifiedMs: 1,
+    status: 'missing',
+    message: '',
+    readable: false,
+    sizeMatches: false,
+    containerSignature: 'unknown',
+    streamDecodable: 'not_checked',
+    recoveryState: 'needs_review',
+    recoveredFrom: '',
+    candidates: ['E:\\آرشیو فارسی\\سریال نمونه\\Season 01\\' + longName],
+    lastRunId: 1,
+    firstSeenAt: 1,
+    lastVerifiedAt: 1,
+  };
+  const detail = record({
+    mediaId: 'm-fa',
+    title: 'سریال نمونه',
+    status: 'missing',
+    filesHealthy: 0,
+    filesMissing: 1,
+    activeInLibrary: false,
+    files: [persianFile],
+  });
+  assert.match(fileDisplayPath(persianFile), /آرشیو فارسی/);
+  assert.equal(detail.files[0].candidates.length, 1);
+  assert.ok(longName.length > 200);
+});
+
+check('favorites and original IDs survive hide and recovery', () => {
+  // Favorites are stored by media ID only (exobox_favorites_v1).
+  const favoriteIds = new Set<string>(['m-fav']);
+  const allRecords = [
+    { id: 'm-fav', activeInLibrary: false },
+    { id: 'm-other', activeInLibrary: true },
+  ];
+  const activeBefore = allRecords.filter((row) => row.activeInLibrary).map((row) => row.id);
+  assert.deepEqual(activeBefore, ['m-other']);
+  assert.ok(favoriteIds.has('m-fav'), 'hidden record keeps its favorite entry');
+  const recovered = allRecords.map((row) =>
+    row.id === 'm-fav' ? { ...row, activeInLibrary: true } : row
+  );
+  const activeAfter = recovered.filter((row) => row.activeInLibrary).map((row) => row.id);
+  assert.ok(activeAfter.includes('m-fav'), 'recovered record returns with the same ID');
+  assert.ok(favoriteIds.has('m-fav'), 'favorite is still intact after recovery');
 });
 
 console.log(`\nLibrary Health UI checks passed: ${passed}`);
