@@ -70,3 +70,13 @@
 1. تأیید نتیجه CI ویندوز برای `4adb289` (Core Rust tests + Stage C TS + build).
 2. تأیید کاربر روی ویندوز با build جدید و کپی داده آزمایشی.
 3. پس از تأیید و دستور صریح: Stage D (نسخه‌های چندتطبیقی/صوت/زیرنویس) یا Stage E (Storage) طبق Roadmap.
+
+## ۸. نتیجه واقعی Push و CI (ثبت پس از اتمام)
+- Push انجام شد: `c944225..db3658f..17e7392` روی `feature/storage-completion` (fast-forward، بدون Force)؛ `main` دست‌نخورده `b95e0de`.
+- **CI ویندوز run #51806038514 روی `17e7392` (شامل کد `4adb289`): COMPLETED / SUCCESS.**
+  - https://github.com/arcteam1405-gif/-ExoBox---OrGnizerBox/actions/runs/51806038514
+  - مراحل موفق: TypeScript check، Organizer path integrity (۱۷)، series architecture (۱۰)، Stage B identification (۸)، Stage B UI/persistence (۹)، debugging regression (۷)، **Stage C identity (۶)**، Web build، TransferEngine tests، Main Tauri Rust check، **Core Rust tests (شامل `identity::tests` و `stage_c_*` جدید)**، ساخت NSIS/MSI و انتشار Release.
+- Release: **EXOBOX Windows development — 1.2.0 (build 31)** روی commit `17e7392292585f9185f624e2ca76d1df9465b7bf`.
+  - NSIS `EXOBOX-Setup-windows-x64.exe` SHA-256: `54177f253b1ed57f6f2382251c4735a114822c2b9485bbd766fef5e9cd065f23`
+  - MSI `EXOBOX-Setup-windows-x64.msi` SHA-256: `db959db8cb4aee61d94a12218dfd0c17a713be0bd964b320c89ea70c6d79019e`
+- موفقیت CI/بیلد برابر با تأیید GUI ویندوز یا آرشیو واقعی نیست؛ آن موارد همچنان **NOT VERIFIED** هستند.

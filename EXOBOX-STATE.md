@@ -30,3 +30,4 @@
 - افزوده‌شده: `organizer/identity.rs` (کلیدهای مستقل Series/Season/Episode/File؛ قسمت بدون شماره کلید فایل)، `identity_matches` ایمن‌تر (نام فایل + هویت سریال/قسمت)، `insert_item`/`merge_media` حفظ هویت در payload ناقص، `mediaIdentityKeys` در TS و fallback سال‌دار `seriesIdentityOf`، کلید مشترک `aggregateSeries`/`analyzeVersions`.
 - تست‌ها: Stage C identity ۶ پاس؛ Stage B ID ۸؛ Stage B UI ۹؛ debug ۷؛ architecture ۱۰؛ path ۱۷؛ tsc=0؛ build:web=0. تست‌های Rust جدید (۶ identity + ۳ DB) فقط CI ویندوز (کامپایلر محلی نیست).
 - NOT VERIFIED: CI برای `4adb289`، GUI ویندوز، نصب/اسکن آرشیو واقعی. `.vibe-changes/` BLOCKED.
+- CI ویندوز run `51806038514` روی `17e7392` (شامل کد `4adb289`): **completed / success**؛ همه تست‌های TS/Rust جدید و بیلد/انتشار موفق. Release **build 31**، NSIS SHA-256 `54177f253b1ed57f6f2382251c4735a114822c2b9485bbd766fef5e9cd065f23`. GUI/آرشیو واقعی همچنان NOT VERIFIED.

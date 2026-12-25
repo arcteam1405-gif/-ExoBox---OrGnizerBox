@@ -28,3 +28,4 @@
 5. محدودیت: `rustc`/`cargo` روی VM نیست؛ تست‌های Rust جدید فقط در CI ویندوز اجرا می‌شوند. Database/Migration/TransferEngine/Trash/mover تغییر نکردند؛ هیچ فایل واقعی تغییر نکرد.
 6. کامیت کد `4adb289` روی `feature/storage-completion`؛ `main` دست‌نخورده. گزارش: `EXOBOX-STAGE-C-IDENTITY-REPORT.md`.
 7. Push: `c944225..db3658f` به `feature/storage-completion` (fast-forward، بدون Force)؛ `main` دست‌نخورده. این کامیت ثبت وضعیت Push، CI ویندوز برای کد `4adb289` را فعال می‌کند.
+8. CI ویندوز run `51806038514` روی `17e7392`: completed/success — Stage C identity (۶)، Stage B (۸/۹)، debug (۷)، architecture (۱۰)، path (۱۷)، TransferEngine tests، Main Tauri Rust check، Core Rust tests (شامل تست‌های جدید identity/stage_c) و بیلد/انتشار موفق. Release build 31 (NSIS SHA-256 `54177f253b1ed57f6f2382251c4735a114822c2b9485bbd766fef5e9cd065f23`). GUI/آرشیو واقعی NOT VERIFIED.

@@ -154,3 +154,9 @@ Frontend/TypeScript:
 ## کار دقیق Agent بعدی
 1. CI ویندوز `4adb289` را بررسی و هر failure واقعی Rust را رفع کن (تست موجود را حذف/ضعیف نکن).
 2. پس از تأیید ویندوز و دستور صریح کاربر، Stage D یا Stage E طبق Roadmap را شروع کن؛ قبل از آن چیزی را تغییر نده.
+
+## نتیجه نهایی CI و Release (افزوده پس از اتمام)
+- CI ویندوز run `51806038514` روی `17e7392` (شامل کد `4adb289`): **completed / success** — Stage C identity (۶)، Stage B ID (۸)، Stage B UI (۹)، debug regression (۷)، architecture (۱۰)، path (۱۷)، TransferEngine tests، Main Tauri Rust check، Core Rust tests (شامل `identity::tests` و `stage_c_*`) و ساخت/انتشار نصب‌کننده موفق.
+- Release: **EXOBOX Windows development 1.2.0 build 31**، commit `17e7392292585f9185f624e2ca76d1df9465b7bf`، NSIS SHA-256 `54177f253b1ed57f6f2382251c4735a114822c2b9485bbd766fef5e9cd065f23`، MSI SHA-256 `db959db8cb4aee61d94a12218dfd0c17a713be0bd964b320c89ea70c6d79019e`.
+- Push نهایی: `feature/storage-completion = 17e7392` + همین کامیت مستندات `[skip ci]`. `main` دست‌نخورده `b95e0de`.
+- NOT VERIFIED: نصب build 31، GUI ویندوز، اسکن آرشیو/هارد/کاتالوگ واقعی.
