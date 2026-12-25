@@ -210,3 +210,14 @@ EXOBOX برای Library Health Check زیرساخت‌های مفیدی دارد
 - هیچ قابلیت Health Check کامل وجود ندارد، اما همه اجزای پایه (Scanner افزایشی، هویت Volume، Trash/Restore، TransferEngine، Enrichment/TMDB/کاتالوگ، Backup/Migration) در کد واقعی موجود و قابل بازاستفاده‌اند.
 - بزرگ‌ترین شکاف‌ها: نبود جدول/مدل سلامت و هش رسانه، جدا بودن Scanner از `media_items`، نبود UI/ناوبری Health، نبود Recovery Center، نبود وضعیت مستقل Poster/Backdrop و بک‌دراپ دانلودی، و نبود تشخیص تکراری فایلی.
 - آماده شروع Phase 1 پس از تأیید صریح کاربر.
+
+---
+
+## 8. پیاده‌سازی Phase 1 (۲۰۲۶-۱۲-۲۵) — انجام‌شده
+
+- کامیت‌های کد: `9f3c415` و `22be51d` روی `feature/storage-completion`؛ `main` دست‌نخورده (`b95e0de`).
+- ماژول `src-tauri/src/commands/library_health.rs` با جدول‌های افزایشی `library_health_runs/records/files/events`، `SCHEMA_VERSION=5` و بکاپ قبل از Migration، بررسی فقط‌خواندنی هر فایل، پشتیبانی چندفایلی/چندVolume، حفاظت آفلاین و اتصال مجدد ایمن پیاده شد.
+- UI جدید «سلامت کتابخانه» (`LibraryHealthWorkspace.tsx` + `libraryHealth/model.ts`) اضافه شد؛ فقط‌خواندنی.
+- CI: فیلترهای `library_health::`, `disk_identity::`, `data_manager::`, `enrichment::`, `local_assets::` اضافه شدند. Run `51832814814` روی `22be51d`: **completed / success** (شامل ۱۸ تست Rust جدید، ۷ تست UI، بیلد NSIS/MSI و انتشار build 33).
+- گزارش کامل، فهرست فایل‌ها، نتایج تست و ریسک‌ها: `EXOBOX-LIBRARY-HEALTH-PHASE-1-REPORT.md`.
+- GUI ویندوز و آرشیو/هارد واقعی NOT VERIFIED. Phase 2/3 شروع نشده است.

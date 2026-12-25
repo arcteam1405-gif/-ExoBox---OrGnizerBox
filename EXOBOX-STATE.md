@@ -37,3 +37,12 @@
 - خلاصه: زیرساخت‌های قابل بازاستفاده (Scanner افزایشی، هویت Volume، Trash/Restore، TransferEngine، Enrichment/TMDB/کاتالوگ، Backup/Migration) موجودند؛ اما Health Check یکپارچه وجود ندارد: نبود جدول/مدل سلامت و SHA-256 رسانه، جدا بودن Scanner از `media_items`، نبود تشخیص تکراری فایلی، نبود وضعیت مستقل Poster/Backdrop و کش بک‌دراپ، نبود Recovery Center و UI/ناوبری Health، نبود گزارش کامل Storage Audit.
 - تست اجراشده در Phase 0: هیچ (ممیزی فقط‌خواندنی). CI قدیمی build 31 موفق بود. GUI/آرشیو واقعی NOT VERIFIED؛ `.vibe-changes/` BLOCKED.
 - مرحله بعد: توقف تا تأیید صریح کاربر برای Phase 1.
+
+## به‌روزرسانی ۲۰۲۶-۱۲-۲۵ — Library Health Check Phase 1 (انجام‌شده)
+- گزارش کامل: `EXOBOX-LIBRARY-HEALTH-PHASE-1-REPORT.md`
+- کامیت‌های کد: `9f3c415` (پیاده‌سازی) و `22be51d` (رفع کامپایل `FileSpec`)؛ Remote `feature/storage-completion = 22be51d` (+ کامیت مستندات)؛ `main = b95e0de` دست‌نخورده.
+- افزوده‌شده: ماژول `library_health.rs` (جدول‌های افزایشی سلامت، `SCHEMA_VERSION=5` + بکاپ Migration، بررسی فقط‌خواندنی، ۸ وضعیت، چندفایلی/چندVolume، اتصال مجدد ایمن با `library_scan_files`، محدوده all/drive/folder، افزایشی، لغو/قطعی امن، ۶ فرمان Tauri)، توابع تست/ریشه در `disk_identity.rs`، UI «سلامت کتابخانه» + API/تایپ، تست UI و ۱۸ تست Rust مصنوعی، فیلترهای جدید CI.
+- تست‌های محلی: `tsc --noEmit` موفق، `build:web` موفق، `library-health-ui-test.ts` ۷ پاس.
+- CI ویندوز run `51832814814` روی `22be51d`: **completed / success** — Rust check، Core Rust tests (شامل `library_health::`، `disk_identity::`، `data_manager::`، `enrichment::`، `local_assets::`)، تست UI، بیلد NSIS/MSI و انتشار موفق.
+- Release: **EXOBOX Windows development 1.2.0 build 33**، Commit `22be51d`، NSIS SHA-256 `92f55ec22041d9b75991b58e32b477d460e61ac5ceae8895b624b75d1e133ea5`.
+- NOT VERIFIED: GUI واقعی ویندوز، دیدار بصری صفحه سلامت، آرشیو/هارد/ACL واقعی ویندوز، اجرای واقعی `save_library` در GUI. Phase 2/3 شروع نشده؛ `.vibe-changes/` BLOCKED.

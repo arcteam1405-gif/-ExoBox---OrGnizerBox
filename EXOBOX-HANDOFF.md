@@ -160,3 +160,10 @@ Frontend/TypeScript:
 - Release: **EXOBOX Windows development 1.2.0 build 31**، commit `17e7392292585f9185f624e2ca76d1df9465b7bf`، NSIS SHA-256 `54177f253b1ed57f6f2382251c4735a114822c2b9485bbd766fef5e9cd065f23`، MSI SHA-256 `db959db8cb4aee61d94a12218dfd0c17a713be0bd964b320c89ea70c6d79019e`.
 - Push نهایی: `feature/storage-completion = 17e7392` + همین کامیت مستندات `[skip ci]`. `main` دست‌نخورده `b95e0de`.
 - NOT VERIFIED: نصب build 31، GUI ویندوز، اسکن آرشیو/هارد/کاتالوگ واقعی.
+
+## ۲۰۲۶-۱۲-۲۵ — Library Health Check Phase 1
+- گزارش کامل: `EXOBOX-LIBRARY-HEALTH-PHASE-1-REPORT.md`
+- کامیت‌ها: `9f3c415`، `22be51d`؛ شاخه `feature/storage-completion`؛ `main = b95e0de`.
+- فایل‌های جدید: `src-tauri/src/commands/library_health.rs`، `src/components/LibraryHealthWorkspace.tsx`، `src/components/libraryHealth/model.ts`، `scripts/library-health-ui-test.ts`، `EXOBOX-LIBRARY-HEALTH-PHASE-1-REPORT.md`.
+- ویرایش‌ها: `windows-release.yml`، `disk_identity.rs`، `commands/mod.rs`، `db/mod.rs`، `lib.rs`، `App.tsx`، `AppSidebar.tsx`، `navigation.ts`، `desktop/api.ts`، `desktop/types.ts`، `types/media.ts`، مستندات ریشه.
+- CI: run `51832814814` build 33 روی `22be51d` موفق. ۱۸ تست Rust جدید و ۷ تست UI پاس شدند. GUI ویندوز و آرشیو واقعی NOT VERIFIED.

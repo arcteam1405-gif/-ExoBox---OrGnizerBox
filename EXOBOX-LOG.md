@@ -29,3 +29,10 @@
 6. کامیت کد `4adb289` روی `feature/storage-completion`؛ `main` دست‌نخورده. گزارش: `EXOBOX-STAGE-C-IDENTITY-REPORT.md`.
 7. Push: `c944225..db3658f` به `feature/storage-completion` (fast-forward، بدون Force)؛ `main` دست‌نخورده. این کامیت ثبت وضعیت Push، CI ویندوز برای کد `4adb289` را فعال می‌کند.
 8. CI ویندوز run `51806038514` روی `17e7392`: completed/success — Stage C identity (۶)، Stage B (۸/۹)، debug (۷)، architecture (۱۰)، path (۱۷)، TransferEngine tests، Main Tauri Rust check، Core Rust tests (شامل تست‌های جدید identity/stage_c) و بیلد/انتشار موفق. Release build 31 (NSIS SHA-256 `54177f253b1ed57f6f2382251c4735a114822c2b9485bbd766fef5e9cd065f23`). GUI/آرشیو واقعی NOT VERIFIED.
+
+## ۲۰۲۶-۱۲-۲۵ — Library Health Phase 1
+1. پیاده‌سازی ماژول `library_health.rs` (جدول‌های افزایشی، ۸ وضعیت، چندفایلی/چندVolume، حفاظت آفلاین، اتصال مجدد ایمن، محدوده/لغو/قطعی، ۶ فرمان Tauri)؛ `SCHEMA_VERSION=5` با بکاپ Migration.
+2. UI «سلامت کتابخانه» (فقط‌خواندنی) + API/تایپ + SSR/model test؛ اتصال به AppSidebar/App.
+3. ۱۸ تست Rust مصنوعی + ۷ تست UI؛ فیلترهای CI جدید (`library_health::`, `disk_identity::`, `data_manager::`, `enrichment::`, `local_assets::`).
+4. کامیت‌ها `9f3c415`، `22be51d`؛ CI run `51831624296` روی `9f3c415` با یک خطای کامپایل شکست خورد؛ رفع در `22be51d`؛ run `51832814814` completed/success؛ Release build 33 (NSIS SHA-256 `92f55ec22041d9b75991b58e32b477d460e61ac5ceae8895b624b75d1e133ea5`).
+5. گزارش کامل: `EXOBOX-LIBRARY-HEALTH-PHASE-1-REPORT.md`. GUI/آرشیو واقعی NOT VERIFIED. Phase 2/3 شروع نشد.
