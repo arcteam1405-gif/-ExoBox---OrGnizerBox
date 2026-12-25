@@ -22,7 +22,7 @@
 | 1 | P0 | سلامت مسیرها + بازیابی Catalog + «تطبیق فایل‌های باقی‌مانده» | IMPLEMENTED / TESTED (CI)؛ GUI NOT VERIFIED | بخش مسیرها: `749af04` (CI run #24 موفق). دکمه «تطبیق فایل‌های باقی‌مانده»: `48ca091` (۱۷ تست TS + CI run #25 موفق) | `EXOBOX-ORGANIZER-PATH-INTEGRITY-REPORT.md`، `EXOBOX-PHASE1-ADDENDUM.md` |
 | 2 | P0 | اصلاح TransferEngine (Move اتمیک همان Volume، هویت واقعی Volume، بین Volumeها) | IMPLEMENTED / TESTED (موتور محلی + CI ویندوز)؛ GUI NOT VERIFIED | `c8b53b1`: تست‌های ۲۴–۲۷ سناریو پاس (۳+۲۹ محلی)؛ CI run #25 موفق: TransferEngine tests + Core Rust tests شامل `mover::` جدید + بیلد NSIS/MSI | `EXOBOX-PHASE2-TRANSFER-ENGINE-REPORT.md` |
 | 3 | P0 | Trash و حذف امن | IMPLEMENTED / TESTED (CI)؛ GUI NOT VERIFIED | `d5d63d0`، `8fe2a1f`؛ CI run #21/#24 موفق | `EXOBOX-TRASH-AND-ORGANIZER-REPORT.md` |
-| 4 | P1 | شناسایی فیلم/سریال + نگاشت دستی سریال‌های قدیمی ایرانی | PARTIALLY IMPLEMENTED | الگوهای S01E02/S01.E02/1x02/Season 1 Episode 02/S01/E02/قسمت/فصل + ارقام فارسی/عربی در `normalize.rs` و تست‌ها؛ نگاشت دستی سریال قدیمی ایرانی + سال شمسی: NOT_STARTED | — |
+| 4 | P1 | شناسایی فیلم/سریال + نگاشت دستی سریال‌های قدیمی ایرانی | IMPLEMENTED / TESTED (CI)؛ GUI NOT VERIFIED | Stage B: `ea1a0e7` + `22b6499`؛ CI run #28 موفق. گروه چندفرمتی، سال شمسی، Natural Sort، شماره گمشده، کنترل‌های دستی پایدار و درخت سریال/Preview؛ نگاشت کامل جدول کاتالوگ برای سریال قدیمی هنوز نیست | `EXOBOX-STAGE-B-IDENTIFICATION-REPORT.md` |
 | 5 | P1 | نسخه‌ها/HardSub/Duplicate | PARTIALLY IMPLEMENTED | گروه‌بندی نسخه در `model.ts::analyzeVersions` بر اساس کیفیت+زبان؛ HardSub (`audio='sub'`) از دوبله جداست؛ تشخیص تکراری فقط heuristic کیفیت/زبان و بدون Hash/AudioTrack | — |
 | 6 | P2 | تحلیل صوت و زبان‌ها | PARTIALLY IMPLEMENTED | `probe_cache.rs`: codec صوتی/تصویری، `audio_languages`، `subtitle_languages` در سطح فایل + کش؛ فهرست کامل ترک‌ها (کانال/عنوان/default/codec هر ترک) و UI و انتخاب: NOT_STARTED. هیچ حذفی انجام نمی‌شود. | — |
 | 7 | P1 | بنر/پوستر/Trailer | PARTIALLY IMPLEMENTED / NOT VERIFIED | TMDB `backdropUrl`/پوستر، پرچم‌های اسکرپر، `trailers.rs` (yt-dlp)، `enrichment.rs`، `PosterImage`؛ صف پس‌زمینه واحد با Retry/تشخیص خرابی/عدم توقف انتقال و UX یکنواخت بنر افقی: نیازمند تکمیل و تأیید | — |
@@ -42,7 +42,7 @@
 | EXO-002 | 1 | تطبیق فایل‌های باقی‌مانده | IMPLEMENTED / TESTED (TS + CI)؛ GUI NOT VERIFIED | `48ca091`؛ `isRemainingEntry` + دکمه/فیلتر/کارت داشبورد؛ تست‌های ۱۵–۱۷؛ CI run #25 موفق (Organizer path integrity checks) | تأیید بصری ویندوز و تست با کاتالوگ واقعی روی کپی داده |
 | EXO-003 | 7 | مدیریت بنر/پوستر/Trailer | PARTIALLY IMPLEMENTED / NOT VERIFIED | — | یکپارچه‌سازی صف پس‌زمینه، Retry، تشخیص تصویر خراب، نمایش بنر افقی مستقل |
 | EXO-004 | 4 | شناسایی سریال و الگوها | PARTIALLY IMPLEMENTED (الگوها تست‌شده) | `normalize.rs`, `organizer.rs`؛ تست‌های CI | تست بیشتر الگوهای مرزی + نگاشت دستی (EXO-004b) |
-| EXO-004b | 4 | نگاشت دستی سریال‌های قدیمی ایرانی + سال شمسی | NOT_STARTED | — | طراحی جدول/UI نگاشت دستی؛ ممنوعیت تبدیل حدسی شمسی→میلادی |
+| EXO-004b | 4 | نگاشت دستی سریال‌های قدیمی ایرانی + سال شمسی | PARTIALLY IMPLEMENTED / TESTED (CI)؛ GUI NOT VERIFIED | `22b6499`: گروه‌بندی قدیمی، سال شمسی حفظ‌شده، نام/تأیید/نادیده‌گرفتن/انتقال فایل پایدار در `organizer_state.json`؛ CI run #28 موفق | تأیید ویندوز و تصمیم مالک درباره نگاشت مستقیم به کاتالوگ |
 | EXO-005 | 6 | تشخیص ترک‌های صوتی | PARTIALLY IMPLEMENTED | `probe_cache.rs` (زبان/کدک در سطح فایل) | لیست کامل ترک‌ها از FFprobe + مدل داده + نمایش؛ اندازه‌گیری CPU |
 | EXO-005b | 6 | انتخاب/نگهداری Audio Track | NOT_STARTED (Backlog) | — | فقط پس از تکمیل EXO-005 و با تأیید کاربر |
 | EXO-006 | 8 | UX کتابخانه و قاعده آثار بدون پوستر | PARTIALLY IMPLEMENTED / NOT VERIFIED | `MediaGrid`, `LibraryToolbar`, `completeness.ts` | پیاده‌سازی پنهان‌سازی بدون‌پوستر در نمای عادی + بخش ناقص‌ها + اسکرین‌شات ویندوز |
@@ -148,5 +148,15 @@
 7. Commit/Push (`acf6259`، `214cf8f`)؛ CI run `51722105128` فقط یک تست جدید را شکست (`Series.Name` → `Series`)؛ افزودن `parse_folder_name` + تست (`88aef5e`) و Push؛ CI run `51723260864` همه تست‌ها و Rust check موفق.
 8. ثبت گزارش `EXOBOX-ORGANIZER-SERIES-ARCHITECTURE-REPORT.md`، Roadmap، CHANGELOG و STORAGE (کامیت `[skip ci]`).
 
+### STATE به‌روزرسانی ۲۰۲۶-۱۲-۲۵ — Stage B (تکمیل موتور شناسایی + اتصال UI Organizer)
+- شاخه `feature/storage-completion`؛ شروع `b2590e7`؛ `main` دست‌نخورده (`b95e0de`).
+- کامیت‌های کد: `ea1a0e7` (Backend/شناسایی Stage B) و `22b6499` (UI درخت/کنترل‌های دستی/Preview فقط‌خواندنی)؛ push فقط به `feature/storage-completion` (fast-forward).
+- **CI ویندوز run #28 روی `22b6499`: completed / success**؛ Release build 28 منتشر شد (Commit `22b6499`؛ NSIS SHA-256 `8eeedede48824640b9e0506b619bc3bfe98e66c0deb4f1dd48f3339c0637c6b8`). همه مراحل TS، Stage B identification/UI، Core Rust tests، Main Tauri Rust check، TransferEngine tests و بیلد/انتشار موفق.
+- تکمیل B1–B6: سقف ۴ والد برای جست‌وجو؛ عنوان از پوشه برای نام خالی/عددی/عمومی (`Series Name/Season 1/episode.mkv` → عنوان + فصل ۱ + قسمت نامشخص)؛ رد پوشه‌های technical؛ گروه قدیمی چندفرمتی Root-aware با Natural Sort، سال شمسی حفظ‌شده، شماره اصلی/گمشده بدون شماره‌گذاری مجدد و بدون فصل/قسمت جعلی؛ عدم تحمیل سریال‌بودن به مجموعه فیلم/تریلر.
+- اتصال UI واقعی: `SeriesOrganizationPanel` (درخت `Series → Season → Episode → Versions`، `Unassigned Episodes`، گروه‌های پوشه‌ای و اطلاعات کامل)، کنترل‌های پایدار (اصلاح نام، تأیید/نادیده‌گرفتن و بازگردانی، انتقال/خروج/بازگردانی فایل، ذخیره فصل/قسمت، بدون شماره) متصل به `organizer_state.json` (`decisions` + `manualGroups`)، و `ReadOnlyPreviewPanel` فقط‌خواندنی.
+- تست‌های محلی پاس: `tsc --noEmit`، `build:web`، Stage B identification ۸، Stage B UI/model ۹ (SSR/persistence)، architecture ۱۰، path ۱۷، normalize ۱۱، series ۱۱، fsutil ۵، `rustfmt` parse، `git diff --check`.
+- **تأییدنشده:** GUI/کلیک واقعی ویندوز، نصب build 28، آرشیو/هارد/کاتالوگ واقعی NOT VERIFIED؛ crate اصلی Tauri روی VM لینوکسی compile نشد (CI ویندوز مرجع است)؛ `.vibe-changes/` BLOCKED/موجود نیست.
+- گزارش‌ها: `EXOBOX-STAGE-B-IDENTIFICATION-REPORT.md`، `EXOBOX-HANDOFF.md`، `EXOBOX-STATE.md`، `EXOBOX-NEXT.md`، `EXOBOX-LOG.md`.
+
 ## گام دقیق بعدی
-انجام تست دستی ویندوز طبق بخش NEXT (نصب نصاب جدید، سناریوی سریال چندفصلی Dark، Copy Only روی هارد آزمایشی، مقایسه پیش‌نمایش با مقصد واقعی، Pause/Resume/Recovery) و سپس ادامه EXO-003 (بنر/پوستر/تریلر)، EXO-004b (نگاشت دستی سریال‌های قدیمی ایرانی)، EXO-006، EXO-007، EXO-016؛ همچنین تست دستی P0-1/P0-2/O-1 در `EXOBOX-UX-UI-BACKLOG.md` و سپس شروع EXO-003 (بنر/پوستر/تریلر با ذخیره مستقل، تشخیص مفقود، Retry و پس‌زمینه) یا EXO-006/EXO-016 بر اساس اولویت مالک محصول — بدون حذف/ساده‌سازی قابلیت‌های موجود.
+تأیید کاربر روی ویندوز با build 28 طبق `EXOBOX-NEXT.md` (درخت/کنترل‌ها/ماندگاری تصمیم/Preview فقط‌خواندنی روی کپی داده، بدون تغییر آرشیو واقعی). پس از تأیید و دستور صریح کاربر، ادامه Stage بعد (Stage C/Storage/Artwork یا اولویت مالک طبق `EXOBOX-UX-UI-BACKLOG.md`) — در این مأموریت هیچ‌کدام شروع نشد. تست دستی P0-1/P0-2/O-1 و سناریوهای ویندوزی قبلی نیز همچنان باز است.
