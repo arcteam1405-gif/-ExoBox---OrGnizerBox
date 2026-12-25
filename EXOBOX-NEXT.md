@@ -24,6 +24,12 @@
 - در صورت درخواست: افزودن تست تعاملی DOM/مرورگر برای کلیک درخت و کنترل‌ها (تست فعلی SSR/model است).
 - Backlog موجود مالک در `EXOBOX-UX-UI-BACKLOG.md` (بنر/پوستر/تریلر، موارد ناقص، جست‌وجوی دسته‌ای، Hash duplicate و ...).
 
+## به‌روزرسانی ۲۰۲۶-۱۲-۲۵ — Library Health Check (Phase 0 فقط)
+- گزارش ممیزی کامل: `EXOBOX-LIBRARY-HEALTH-AUDIT.md` (فقط بررسی؛ هیچ کدی تغییر نکرد).
+- شاخه `feature/storage-completion` = `a7b7f8e`، `main` = `b95e0de`؛ CI آخرین (build 31) موفق.
+- یافته‌ها: Scanner افزایشی جدا از `media_items`؛ نبود جدول/مدل سلامت و هش رسانه؛ نبود تشخیص تکراری فایلی (فقط `scripts/audit_duplicates.py` برای کاتالوگ)؛ نبود وضعیت مستقل Poster/Backdrop و کش بک‌دراپ؛ نبود Recovery Center/Operation History؛ نمای کتابخانه وضعیت دسترسی فایل ندارد و APIهای `library_scan_*` UI مصرف‌کننده ندارند. `trash_transfer_source` فقط internal است و فرمان Tauri ندارد. `delete_media_item` رکورد را بدون Trash حذف می‌کند (نباید در verify استفاده شود).
+- قدم بعد: منتظر تأیید صریح کاربر برای شروع Phase 1 (بررسی فقط‌خواندنی رسانه‌ها با وضعیت‌های مشخص، جدول افزایشی + بکاپ Migration، تست‌های RED اول). تا آن زمان هیچ کدی برای Health Check اضافه نشود.
+
 ## ۳. نکات برای Agent بعدی
 - روی `feature/storage-completion` ادامه بده؛ `main` را دست نزن.
 - قبل از هر تغییر واقعی، `git status`/`git log`/CI فعلی را بخوان و تغییرات uncommitted را حفظ کن.
