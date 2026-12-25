@@ -4,7 +4,8 @@ use std::cmp::Ordering;
 use std::path::Path;
 
 pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "mkv", "avi", "mov", "webm", "m4v", "ts", "wmv", "flv", "mpg", "mpeg",
+    "mp4", "mkv", "avi", "mov", "webm", "m4v", "ts", "wmv", "flv", "mpg", "mpeg", "m2ts",
+    "mts", "3gp", "ogv", "rmvb", "divx", "vob", "m2v", "asf",
 ];
 
 const INVALID_PATH_CHARS: &[char] = &['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
@@ -98,9 +99,10 @@ fn tokenize(input: &str) -> Vec<Token> {
 }
 
 /// مرتب‌سازی طبیعی: `Episode 2` پیش از `Episode 10` می‌آید.
+/// ارقام فارسی/عربی فقط برای مقایسه به ارقام لاتین تبدیل می‌شوند؛ نام اصلی تغییر نمی‌کند.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let left = tokenize(a);
-    let right = tokenize(b);
+    let left = tokenize(&to_latin_digits(a));
+    let right = tokenize(&to_latin_digits(b));
 
     for (l, r) in left.iter().zip(right.iter()) {
         let ord = match (l, r) {
@@ -209,5 +211,30 @@ mod tests {
     #[test]
     fn converts_persian_digits() {
         assert_eq!(to_latin_digits("فصل ۳"), "فصل 3");
+    }
+
+    #[test]
+    fn natural_sort_orders_persian_and_arabic_digits_when_comparing() {
+        assert_eq!(natural_cmp("قسمت ۲", "قسمت ۱۰"), Ordering::Less);
+        assert_eq!(natural_cmp("فایل ۱۰", "فایل ۲"), Ordering::Greater);
+        assert_eq!(natural_cmp("قسمت ١٠", "قسمت ٢"), Ordering::Greater);
+        assert_eq!(natural_cmp("Episode 2", "Episode 10"), Ordering::Less);
+        let mut names = ["10.mkv", "2.mkv", "1.mkv", "11.mkv", "3.mkv"];
+        names.sort_by(|left, right| natural_cmp(left, right));
+        assert_eq!(names, ["1.mkv", "2.mkv", "3.mkv", "10.mkv", "11.mkv"]);
+        // Comparison must not change the original names.
+        let persian = ["قسمت ۱۰.mkv", "قسمت ۲.mkv", "قسمت ١.mkv"];
+        let original: Vec<&str> = persian.to_vec();
+        let mut sorted: Vec<&str> = persian.to_vec();
+        sorted.sort_by(|left, right| natural_cmp(left, right));
+        assert_eq!(sorted, ["قسمت ١.mkv", "قسمت ۲.mkv", "قسمت ۱۰.mkv"]);
+        assert_eq!(original, ["قسمت ۱۰.mkv", "قسمت ۲.mkv", "قسمت ١.mkv"]);
+    }
+
+    #[test]
+    fn legacy_series_formats_are_recognized_as_video_files() {
+        for name in ["1.mkv", "2.mp4", "4.avi", "5.m2ts", "6.rmvb", "7.vob", "8.3gp"] {
+            assert!(is_video_file(name), "{name}");
+        }
     }
 }

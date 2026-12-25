@@ -323,6 +323,26 @@ fn persian_ordinal(token: &str) -> Option<i64> {
         "هجدهم" => 18,
         "نوزدهم" => 19,
         "بیستم" => 20,
+        "one" | "first" => 1,
+        "two" | "second" => 2,
+        "three" | "third" => 3,
+        "four" | "fourth" => 4,
+        "five" | "fifth" => 5,
+        "six" | "sixth" => 6,
+        "seven" | "seventh" => 7,
+        "eight" | "eighth" => 8,
+        "nine" | "ninth" => 9,
+        "ten" | "tenth" => 10,
+        "eleven" | "eleventh" => 11,
+        "twelve" | "twelfth" => 12,
+        "thirteen" | "thirteenth" => 13,
+        "fourteen" | "fourteenth" => 14,
+        "fifteen" | "fifteenth" => 15,
+        "sixteen" | "sixteenth" => 16,
+        "seventeen" | "seventeenth" => 17,
+        "eighteen" | "eighteenth" => 18,
+        "nineteen" | "nineteenth" => 19,
+        "twenty" | "twentieth" => 20,
         other => other.parse::<i64>().ok()?,
     };
     (1..=999).contains(&value).then_some(value)
@@ -914,6 +934,30 @@ mod tests {
         let extra = parse_release_name("Behind the Scenes.mkv");
         assert!(extra.is_extra);
         assert_eq!(extra.episode, None);
+    }
+
+    #[test]
+    fn season_folder_names_cover_all_stage_b_variants() {
+        let cases = [
+            ("S1", 1),
+            ("S01", 1),
+            ("S001", 1),
+            ("s001", 1),
+            ("Season 1", 1),
+            ("Season 01", 1),
+            ("Season One", 1),
+            ("sEaSoN oNe", 1),
+            ("فصل ۱", 1),
+            ("فصل اول", 1),
+            ("فصل ۰۱", 1),
+            ("فصل ٠٢", 2),
+        ];
+        for (folder, season) in cases {
+            let parsed = parse_folder_name(folder);
+            assert_eq!(parsed.season, Some(season), "season for {folder}");
+            assert_eq!(parsed.episode, None, "episode for {folder}");
+            assert_eq!(parsed.title, "", "title for {folder}");
+        }
     }
 
     #[test]

@@ -871,6 +871,25 @@ export interface OrganizerIdentifyResult {
   release?: OrganizerReleaseMetadata;
   sidecar?: OrganizerSidecarEvidence;
   seasonAgreement?: boolean;
+  jalaliYear?: number | null;
+  folderGroup?: OrganizerFolderGroup | null;
+}
+
+export interface OrganizerFolderGroup {
+  folder: string;
+  folderTitle?: string | null;
+  videoCount?: number;
+  extensions?: string[];
+  mixedExtensions?: boolean;
+  pattern?: string;
+  naturalOrder?: string[];
+  originalNumbers?: Array<number | null>;
+  proposedEpisodes?: Array<number | null>;
+  season?: number | null;
+  jalaliYear?: number | null;
+  largeFileHint?: boolean;
+  seriesLikely?: boolean;
+  reason?: string;
 }
 
 export interface OrganizerReleaseMetadata {

@@ -236,6 +236,32 @@ pub struct IdentifyMediaResult {
     /// True when filename season and folder season agree.
     #[serde(default)]
     pub season_agreement: bool,
+    /// Jalali (Persian) year preserved as evidence; never converted automatically.
+    #[serde(default)]
+    pub jalali_year: Option<i64>,
+    /// Folder-level evidence for legacy/unnumbered sequences (no fake episodes).
+    #[serde(default)]
+    pub folder_group: Option<SeriesFolderGroup>,
+}
+
+/// Serializable folder-level group evidence attached to every file in a folder.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SeriesFolderGroup {
+    pub folder: String,
+    pub folder_title: Option<String>,
+    pub video_count: usize,
+    pub extensions: Vec<String>,
+    pub mixed_extensions: bool,
+    pub pattern: String,
+    pub natural_order: Vec<String>,
+    pub original_numbers: Vec<Option<i64>>,
+    pub proposed_episodes: Vec<Option<i64>>,
+    pub season: Option<i64>,
+    pub jalali_year: Option<i64>,
+    pub large_file_hint: bool,
+    pub series_likely: bool,
+    pub reason: String,
 }
 
 struct TitleRecord {
@@ -687,12 +713,17 @@ fn release_keys(parsed: &normalize::ParsedRelease, request: &IdentifyMediaReques
     keys
 }
 
+/// Maximum number of parent folders inspected for title/season context.
+const MAX_PARENT_FOLDERS: usize = 4;
+
 #[derive(Debug, Default)]
 struct FolderContext {
     title: Option<String>,
     season: Option<i64>,
     season_folder: Option<String>,
     extra_folder: Option<String>,
+    year: Option<i64>,
+    jalali_year: Option<i64>,
 }
 
 fn split_path_parts(raw: &str) -> Vec<String> {
@@ -751,7 +782,10 @@ fn build_folder_context(request: &IdentifyMediaRequest, raw_name: &str) -> Folde
     }
 
     let mut context = FolderContext::default();
-    for folder in parents.iter().rev() {
+    // Bound parent traversal: nearest folder first, at most four parent
+    // levels above the file leaf. The scan root itself is never traversed
+    // above; absolute paths without a root keep the same four-level bound.
+    for folder in parents.iter().rev().take(MAX_PARENT_FOLDERS) {
         let lower = folder.to_lowercase();
         if lower.is_empty() || lower.ends_with(':') {
             continue;
@@ -773,6 +807,13 @@ fn build_folder_context(request: &IdentifyMediaRequest, raw_name: &str) -> Folde
             continue;
         }
         let parsed_folder = normalize::parse_folder_name(folder);
+        let (clean_folder_title, folder_jalali) = series::split_jalali_year(&parsed_folder.title);
+        if context.jalali_year.is_none() {
+            context.jalali_year = folder_jalali;
+        }
+        if context.year.is_none() {
+            context.year = parsed_folder.year;
+        }
         // A folder such as `Dark.S01` or `Dark Season 1` carries both the
         // series title and an explicit season number. Only use it when there
         // is no episode marker in the folder name; contradictory season
@@ -788,7 +829,7 @@ fn build_folder_context(request: &IdentifyMediaRequest, raw_name: &str) -> Folde
         // A numeric-only folder such as `01` is episode evidence, never a
         // series title. Folder titles must carry at least one letter.
         if context.title.is_none() && parsed_folder.episode.is_none() {
-            if let Some(title) = series::folder_title_candidate(&parsed_folder.title) {
+            if let Some(title) = series::folder_title_candidate(&clean_folder_title) {
                 context.title = Some(title.to_string());
             }
         }
@@ -1031,15 +1072,52 @@ fn episode_is_known(
     )
 }
 
+fn folder_key_of_request(request: &IdentifyMediaRequest) -> String {
+    let raw = request
+        .relative_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| request.path.as_deref().map(str::trim).filter(|value| !value.is_empty()))
+        .unwrap_or("");
+    let parts: Vec<&str> = raw
+        .split(['/', '\\'])
+        .map(|part| part.trim().trim_matches('"'))
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    let relative_key = if parts.len() <= 1 {
+        String::new()
+    } else {
+        parts[..parts.len() - 1].join("/")
+    };
+    let root = request
+        .root
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.replace('\\', "/").to_lowercase());
+    match root {
+        Some(root) if !relative_key.is_empty() => format!("{root}::{relative_key}"),
+        Some(root) => root,
+        None => relative_key,
+    }
+}
+
 async fn identify_with_pool(
     pool: &SqlitePool,
     columns: &HashSet<String>,
     catalog_dir: &Path,
     request: &IdentifyMediaRequest,
+    folder_group: Option<&series::LegacyFolderGroup>,
 ) -> Result<IdentifyMediaResult, String> {
     let raw_name = request.raw_name.as_deref().unwrap_or_default();
     let mut parsed = normalize::parse_release_name(raw_name);
     let folder_ctx = build_folder_context(request, raw_name);
+    let (_, raw_jalali) = series::split_jalali_year(raw_name);
+    let jalali_year = folder_ctx
+        .jalali_year
+        .or(raw_jalali)
+        .or_else(|| folder_group.and_then(|group| group.jalali_year));
     let sidecar = sidecar::read_for_request(
         request.path.as_deref(),
         request.root.as_deref(),
@@ -1065,12 +1143,9 @@ async fn identify_with_pool(
     let title_is_bare_number = bare_stem.is_some()
         && !effective_title.is_empty()
         && effective_title.chars().all(|ch| ch.is_ascii_digit());
-    if (effective_title.is_empty() || title_is_bare_number)
+    let title_is_generic = series::is_generic_title(&effective_title);
+    if (effective_title.is_empty() || title_is_bare_number || title_is_generic)
         && folder_ctx.title.is_some()
-        && (folder_ctx.season.is_some()
-            || folder_ctx.extra_folder.is_some()
-            || parsed.season.is_some()
-            || parsed.episode.is_some())
     {
         if let Some(folder_title) = folder_ctx.title.clone() {
             effective_title = folder_title.clone();
@@ -1147,11 +1222,10 @@ async fn identify_with_pool(
                     }
                 }
                 None => {
-                    // Only attach a season when there is episode evidence too.
-                    if effective_episode.is_some() || request.season.is_some() {
-                        effective_season = Some(folder_season);
-                        season_source = Some(folder_source);
-                    }
+                    // An explicit season folder is season evidence even when the
+                    // file name has no episode number; the episode stays None.
+                    effective_season = Some(folder_season);
+                    season_source = Some(folder_source);
                 }
             }
         }
@@ -1204,6 +1278,28 @@ async fn identify_with_pool(
     }
     let metadata_keys: Vec<String> = keys.iter().skip(base_key_count).cloned().collect();
     let fts_available = has_fts(pool).await;
+    if let Some(year) = jalali_year {
+        let warning = format!("سال شمسی {year} حفظ شد و به سال میلادی تبدیل نشد.");
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
+    let folder_group_json = folder_group.map(|group| SeriesFolderGroup {
+        folder: folder_key_of_request(request),
+        folder_title: group.folder_title.clone(),
+        video_count: group.video_count,
+        extensions: group.extensions.clone(),
+        mixed_extensions: group.mixed_extensions,
+        pattern: group.pattern.clone(),
+        natural_order: group.natural_order.clone(),
+        original_numbers: group.original_numbers.clone(),
+        proposed_episodes: group.proposed_episodes.clone(),
+        season: group.season,
+        jalali_year: group.jalali_year.or(jalali_year),
+        large_file_hint: group.large_file_hint,
+        series_likely: group.series_likely,
+        reason: group.reason.clone(),
+    });
 
     let mut result = IdentifyMediaResult {
         state: "unmatched".to_string(),
@@ -1237,6 +1333,8 @@ async fn identify_with_pool(
         },
         sidecar: sidecar.clone(),
         season_agreement,
+        jalali_year,
+        folder_group: folder_group_json,
     };
 
     if let Some(extra_folder) = folder_ctx.extra_folder.clone().or_else(|| {
@@ -1259,6 +1357,7 @@ async fn identify_with_pool(
     if bare_stem.is_some()
         && folder_ctx.season.is_none()
         && folder_ctx.extra_folder.is_none()
+        && (folder_ctx.title.is_none() || folder_ctx.year.is_some())
     {
         result.state = CATALOG_STATE_NEEDS_REVIEW.to_string();
         result.reason = "شماره تنها بدون پوشه فصل صریح زمینه معتبر ندارد؛ برای شناسایی خودکار کافی نیست.".to_string();
@@ -1296,7 +1395,15 @@ async fn identify_with_pool(
     )
     .await?;
     if seeds.is_empty() {
-        result.reason = "در کاتالوگ آفلاین موردی پیدا نشد.".to_string();
+        if bare_stem.is_some()
+            && folder_ctx.season.is_none()
+            && folder_ctx.extra_folder.is_none()
+        {
+            result.state = CATALOG_STATE_NEEDS_REVIEW.to_string();
+            result.reason = "شماره تنها بدون پوشه فصل صریح زمینه معتبر ندارد؛ برای شناسایی خودکار کافی نیست.".to_string();
+        } else {
+            result.reason = "در کاتالوگ آفلاین موردی پیدا نشد.".to_string();
+        }
         return Ok(result);
     }
 
@@ -1401,6 +1508,16 @@ async fn identify_with_pool(
         }
     } else if result.state == CATALOG_STATE_NEEDS_REVIEW && result.reason.is_empty() {
         result.reason = "شناسایی قطعی نیست و به بازبینی نیاز دارد.".to_string();
+    }
+
+    if result.state == "unmatched"
+        && bare_stem.is_some()
+        && folder_ctx.season.is_none()
+        && folder_ctx.extra_folder.is_none()
+        && result.title.is_none()
+    {
+        result.state = CATALOG_STATE_NEEDS_REVIEW.to_string();
+        result.reason = "شماره تنها بدون پوشه فصل صریح زمینه معتبر ندارد؛ برای شناسایی خودکار کافی نیست.".to_string();
     }
 
     if !result.conflicts.is_empty() {
@@ -1694,6 +1811,51 @@ pub fn scan_sources_with<F: FnMut(usize, &Path)>(
     result
 }
 
+fn batch_file_name(file: &OrganizerBatchFile) -> String {
+    if file.file_name.trim().is_empty() {
+        Path::new(&file.path)
+            .file_name()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_default()
+    } else {
+        file.file_name.clone()
+    }
+}
+
+fn batch_file_parent(file: &OrganizerBatchFile, name: &str) -> Option<(String, String)> {
+    let raw = if !file.relative_path.trim().is_empty() {
+        file.relative_path.trim()
+    } else {
+        file.path.trim()
+    };
+    let parts: Vec<&str> = raw
+        .split(['/', '\\'])
+        .map(|part| part.trim().trim_matches('"'))
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    if parts.len() <= 1 {
+        return None;
+    }
+    let last = parts[parts.len() - 1];
+    let parents: Vec<&str> = if series::is_file_leaf(last, name) {
+        parts[..parts.len() - 1].to_vec()
+    } else {
+        parts.to_vec()
+    };
+    if parents.is_empty() {
+        return None;
+    }
+    let display = parents[parents.len() - 1].to_string();
+    let relative_key = parents.join("/").replace('\\', "/").to_lowercase();
+    let root_key = file.root.trim().replace('\\', "/").to_lowercase();
+    let key = if root_key.is_empty() {
+        relative_key
+    } else {
+        format!("{root_key}::{relative_key}")
+    };
+    Some((key, display))
+}
+
 async fn identify_batch_with_pool(
     pool: &SqlitePool,
     columns: &HashSet<String>,
@@ -1704,15 +1866,41 @@ async fn identify_batch_with_pool(
         catalog_available: true,
         ..Default::default()
     };
+    // Group files by folder so mixed formats (MKV/MP4/AVI) stay one group.
+    // This is read-only evidence; no file is touched and nothing is saved.
+    let mut folder_inputs: HashMap<String, Vec<series::LegacyFileInput>> = HashMap::new();
+    let mut folder_titles: HashMap<String, Option<String>> = HashMap::new();
     for file in files {
-        let name = if file.file_name.trim().is_empty() {
-            Path::new(&file.path)
-                .file_name()
-                .map(|value| value.to_string_lossy().to_string())
-                .unwrap_or_default()
-        } else {
-            file.file_name.clone()
+        let name = batch_file_name(file);
+        let Some((key, display)) = batch_file_parent(file, &name) else {
+            continue;
         };
+        let size_bytes = std::fs::metadata(&file.path)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        folder_inputs
+            .entry(key.clone())
+            .or_default()
+            .push(series::LegacyFileInput { name, size_bytes });
+        folder_titles.entry(key).or_insert_with(|| {
+            if super::video_role::is_irrelevant_folder_name(&display) {
+                return None;
+            }
+            let parsed_folder = normalize::parse_folder_name(&display);
+            let (clean_title, _) = series::split_jalali_year(&parsed_folder.title);
+            series::folder_title_candidate(&clean_title).map(str::to_string)
+        });
+    }
+    let mut folder_groups: HashMap<String, series::LegacyFolderGroup> = HashMap::new();
+    for (key, inputs) in folder_inputs {
+        let title = folder_titles.get(&key).and_then(|value| value.clone());
+        let group = series::analyze_legacy_folder(title.as_deref(), &inputs);
+        folder_groups.insert(key, group);
+    }
+    for file in files {
+        let name = batch_file_name(file);
+        let group = batch_file_parent(file, &name)
+            .and_then(|(key, _)| folder_groups.get(&key));
         let request = IdentifyMediaRequest {
             raw_name: Some(name.clone()),
             path: Some(file.path.clone()),
@@ -1728,7 +1916,7 @@ async fn identify_batch_with_pool(
             },
             ..Default::default()
         };
-        match identify_with_pool(pool, columns, catalog_dir, &request).await {
+        match identify_with_pool(pool, columns, catalog_dir, &request, group).await {
             Ok(outcome) => result.items.push(OrganizerBatchIdentifyItem {
                 path: file.path.clone(),
                 file_name: name,
@@ -1802,7 +1990,7 @@ pub async fn identify_media_at(
     let pool = super::catalog::open_catalog_ro(db_path).await?;
     let outcome = async {
         let columns = load_title_columns(&pool).await?;
-        identify_with_pool(&pool, &columns, catalog_dir, request).await
+        identify_with_pool(&pool, &columns, catalog_dir, request, None).await
     }
     .await;
     pool.close().await;
@@ -3832,5 +4020,248 @@ mod tests {
             crate::commands::drives::build_relative_path(&unsafe_title, template),
             "فیلم سینمایی/سایر کشورها/Part Two Test"
         );
+    }
+
+    #[test]
+    fn b1_b2_folder_context_handles_season_variants_and_technical_folders() {
+        for (relative, expected_season) in [
+            ("Series Name/S1/01.mkv", 1),
+            ("Series Name/S01/01.mkv", 1),
+            ("Series Name/S001/01.mkv", 1),
+            ("Series Name/Season 1/01.mkv", 1),
+            ("Series Name/Season 01/01.mkv", 1),
+            ("Series Name/Season One/01.mkv", 1),
+            ("Series Name/sEaSoN oNe/01.mkv", 1),
+            ("Series Name/فصل ۱/01.mkv", 1),
+            ("Series Name/فصل اول/01.mkv", 1),
+            ("Series Name/فصل ۰۱/01.mkv", 1),
+            ("Series Name/فصل ٠٢/01.mkv", 2),
+        ] {
+            let ctx = build_folder_context(&request_for(relative), "01.mkv");
+            assert_eq!(ctx.title.as_deref(), Some("Series Name"), "title for {relative}");
+            assert_eq!(ctx.season, Some(expected_season), "season for {relative}");
+        }
+        let bare = build_folder_context(&request_for("Series Name/01.mkv"), "01.mkv");
+        assert_eq!(bare.title.as_deref(), Some("Series Name"));
+        assert_eq!(bare.season, None);
+
+        let technical = build_folder_context(&request_for("1080p/Series Name/01.mkv"), "01.mkv");
+        assert_eq!(technical.title.as_deref(), Some("Series Name"));
+        let only_technical = build_folder_context(&request_for("1080p/01.mkv"), "01.mkv");
+        assert_eq!(only_technical.title, None);
+        let webdl = build_folder_context(&request_for("WEB-DL/01.mkv"), "01.mkv");
+        assert_eq!(webdl.title, None);
+        let bluray = build_folder_context(&request_for("BluRay/Movie.mkv"), "Movie.mkv");
+        assert_eq!(bluray.title, None);
+
+        let jalali = build_folder_context(&request_for("سریال قدیمی ۱۳۷۵/01.mkv"), "01.mkv");
+        assert_eq!(jalali.title.as_deref(), Some("سریال قدیمی"));
+        assert_eq!(jalali.jalali_year, Some(1375));
+
+        // Parent traversal is bounded to four levels; technical folders at
+        // every inspected level must not leak an outer folder as title.
+        let bounded = build_folder_context(
+            &request_for("Outer/1080p/720p/WEB-DL/x265/BluRay/Season 1/01.mkv"),
+            "01.mkv",
+        );
+        assert_eq!(bounded.title, None);
+        assert_eq!(bounded.season, Some(1));
+    }
+
+    #[tokio::test]
+    async fn b1_folder_title_identifies_bare_number_without_fake_season() {
+        let (dir, pool) = series_catalog().await;
+        sqlx::raw_sql(
+            r#"
+            INSERT INTO titles (id, type, title_fa, title_en, title_en_norm, aka, year, latest_season, latest_episode) VALUES
+                ('t-series', 'series', 'سریال نمونه', 'Series Name', 'series name', '[]', 2020, 1, 1);
+            INSERT INTO links (id, title_id, season, episode, quality, filename_norm) VALUES
+                ('lseries1', 't-series', 1, 1, 1080, 'series.name.s01e01');
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let result = identify_relative(&db_path, &dir, "Series Name/01.mkv").await;
+        assert_eq!(result.state, "matched", "reason: {}", result.reason);
+        assert_eq!(result.title.as_ref().unwrap().id, "t-series");
+        assert_eq!(result.parsed_title, "Series Name");
+        assert_eq!(result.title_source.as_deref(), Some("parent_folder"));
+        assert_eq!(result.parsed_season, None);
+        assert_eq!(result.parsed_episode, None, "no fake episode without a season folder");
+
+        // A generic file name inside an explicit season folder takes the
+        // series title from the parent and the season from the folder, while
+        // the episode number stays unknown.
+        let generic = identify_relative(&db_path, &dir, "Series Name/Season 1/episode.mkv").await;
+        assert_eq!(generic.state, "matched", "reason: {}", generic.reason);
+        assert_eq!(generic.title.as_ref().unwrap().id, "t-series");
+        assert_eq!(generic.parsed_title, "Series Name");
+        assert_eq!(generic.title_source.as_deref(), Some("parent_folder"));
+        assert_eq!(generic.parsed_season, Some(1));
+        assert_eq!(generic.parsed_episode, None, "episode stays unknown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn b2_season_folder_variants_match_the_same_season() {
+        let (dir, pool) = series_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        for relative in [
+            "Dark/S001/01.mkv",
+            "Dark/Season One/01.mkv",
+            "Dark/sEaSoN oNe/01.mkv",
+            "Dark/فصل ۰۱/01.mkv",
+            "Dark/فصل اول/01.mkv",
+            "Dark/s1/01.mkv",
+        ] {
+            let result = identify_relative(&db_path, &dir, relative).await;
+            assert_eq!(result.state, "matched", "{relative} -> {}", result.reason);
+            assert_eq!(result.title.as_ref().unwrap().id, "t-dark", "{relative}");
+            assert_eq!(result.parsed_season, Some(1), "{relative}");
+            assert_eq!(result.parsed_episode, Some(1), "{relative}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn batch_file(relative: &str) -> OrganizerBatchFile {
+        OrganizerBatchFile {
+            path: format!("C:/archive/{relative}"),
+            file_name: relative.rsplit('/').next().unwrap_or(relative).to_string(),
+            root: "C:/archive".to_string(),
+            relative_path: relative.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn b3_b5_legacy_iranian_folder_groups_files_and_preserves_jalali_year() {
+        let (dir, pool) = series_catalog().await;
+        sqlx::raw_sql(
+            r#"
+            INSERT INTO titles (id, type, title_fa, title_en, title_en_norm, aka, year, latest_season, latest_episode) VALUES
+                ('t-legacy', 'series', 'سریال قدیمی', 'Old Iranian Series', 'old iranian series', '[]', 1996, 1, 1);
+            INSERT INTO links (id, title_id, season, episode, quality, filename_norm) VALUES
+                ('llegacy1', 't-legacy', 1, 1, 480, 'old.iranian.series.s01e01');
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let files = [
+            "سریال قدیمی ۱۳۷۵/1.mkv",
+            "سریال قدیمی ۱۳۷۵/2.mp4",
+            "سریال قدیمی ۱۳۷۵/4.avi",
+            "سریال قدیمی ۱۳۷۵/5.mkv",
+        ]
+        .map(batch_file);
+        let batch = identify_batch_at(&db_path, &dir, &files).await;
+        assert!(batch.catalog_available);
+        assert_eq!(batch.items.len(), 4);
+        for item in &batch.items {
+            let result = item.result.as_ref().expect("result");
+            assert_eq!(result.state, "matched", "{} -> {}", item.file_name, result.reason);
+            assert_eq!(result.title.as_ref().unwrap().id, "t-legacy");
+            assert_eq!(result.parsed_title, "سریال قدیمی");
+            assert_eq!(result.parsed_year, None, "Jalali year must not become Gregorian");
+            assert_eq!(result.jalali_year, Some(1375));
+            assert_eq!(result.parsed_season, None);
+            assert_eq!(result.parsed_episode, None);
+            let group = result.folder_group.as_ref().expect("legacy folder group");
+            assert_eq!(group.folder_title.as_deref(), Some("سریال قدیمی"));
+            assert_eq!(group.video_count, 4);
+            assert_eq!(group.extensions, vec!["avi", "mkv", "mp4"]);
+            assert!(group.mixed_extensions);
+            assert_eq!(group.pattern, "numbered");
+            assert!(group.series_likely);
+            assert_eq!(group.season, None);
+            assert_eq!(group.jalali_year, Some(1375));
+            assert_eq!(
+                group.natural_order,
+                vec!["1.mkv", "2.mp4", "4.avi", "5.mkv"]
+            );
+            assert_eq!(
+                group.original_numbers,
+                vec![Some(1), Some(2), Some(4), Some(5)]
+            );
+            assert!(group
+                .proposed_episodes
+                .iter()
+                .all(|episode| episode.is_none()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn b4_b5_unnumbered_legacy_folder_stays_grouped_and_movie_folder_is_not_forced_as_series() {
+        let (dir, pool) = series_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let files = [
+            "Old Series/video-b.mp4",
+            "Old Series/video-a.mkv",
+            "Old Series/video-c.avi",
+        ]
+        .map(batch_file);
+        let batch = identify_batch_at(&db_path, &dir, &files).await;
+        assert_eq!(batch.items.len(), 3);
+        for item in &batch.items {
+            let result = item.result.as_ref().expect("result");
+            assert_eq!(result.parsed_season, None);
+            assert_eq!(result.parsed_episode, None);
+            let group = result.folder_group.as_ref().expect("folder group");
+            assert_eq!(group.pattern, "unnumbered");
+            assert_eq!(group.season, None);
+            assert!(group.series_likely);
+            assert_eq!(
+                group.natural_order,
+                vec!["video-a.mkv", "video-b.mp4", "video-c.avi"]
+            );
+            assert!(group.original_numbers.iter().all(|value| value.is_none()));
+            assert!(group
+                .proposed_episodes
+                .iter()
+                .all(|episode| episode.is_none()));
+        }
+        let movie_files = [
+            "My Movies/Movie.A.2020.mkv",
+            "My Movies/Movie.B.2021.mp4",
+        ]
+        .map(batch_file);
+        let movies = identify_batch_at(&db_path, &dir, &movie_files).await;
+        for item in &movies.items {
+            let result = item.result.as_ref().expect("result");
+            let group = result.folder_group.as_ref().expect("folder group");
+            assert!(!group.series_likely, "movie collection must not become a series");
+        }
+
+        // Two folders with the same name under different roots must stay two
+        // separate groups (one file each, never merged by folder name).
+        let duplicate_folders = [
+            OrganizerBatchFile {
+                path: "C:/archive1/Old Series/1.mkv".to_string(),
+                file_name: "1.mkv".to_string(),
+                root: "C:/archive1".to_string(),
+                relative_path: "Old Series/1.mkv".to_string(),
+            },
+            OrganizerBatchFile {
+                path: "D:/archive2/Old Series/1.mkv".to_string(),
+                file_name: "1.mkv".to_string(),
+                root: "D:/archive2".to_string(),
+                relative_path: "Old Series/1.mkv".to_string(),
+            },
+        ];
+        let split = identify_batch_at(&db_path, &dir, &duplicate_folders).await;
+        for item in &split.items {
+            let result = item.result.as_ref().expect("result");
+            let group = result.folder_group.as_ref().expect("folder group");
+            assert_eq!(group.video_count, 1, "same-name folders must not merge");
+            assert_eq!(group.folder_title.as_deref(), Some("Old Series"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

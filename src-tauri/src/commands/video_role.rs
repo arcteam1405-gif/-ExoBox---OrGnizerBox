@@ -234,6 +234,26 @@ fn persian_number_word(token: &str) -> Option<i64> {
         "هجدهم" => Some(18),
         "نوزدهم" => Some(19),
         "بیستم" => Some(20),
+        "one" | "first" => Some(1),
+        "two" | "second" => Some(2),
+        "three" | "third" => Some(3),
+        "four" | "fourth" => Some(4),
+        "five" | "fifth" => Some(5),
+        "six" | "sixth" => Some(6),
+        "seven" | "seventh" => Some(7),
+        "eight" | "eighth" => Some(8),
+        "nine" | "ninth" => Some(9),
+        "ten" | "tenth" => Some(10),
+        "eleven" | "eleventh" => Some(11),
+        "twelve" | "twelfth" => Some(12),
+        "thirteen" | "thirteenth" => Some(13),
+        "fourteen" | "fourteenth" => Some(14),
+        "fifteen" | "fifteenth" => Some(15),
+        "sixteen" | "sixteenth" => Some(16),
+        "seventeen" | "seventeenth" => Some(17),
+        "eighteen" | "eighteenth" => Some(18),
+        "nineteen" | "nineteenth" => Some(19),
+        "twenty" | "twentieth" => Some(20),
         _ => normalized.parse::<i64>().ok(),
     }
 }
@@ -889,6 +909,17 @@ mod tests {
         assert!(is_series_folder_name("Season 01"));
         assert!(is_series_folder_name("فصل ۱"));
         assert!(is_series_folder_name("S02"));
+        assert!(is_series_folder_name("S001"));
+        assert!(is_series_folder_name("Season One"));
+        assert!(is_series_folder_name("sEaSoN oNe"));
+        assert!(is_series_folder_name("فصل ۰۱"));
+        assert!(is_series_folder_name("فصل ٠٢"));
+        assert_eq!(parse_season_folder_number("S001"), Some(1));
+        assert_eq!(parse_season_folder_number("Season One"), Some(1));
+        assert_eq!(parse_season_folder_number("فصل ۰۱"), Some(1));
         assert!(!is_series_folder_name("Zakhme Kari"));
+        assert!(!is_series_folder_name("1080p"));
+        assert!(!is_series_folder_name("WEB-DL"));
+        assert!(!is_series_folder_name("BluRay"));
     }
 }
