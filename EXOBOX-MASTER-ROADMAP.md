@@ -1,6 +1,6 @@
 # EXOBOX 1.2.0 — نقشه راه مادر (Master Roadmap)
 
-آخرین به‌روزرسانی: ۲۰۲۶-۱۲-۲۴ · شاخه کاری: `feature/storage-completion` · `main` روی ریموت: `b95e0de` (یک کامیت `Create agent bug list` روی `9e490bf` از اکانت دیگری؛ این نشست `main` را تغییر نداد و merge نکرد)
+آخرین به‌روزرسانی: ۲۰۲۶-۱۲-۲۵ · شاخه کاری: `feature/storage-completion` · `main` روی ریموت: `b95e0de` (یک کامیت `Create agent bug list` روی `9e490bf` از اکانت دیگری؛ این نشست `main` را تغییر نداد و merge نکرد)
 
 وضعیت‌ها: `NOT_STARTED` / `IN_PROGRESS` / `IMPLEMENTED` / `TESTED` / `VERIFIED` / `BLOCKED` / `PARTIALLY IMPLEMENTED`
 
@@ -77,6 +77,10 @@
 | BUG-008 | OPEN | قاعده پنهان‌کردن آثار بدون پوستر در نمای عادی اجرا/تأیید نشده | EXO-006 |
 | BUG-009 | OPEN | نگاشت دستی سریال‌های قدیمی ایرانی وجود ندارد | EXO-004b |
 | BUG-010 | OPEN | UI ویندوز/نصاب نصب‌شده روی این VM قابل اجرا نیست | EXO-019 |
+| BUG-011 | FIXED (`acf6259`، `214cf8f`) | `identity_matches` قسمت‌های هم‌عنوان/هم‌سال یک سریال را ادغام می‌کرد، `id` قسمت‌های بعدی را حذف می‌کرد و آن‌ها را از صف می‌انداخت | هویت فایل فیزیکی/سریال/فصل/قسمت در `identity_matches`؛ برگرداندن شناسه ذخیره‌شده از `upsert_item` و بررسی آن در UI؛ تست DB `series_episodes_keep_identity_and_seasons_survive_reupsert` |
+| BUG-012 | FIXED (`acf6259`) | `insert_item` با `DELETE FROM seasons` اطلاعات فصل/فایل‌های قبلی را در ثبت ناقص یا تکراری پاک می‌کرد | ادغام افزایشی فصل‌ها با UPSERT (اجتماع `episode_files`، `episode_count` بدون کاهش، حفظ `folder_path`/`folder_name`)؛ بدون تغییر Schema؛ تست DB |
+| BUG-013 | FIXED (`acf6259`، `88aef5e`) | `is_file_leaf` هر پوشه نقطه‌دار را فایل می‌دانست؛ پوشه عددی نامزد عنوان می‌شد؛ `parse_release_name` پسوند `.Name` را از نام پوشه می‌برید | `organizer/series.rs` خالص (پسوند واقعی مدیا/نام فایل)، `parse_folder_name`، `folder_title_candidate`؛ تست‌های Rust + standalone |
+| BUG-014 | FIXED (`214cf8f`) | مسیر پیش‌نمایش TS با `build_relative_path` Rust اختلاف داشت (پاک‌سازی/جداکننده/سال/کودکان) و صف مقصد واقعی را با پیش‌نمایش مقایسه نمی‌کرد | `destinationPlan.ts` خالص آینه‌ی Rust؛ `expectedDestination` در `enqueue_transfer_job` و توقف در اختلاف؛ گیت سریال نامطمئن؛ تست‌های TS/Rust |
 
 ## وابستگی‌های فنی
 
@@ -104,8 +108,22 @@
   - `EXOBOX-Setup-windows-x64.msi` — 11,395,072 بایت — SHA-256 `f95034dd321ac739240799ba0a49cc9552c46ea3fa9d6ea30ac7690205cc0e9b`
   - صفحه اجرا: https://github.com/arcteam1405-gif/-ExoBox---OrGnizerBox/actions/runs/51680995685
 - نصب واقعی نصاب و تست GUI/هارد واقعی ویندوز انجام نشد — NOT VERIFIED.
-- `main` روی ریموت: `b95e0de` (`Create agent bug list` روی `9e490bf`)؛ در این نشست fetch/خوانده شد ولی تغییر یا merge نشد. Backlog آن در `EXOBOX-UX-UI-BACKLOG.md` ثبت شد.
+- `main` روی ریموت: `b95e0de` (`Create agent bug list` روی `9e490bf`)؛ در این نشست‌ها فقط fetch/خوانده شد و تغییر یا merge نشد. Backlog آن در `EXOBOX-UX-UI-BACKLOG.md` ثبت شد.
 - `.vibe-changes/` در این محیط BLOCKED (مخزن خصوصی بدون دسترسی).
+
+### STATE به‌روزرسانی ۲۰۲۶-۱۲-۲۵ — مأموریت Organizer & Series Intelligence
+- شروع: HEAD `2cdd347` = ریموت؛ `main` دست‌نخورده (`b95e0de`).
+- ریسک‌ها/باگ‌های رفع‌شده: BUG-011 (ادغام اشتباه قسمت‌ها)، BUG-012 (حذف ردیف‌های فصل)، BUG-013 (پوشه نقطه‌دار/نام پوشه)، BUG-014 (اختلاف مسیر پیش‌نمایش/مقصد).
+- پیاده‌سازی: `organizer/series.rs` خالص؛ `parse_folder_name`؛ ادغام افزایشی `seasons` + `identity_matches` ایمن + شناسه برگشتی upsert؛ `aggregateSeries`/`seriesTransferBlockReason` در `model.ts`؛ `destinationPlan.ts` خالص (آینه‌ی Rust)؛ `expectedDestination` و گیت سریال Organizer در `enqueue_transfer_job`؛ UI: ردیف مسدود، بررسی شناسه، ارسال مقصد پیش‌نمایش.
+- **بدون تغییر Schema/Migration، بدون تغییر موتور انتقال/`mover.rs`، بدون حذف داده.** همه رکوردهای قبلی و شناسه‌ها حفظ می‌شوند.
+- تست‌های محلی: `rustc --test` (normalize+series) ۱۸ پاس؛ `npx tsx scripts/organizer-series-architecture-test.ts` ۱۰ بررسی؛ `scripts/organizer-path-integrity-test.ts` ۱۷ بررسی؛ `npx tsc --noEmit`؛ `npm run build:web`؛ `git diff --check`.
+- **CI ویندوز run `51723260864` روی `88aef5e`: completed / success — TESTED (AUTOMATED) در CI.** همه مراحل موفق: TypeScript check، Organizer path integrity، Organizer series architecture، Web build، TransferEngine tests، Main Tauri Rust check، Core Rust tests (organizer شامل ۵ تست جدید، scanner، video_role، trash، mover، files)، بیلد NSIS/MSI، آپلود artifacts و انتشار build 27.
+  - `EXOBOX-Setup-windows-x64.exe` — 9,925,692 بایت — SHA-256 `ecea2214ce32f60009d5acc8523d26ace4b9e00a6b0ecbd0348b586594a51f64`
+  - `EXOBOX-Setup-windows-x64.msi` — 11,399,168 بایت — SHA-256 `7ff1f4f79fb3615e47b859bcd71bbb10e58ef191de7b16bf459da4e5b3d50f72`
+  - Run اول `51722105128` روی `214cf8f` فقط یک تست جدید را شکست (`Series.Name`) و در `88aef5e` رفع شد.
+- گزارش کامل: `EXOBOX-ORGANIZER-SERIES-ARCHITECTURE-REPORT.md`.
+- کامیت‌ها: `acf6259`، `214cf8f`، `88aef5e` + مستندات `[skip ci]`.
+- نصب/GUI/هارد واقعی ویندوز: **NOT VERIFIED / BLOCKED**.
 
 ### NEXT (به ترتیب)
 1. ~~بررسی نتیجه CI ویندوز~~ انجام شد: run #25 موفق (build 25).
@@ -120,5 +138,15 @@
 5. اجرای بررسی‌ها؛ نوشتن `EXOBOX-MASTER-ROADMAP.md`، `EXOBOX-PHASE1-ADDENDUM.md`، `EXOBOX-PHASE2-TRANSFER-ENGINE-REPORT.md`؛ به‌روزرسانی CHANGELOG/STORAGE.
 6. Commit/Push (`c8b53b1`، `48ca091`، `588756d`) و ثبت نتیجه CI: run #25 completed/success؛ release build 25 با نصاب‌های NSIS و MSI (SHA-256 در بخش STATE). مستندات نهایی در کامیت `[skip ci]` بعدی ثبت می‌شوند.
 
+### LOG — مأموریت Organizer & Series Intelligence (۲۰۲۶-۱۲-۲۵)
+1. بررسی Git/Remote (`2cdd347`، `main=b95e0de`)؛ خواندن Roadmap/گزارش‌ها و کد Organizer/media/drives/transfer_queue/model.
+2. بازتولید ریشه‌ها: BUG-01 (ادغام `identity_matches` + حذف id)، BUG-02 (واگرایی TS/Rust + نبود مقایسه مقصد)، BUG-03 (`DELETE FROM seasons`)، BUG-04 (`value.contains('.')` + پوشه عددی + strip اشتباه).
+3. پیاده‌سازی `organizer/series.rs` خالص + تست‌ها؛ اتصال `is_file_leaf`/`build_folder_context`.
+4. رفع `media.rs`: `identity_matches`، ادغام افزایشی `seasons`، برگرداندن شناسه؛ تست‌های DB در `organizer::tests`.
+5. رفع `transfer_queue.rs`: `expectedDestination` + گیت سریال Organizer.
+6. Frontend: `aggregateSeries`/گیت/`analyzeVersions`، `destinationPlan.ts` خالص (آینه Rust)، `expectedDestination` و بررسی شناسه در UI؛ اسکریپت تست ۱۰ بررسی + مرحله CI.
+7. Commit/Push (`acf6259`، `214cf8f`)؛ CI run `51722105128` فقط یک تست جدید را شکست (`Series.Name` → `Series`)؛ افزودن `parse_folder_name` + تست (`88aef5e`) و Push؛ CI run `51723260864` همه تست‌ها و Rust check موفق.
+8. ثبت گزارش `EXOBOX-ORGANIZER-SERIES-ARCHITECTURE-REPORT.md`، Roadmap، CHANGELOG و STORAGE (کامیت `[skip ci]`).
+
 ## گام دقیق بعدی
-انجام تست دستی ویندوز طبق بخش NEXT (P0-1/P0-2/O-1 در `EXOBOX-UX-UI-BACKLOG.md`) و سپس شروع EXO-003 (بنر/پوستر/تریلر با ذخیره مستقل، تشخیص مفقود، Retry و پس‌زمینه) یا EXO-006/EXO-016 بر اساس اولویت مالک محصول — بدون حذف/ساده‌سازی قابلیت‌های موجود.
+انجام تست دستی ویندوز طبق بخش NEXT (نصب نصاب جدید، سناریوی سریال چندفصلی Dark، Copy Only روی هارد آزمایشی، مقایسه پیش‌نمایش با مقصد واقعی، Pause/Resume/Recovery) و سپس ادامه EXO-003 (بنر/پوستر/تریلر)، EXO-004b (نگاشت دستی سریال‌های قدیمی ایرانی)، EXO-006، EXO-007، EXO-016؛ همچنین تست دستی P0-1/P0-2/O-1 در `EXOBOX-UX-UI-BACKLOG.md` و سپس شروع EXO-003 (بنر/پوستر/تریلر با ذخیره مستقل، تشخیص مفقود، Retry و پس‌زمینه) یا EXO-006/EXO-016 بر اساس اولویت مالک محصول — بدون حذف/ساده‌سازی قابلیت‌های موجود.
