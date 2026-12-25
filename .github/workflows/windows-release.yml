@@ -123,6 +123,9 @@ jobs:
       - name: Organizer path integrity checks
         run: npx tsx scripts/organizer-path-integrity-test.ts
 
+      - name: Organizer series architecture checks
+        run: npx tsx scripts/organizer-series-architecture-test.ts
+
       - name: Web production build
         run: npm run build:web
 

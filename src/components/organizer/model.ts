@@ -331,6 +331,24 @@ function isExtrasFolder(folder: string): boolean {
   ) || /اضافه|اضافات|پشت[\s_\-‌]*صحنه|مصاحبه|نمونه|تریلر/.test(folder);
 }
 
+/**
+ * Folder names such as `Dark.S01`, `Dark Season 2` or `My.Show.S03` carry both
+ * a title and an explicit season number (mirrors backend build_folder_context).
+ * The folder must end with the season marker and must not carry an episode
+ * marker, so `Show.S01E01` is never treated as a season folder.
+ */
+export function embeddedSeasonFromFolderName(folder: string): number | null {
+  const cleaned = latinDigits(folder).trim();
+  if (/s\d{1,2}[ ._-]*e\d{1,3}/i.test(cleaned)) return null;
+  let match = cleaned.match(/^(.+?)[ ._-]+s(\d{1,2})$/i);
+  if (!match) {
+    match = cleaned.match(/^(.+?)[ ._-]+(?:season|series)[ ._-]+(\d{1,2})$/i);
+  }
+  if (!match) return null;
+  const value = Number(match[2]);
+  return Number.isInteger(value) && value >= 1 && value <= 99 ? value : null;
+}
+
 export function folderContextForPath(path: string): {
   season: number | null;
   extra: boolean;
@@ -343,7 +361,7 @@ export function folderContextForPath(path: string): {
     const part = parts[index];
     if (isExtrasFolder(part)) extra = true;
     if (season === null) {
-      const parsed = seasonFromFolderName(part);
+      const parsed = seasonFromFolderName(part) ?? embeddedSeasonFromFolderName(part);
       if (parsed !== null && parsed >= 1 && parsed <= 99) season = parsed;
     }
   }
@@ -532,6 +550,160 @@ export function buildMediaItem(
   };
 }
 
+/**
+ * Logical Series → Season → Episode → File tree built on top of the per-file
+ * MediaItem records. Stored ids never change; this is an additive read model.
+ * An unknown season is kept in its own bucket and never becomes Season 01.
+ */
+export interface SeriesTreeFile {
+  itemId: string;
+  fileName: string;
+  sourcePath: string;
+  quality: number | null;
+  audio: AudioKind;
+}
+
+export interface SeriesTreeEpisode {
+  key: string;
+  seriesId: string;
+  season: number | null;
+  episode: number | null;
+  files: SeriesTreeFile[];
+}
+
+export interface SeriesTreeSeason {
+  key: string;
+  season: number | null;
+  episodes: SeriesTreeEpisode[];
+}
+
+export interface SeriesTree {
+  seriesId: string;
+  title: string;
+  originalTitle: string;
+  seasons: SeriesTreeSeason[];
+  extras: SeriesTreeFile[];
+  filesCount: number;
+  episodesCount: number;
+}
+
+export function seriesIdentityOf(item: MediaItem): string {
+  const explicit = item.seriesId?.trim();
+  if (explicit) return explicit;
+  const title = (item.originalTitle || item.title || '').trim().toLowerCase();
+  return `title:${title}`;
+}
+
+export function isSeriesMediaItem(item: MediaItem): boolean {
+  return (
+    item.mediaType === 'series' ||
+    (item.mediaType === 'animation' && item.animationFormat === 'series')
+  );
+}
+
+export function aggregateSeries(items: MediaItem[]): SeriesTree[] {
+  const trees = new Map<string, SeriesTree>();
+  for (const item of items) {
+    if (!isSeriesMediaItem(item)) continue;
+    const seriesId = seriesIdentityOf(item);
+    let tree = trees.get(seriesId);
+    if (!tree) {
+      tree = {
+        seriesId,
+        title: item.title,
+        originalTitle: item.originalTitle || '',
+        seasons: [],
+        extras: [],
+        filesCount: 0,
+        episodesCount: 0,
+      };
+      trees.set(seriesId, tree);
+    }
+    const fileName = item.mediaFiles?.primaryFileName || item.folderName || '';
+    const tech = parseTech(fileName, null, item.sourcePath || '', null);
+    const file: SeriesTreeFile = {
+      itemId: item.id,
+      fileName,
+      sourcePath: item.sourcePath || '',
+      quality: tech.quality,
+      audio: tech.audio,
+    };
+    tree.filesCount += 1;
+    if (item.mediaRole === 'extra' || tech.mediaRole === 'extra') {
+      tree.extras.push(file);
+      continue;
+    }
+    const season = item.seasonNumber ?? null;
+    const episode = item.episodeNumber ?? null;
+    const seasonKey = season === null ? 'season:unknown' : `season:${season}`;
+    let seasonNode = tree.seasons.find((node) => node.key === seasonKey);
+    if (!seasonNode) {
+      seasonNode = { key: seasonKey, season, episodes: [] };
+      tree.seasons.push(seasonNode);
+    }
+    // Known episode numbers group versions of the same episode together.
+    // Unknown episode numbers stay separate files instead of a fake episode.
+    const episodeKey =
+      episode === null
+        ? `${seriesId}|${seasonKey}|unknown:${item.id}`
+        : `${seriesId}|${seasonKey}|episode:${episode}`;
+    let episodeNode = seasonNode.episodes.find((node) => node.key === episodeKey);
+    if (!episodeNode) {
+      episodeNode = { key: episodeKey, seriesId, season, episode, files: [] };
+      seasonNode.episodes.push(episodeNode);
+      tree.episodesCount += 1;
+    }
+    episodeNode.files.push(file);
+  }
+  const treesList = Array.from(trees.values());
+  for (const tree of treesList) {
+    for (const seasonNode of tree.seasons) {
+      seasonNode.episodes.sort((left, right) => {
+        if (left.episode === null && right.episode === null) return 0;
+        if (left.episode === null) return 1;
+        if (right.episode === null) return -1;
+        return left.episode - right.episode;
+      });
+    }
+    tree.seasons.sort((left, right) => {
+      if (left.season === null && right.season === null) return 0;
+      if (left.season === null) return 1;
+      if (right.season === null) return -1;
+      return left.season - right.season;
+    });
+  }
+  treesList.sort((left, right) =>
+    (left.originalTitle || left.title).localeCompare(right.originalTitle || right.title)
+  );
+  return treesList;
+}
+
+/**
+ * Organizer series guard mirrored by the backend enqueue gate. Returns a
+ * Persian reason when automatic transfer must stop, or null when it is safe.
+ * A missing season number is allowed and never turned into Season 01.
+ */
+export function seriesTransferBlockReason(
+  item: MediaItem,
+  tech: { season: number | null; episode: number | null; mediaRole: string }
+): string | null {
+  if (!isSeriesMediaItem(item)) return null;
+  const seriesId = item.seriesId?.trim() || '';
+  if (!seriesId) {
+    return 'هویت سریال از کاتالوگ مشخص نیست؛ انتقال خودکار متوقف شد و نیاز به تأیید دستی دارد.';
+  }
+  if (tech.mediaRole !== 'episode') {
+    return `نقش فایل برای سریال «${tech.mediaRole || 'نامشخص'}» است و به‌عنوان قسمت عادی منتقل نمی‌شود؛ بررسی دستی لازم است.`;
+  }
+  if (tech.episode === null) {
+    return 'شماره قسمت مشخص نیست؛ انتقال خودکار سریال بدون شماره قسمت انجام نمی‌شود.';
+  }
+  if (tech.season !== null && tech.season < 1) {
+    return `شماره فصل نامعتبر است (${tech.season})؛ انتقال خودکار متوقف شد.`;
+  }
+  return null;
+}
+
 export function analyzeVersions(entries: Entry[]): {
   groups: VersionGroup[];
   duplicateCount: number;
@@ -546,7 +718,14 @@ export function analyzeVersions(entries: Entry[]): {
       entry.file.relativePath || entry.file.path,
       entry.decision
     );
-    const key = `${entry.chosen.id}|${tech.season ?? ''}|${tech.episode ?? ''}`;
+    // Episode identity is series + season + episode. Series files with an
+    // unknown episode number must not collapse into one "unknown" episode;
+    // each keeps its own group. Extra/trailer files never join an episode group.
+    const isSeries = entry.chosen.kind === 'series';
+    let key = `${entry.chosen.id}|${tech.season ?? ''}|${tech.episode ?? ''}|${tech.mediaRole}`;
+    if (tech.mediaRole !== 'episode' || (isSeries && tech.episode === null)) {
+      key = `${key}|file:${hashPath(entry.file.path)}`;
+    }
     let group = map.get(key);
     if (!group) {
       group = {

@@ -595,9 +595,9 @@ export async function identifyOrganizerBatch(
 }
 
 /** ثبت/به‌روزرسانی یک اثر در کتابخانه (SQLite). */
-export async function upsertLibraryItem(item: MediaItem): Promise<void> {
+export async function upsertLibraryItem(item: MediaItem): Promise<string> {
   requireDesktopTransfer();
-  await invokeCommand<void>('upsert_media_item', { item });
+  return invokeCommand<string>('upsert_media_item', { item });
 }
 
 /** اندیس کردن لینک دستی زرفیلم/هکس‌دانلود/سایر سایت‌ها با همان موتور مادر. */
@@ -873,6 +873,8 @@ export async function enqueueTransferJob(params: {
   deleteSource: boolean;
   sourcePath?: string | null;
   priority?: number;
+  /** Destination folder shown in the preview; the backend stops if it differs. */
+  expectedDestination?: string | null;
 }): Promise<TransferJobView> {
   requireDesktopTransfer();
   return invokeCommand<TransferJobView>('enqueue_transfer_job', {
@@ -881,6 +883,7 @@ export async function enqueueTransferJob(params: {
     deleteSource: params.deleteSource,
     sourcePath: params.sourcePath ?? null,
     priority: params.priority ?? 0,
+    expectedDestination: params.expectedDestination ?? null,
   });
 }
 

@@ -8,9 +8,10 @@ use transfer_engine::{EnqueueManifestRequest, EnqueueRequest, JobView};
 
 use crate::commands::disk_identity;
 use crate::commands::drives::{
-    build_plan_for_drive, list_drives_inner, real_volume_space, reserved_by_volume,
-    safety_margin_bytes, volume_key_for,
+    build_plan_for_drive, full_display_path, list_drives_inner, real_volume_space,
+    reserved_by_volume, safety_margin_bytes, volume_key_for,
 };
+use crate::commands::organizer::series;
 use crate::commands::mover::resolve_transfer_source;
 use crate::fsutil::{human_bytes, strip_trailing_separators};
 use crate::state::{db_error, AppState};
@@ -64,6 +65,7 @@ pub async fn enqueue_transfer_job(
     delete_source: bool,
     source_path: Option<String>,
     priority: Option<i64>,
+    expected_destination: Option<String>,
 ) -> Result<JobView, String> {
     // رزرو/بررسی فضا و ثبت کار باید سریال باشد تا دو درخواست هم‌زمان
     // نتوانند یک فضای آزاد را دو بار رزرو کنند.
@@ -79,6 +81,41 @@ pub async fn enqueue_transfer_job(
         .clone();
 
     let plan = build_plan_for_drive(&item, &drive);
+
+    // Organizer series safety: an uncertain series identity, a non-episode role,
+    // or a missing episode number must stop automatic transfer. Legacy library
+    // items (non `org-` ids) keep their existing transfer behaviour.
+    let organizer_origin = item.id.starts_with("org-");
+    let series_like = matches!(item.media_type, crate::models::MediaType::Series)
+        || (matches!(item.media_type, crate::models::MediaType::Animation)
+            && item.animation_format == Some(crate::models::AnimationFormat::Series));
+    if let Some(reason) = series::organizer_series_block_reason(
+        organizer_origin,
+        series_like,
+        item.media_role.as_deref(),
+        item.series_id.as_deref(),
+        item.season_number,
+        item.episode_number,
+    ) {
+        return Err(reason);
+    }
+
+    // Backend is authoritative for the destination. When the caller supplies the
+    // destination it previewed, the freshly computed destination must match it
+    // exactly; otherwise nothing is queued and the user must preview again.
+    if let Some(expected) = expected_destination
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let planned = full_display_path(&drive.root_label, &plan.relative_folder_path);
+        if !series::same_destination_text(&planned, expected) {
+            return Err(format!(
+                "مقصد محاسبه‌شده با پیش‌نمایش یکسان نیست؛ انتقال متوقف شد و به پیش‌نمایش دوباره نیاز است. پیش‌نمایش: «{expected}» — مقصد فعلی: «{planned}»."
+            ));
+        }
+    }
+
     let raw_source = resolve_transfer_source(&item, source_path.as_deref().map(Path::new))?;
     let allowed_root = PathBuf::from(strip_trailing_separators(&drive.root_label));
     let destination_root = allowed_root.join(

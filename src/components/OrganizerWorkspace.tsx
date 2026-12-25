@@ -51,7 +51,7 @@ import type {
   PathStatus,
 } from '../lib/desktop/types';
 import type { MediaItem, RoutingPlan, StorageDrive } from '../types/media';
-import { computeRoutingPlan } from '../utils/driveOrganizer';
+import { computeRoutingPlan, destinationFileFor } from '../utils/driveOrganizer';
 import { CatalogPoster } from './organizer/CatalogPoster';
 import { CatalogDetailPanel } from './organizer/CatalogDetailPanel';
 import {
@@ -72,6 +72,7 @@ import {
   normalizePath,
   parseTech,
   resolveEntry,
+  seriesTransferBlockReason,
   titleIsInLibrary,
   type Classification,
   type Decision,
@@ -681,12 +682,17 @@ export function OrganizerWorkspace({
         const item = buildMediaItem(entry, selectedDriveId || null, index);
         if (!item) return null;
         const plan = computeRoutingPlan(item, drives);
-        const separator = plan.fullDisplayPath.includes('\\') ? '\\' : '/';
-        const destinationFolder = plan.fullDisplayPath;
-        const destinationFile = destinationFolder
-          ? `${destinationFolder.replace(/[\\/]+$/, '')}${separator}${entry.file.fileName}`
-          : '';
-        return { entry, item, plan, destinationFile };
+        const destinationFile = destinationFileFor(plan, entry.file.fileName);
+        const tech = parseTech(
+          entry.file.fileName,
+          entry.result,
+          entry.file.relativePath || entry.file.path,
+          entry.decision
+        );
+        // Uncertain series identity/episode stops automatic transfer; the
+        // backend enqueue gate enforces the same rule again.
+        const blockedReason = seriesTransferBlockReason(item, tech);
+        return { entry, item, plan, destinationFile, blockedReason };
       })
       .filter((row): row is NonNullable<typeof row> => row !== null);
   }, [identifiedEntries, drives, selectedDriveId]);
@@ -717,8 +723,16 @@ export function OrganizerWorkspace({
     }
   };
 
-  const warningsFor = (row: { plan: RoutingPlan; entry: Entry; item: MediaItem }): string[] => {
+  const warningsFor = (row: {
+    plan: RoutingPlan;
+    entry: Entry;
+    item: MediaItem;
+    blockedReason: string | null;
+  }): string[] => {
     const warnings: string[] = [];
+    if (row.blockedReason) {
+      warnings.push(row.blockedReason);
+    }
     if (row.entry.fileState !== 'available') {
       warnings.push(
         `مسیر فایل نامعتبر است (${PATH_STATE_LABELS[row.entry.fileState]}): ${row.entry.fileMessage}`
@@ -739,7 +753,7 @@ export function OrganizerWorkspace({
     if (destStatus[row.plan.fullDisplayPath]) {
       warnings.push('پوشه مقصد از قبل وجود دارد؛ فایل‌ها با تأیید موتور انتقال در آن قرار می‌گیرند.');
     }
-    const destinationFile = `${row.plan.fullDisplayPath.replace(/[\\/]+$/, '')}${row.plan.fullDisplayPath.includes('\\') ? '\\' : '/'}${row.entry.file.fileName}`;
+    const destinationFile = destinationFileFor(row.plan, row.entry.file.fileName);
     if (destStatus[destinationFile]) {
       warnings.push('فایل مقصد از قبل وجود دارد؛ هیچ فایلی بازنویسی نمی‌شود و انتقال باید متوقف یا به مقصد دیگر هدایت شود.');
     }
@@ -814,6 +828,17 @@ export function OrganizerWorkspace({
           failed += 1;
           continue;
         }
+        if (row.blockedReason) {
+          setRawEntries((prev) =>
+            prev.map((entry) =>
+              entry.file.path === row.entry.file.path
+                ? { ...entry, queueError: row.blockedReason }
+                : entry
+            )
+          );
+          failed += 1;
+          continue;
+        }
         try {
           const item: MediaItem = {
             ...row.item,
@@ -821,13 +846,23 @@ export function OrganizerWorkspace({
             targetFolderPath: row.plan.fullDisplayPath,
             organizationStatus: 'ready',
           };
-          await upsertLibraryItem(item);
+          const storedId = await upsertLibraryItem(item);
+          // The record must keep its own identity; merging into another record
+          // would send the file to a destination the user did not preview.
+          if (!storedId || storedId !== item.id) {
+            throw new Error(
+              'رکورد کتابخانه با شناسه دیگری ادغام شد؛ انتقال متوقف شد و نیاز به بررسی دوباره پیش‌نمایش است.'
+            );
+          }
           const job = await enqueueTransferJob({
             mediaId: item.id,
             driveId: drive.id,
             deleteSource,
             sourcePath: row.entry.file.path,
             priority: 0,
+            // Backend recomputes the destination and stops if it differs from
+            // this previewed folder (no silent destination change).
+            expectedDestination: row.plan.fullDisplayPath,
           });
           setRawEntries((prev) =>
             prev.map((entry) =>

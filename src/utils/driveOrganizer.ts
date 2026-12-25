@@ -1,5 +1,21 @@
 import { moveMediaToDriveNative } from '../lib/desktop/media';
 import { isDesktop } from '../lib/desktop/tauri';
+import {
+  buildPlanForDrive,
+  getCategoryLabelFa,
+  getDriveCategoryKey,
+  sanitizePathPart,
+} from './destinationPlan';
+
+export {
+  buildPlanForDrive,
+  destinationFileFor,
+  getCategoryLabelFa,
+  getDriveCategoryKey,
+  normalizeDestinationText,
+  sameDestinationPath,
+  sanitizePathPart,
+} from './destinationPlan';
 import type {
   DriveCategoryKey,
   MediaItem,
@@ -128,33 +144,6 @@ export function saveDrives(drives: StorageDrive[]): void {
   }
 }
 
-export function getDriveCategoryKey(item: Pick<MediaItem, 'mediaType' | 'animationFormat'>): DriveCategoryKey {
-  if (item.mediaType === 'animation') {
-    return item.animationFormat === 'series' ? 'animation_series' : 'animation_movie';
-  }
-  return item.mediaType;
-}
-
-export function getCategoryLabelFa(key: DriveCategoryKey): string {
-  switch (key) {
-    case 'movie':
-      return 'فیلم سینمایی';
-    case 'series':
-      return 'سریال';
-    case 'animation_movie':
-      return 'انیمیشن سینمایی';
-    case 'animation_series':
-      return 'انیمیشن سریالی';
-  }
-}
-
-export function sanitizePathPart(raw: string): string {
-  return raw
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 export function computeRoutingPlan(item: MediaItem, drives: StorageDrive[]): RoutingPlan {
   const safeDrives = drives.map((drive, index) => normalizeDrive(drive, index));
   const categoryKey = getDriveCategoryKey(item);
@@ -212,70 +201,6 @@ export function computeRoutingPlan(item: MediaItem, drives: StorageDrive[]): Rou
   }
 
   return buildPlanForDrive(item, chosenDrive, reason, categoryKey);
-}
-
-/** ساخت مسیر پوشه برای هارد انتخاب‌شده (مشترک بین تک‌اثر و چیدمان گروهی). */
-export function buildPlanForDrive(
-  item: MediaItem,
-  drive: StorageDrive | null,
-  reason?: string,
-  categoryKey = getDriveCategoryKey(item)
-): RoutingPlan {
-  const primaryCountry =
-    item.countries && item.countries.length > 0
-      ? sanitizePathPart(item.countries[0])
-      : 'سایر کشورها';
-
-  const typeFolder =
-    item.mediaType === 'animation'
-      ? 'انیمیشن'
-      : item.mediaType === 'series'
-      ? 'سریال'
-      : 'فیلم سینمایی';
-
-  const subtypeFolder =
-    item.mediaType === 'animation'
-      ? item.animationFormat === 'series'
-        ? 'انیمیشن سریالی'
-        : 'انیمیشن سینمایی'
-      : '';
-
-  const baseTitle = sanitizePathPart(item.originalTitle || item.title || 'Untitled');
-  const titleFolder = item.year ? `${baseTitle} (${item.year})` : baseTitle;
-
-  const template = drive?.pathTemplate || '{type}/{subtype}/{country}/{title}';
-  const seriesLike =
-    item.mediaType === 'series' ||
-    (item.mediaType === 'animation' && item.animationFormat === 'series');
-  const seasonFolder =
-    seriesLike && item.seasonNumber && item.seasonNumber > 0
-      ? `Season ${String(item.seasonNumber).padStart(2, '0')}`
-      : '';
-  const hasSeasonToken = template.includes('{season}');
-  const builtSegments = template
-    .replace(/\{type\}/g, typeFolder)
-    .replace(/\{subtype\}/g, subtypeFolder)
-    .replace(/\{country\}/g, primaryCountry)
-    .replace(/\{title\}/g, titleFolder)
-    .replace(/\{season\}/g, seasonFolder)
-    .split('/')
-    .map((seg) => sanitizePathPart(seg))
-    .filter(Boolean);
-  // Never invent a season folder when the season is unknown.
-  if (!hasSeasonToken && seasonFolder) builtSegments.push(seasonFolder);
-  const built = builtSegments.join('/');
-
-  const root = drive?.rootLabel?.replace(/[\\/]+$/, '') || 'Archive';
-  const separator = root.includes('\\') ? '\\' : '/';
-  const fullDisplayPath = `${root}${separator}${built.split('/').join(separator)}`;
-
-  return {
-    drive: drive,
-    categoryKey,
-    relativeFolderPath: built,
-    fullDisplayPath,
-    reason: reason || 'هیچ هاردی تعریف نشده است',
-  };
 }
 
 /**
