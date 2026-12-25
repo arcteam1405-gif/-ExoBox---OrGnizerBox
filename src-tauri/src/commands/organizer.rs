@@ -15,6 +15,7 @@
 
 mod normalize;
 mod ranking;
+pub mod series;
 mod sidecar;
 
 use sidecar::SidecarEvidence;
@@ -702,8 +703,7 @@ fn split_path_parts(raw: &str) -> Vec<String> {
 }
 
 fn is_file_leaf(value: &str, raw_name: &str) -> bool {
-    !raw_name.is_empty() && value.eq_ignore_ascii_case(raw_name)
-        || value.contains('.')
+    series::is_file_leaf(value, raw_name)
 }
 
 /// Build folder evidence from the relative path, or from the absolute path
@@ -785,9 +785,10 @@ fn build_folder_context(request: &IdentifyMediaRequest, raw_name: &str) -> Folde
             context.season = parsed_folder.season;
             context.season_folder = Some(folder.clone());
         }
-        if context.title.is_none() {
-            let title = parsed_folder.title.trim();
-            if !title.is_empty() {
+        // A numeric-only folder such as `01` is episode evidence, never a
+        // series title. Folder titles must carry at least one letter.
+        if context.title.is_none() && parsed_folder.episode.is_none() {
+            if let Some(title) = series::folder_title_candidate(&parsed_folder.title) {
                 context.title = Some(title.to_string());
             }
         }
@@ -3517,5 +3518,319 @@ mod tests {
         assert_eq!(trailer.media_role, "extra");
         assert!(trailer.title.is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn request_for(relative: &str) -> IdentifyMediaRequest {
+        let file_name = relative.rsplit('/').next().unwrap_or(relative).to_string();
+        IdentifyMediaRequest {
+            raw_name: Some(file_name),
+            path: Some(format!("C:/archive/{relative}")),
+            root: Some("C:/archive".to_string()),
+            relative_path: Some(relative.to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn file_leaf_and_dotted_folder_context_are_correct() {
+        use super::series;
+        assert!(!series::is_file_leaf("Dark.S01", "01.mkv"));
+        assert!(!series::is_file_leaf("Dark.2024", "episode.mkv"));
+        assert!(!series::is_file_leaf("Movie.2024", ""));
+        assert!(!series::is_file_leaf("My.Series.Release", "episode.mkv"));
+        assert!(series::is_file_leaf("01.mkv", "01.mkv"));
+        assert!(series::is_file_leaf("Breaking.Bad.S01E01.mkv", "Breaking.Bad.S01E01.mkv"));
+        assert!(series::is_file_leaf("01", "01.mkv"));
+
+        let dark_s01 = build_folder_context(&request_for("Dark.S01/01.mkv"), "01.mkv");
+        assert_eq!(dark_s01.title.as_deref(), Some("Dark"));
+        assert_eq!(dark_s01.season, Some(1));
+        let dark_s02 = build_folder_context(&request_for("Dark.S02/01.mkv"), "01.mkv");
+        assert_eq!(dark_s02.title.as_deref(), Some("Dark"));
+        assert_eq!(dark_s02.season, Some(2));
+        let year_folder = build_folder_context(&request_for("Dark.2024/episode.mkv"), "episode.mkv");
+        assert_eq!(year_folder.title.as_deref(), Some("Dark"));
+        assert_eq!(year_folder.season, None);
+        let movie_folder = build_folder_context(&request_for("Movie.2024/film.mkv"), "film.mkv");
+        assert_eq!(movie_folder.title.as_deref(), Some("Movie"));
+        assert_eq!(movie_folder.season, None);
+        let release_folder =
+            build_folder_context(&request_for("My.Series.Release/episode.mkv"), "episode.mkv");
+        assert_eq!(release_folder.title.as_deref(), Some("My Series Release"));
+        assert_eq!(release_folder.season, None);
+        let flat = build_folder_context(
+            &request_for("Breaking.Bad.S01E01.mkv"),
+            "Breaking.Bad.S01E01.mkv",
+        );
+        assert_eq!(flat.title, None);
+        assert_eq!(flat.season, None);
+        let season_folder =
+            build_folder_context(&request_for("Series.Name/Season 01/01.mkv"), "01.mkv");
+        assert_eq!(season_folder.title.as_deref(), Some("Series Name"));
+        assert_eq!(season_folder.season, Some(1));
+        // A numeric-only folder such as `01` is never a title candidate.
+        let numeric_only = build_folder_context(&request_for("Dark/Season 01/01"), "01.mkv");
+        assert_eq!(numeric_only.title.as_deref(), Some("Dark"));
+        assert_eq!(numeric_only.season, Some(1));
+        // Folder-only relative path (dotted folder leaf) keeps its title.
+        let folder_leaf = IdentifyMediaRequest {
+            raw_name: Some("episode.mkv".to_string()),
+            path: Some("C:/archive/Dark.2024/episode.mkv".to_string()),
+            root: Some("C:/archive".to_string()),
+            relative_path: Some("Dark.2024".to_string()),
+            ..Default::default()
+        };
+        let folder_ctx = build_folder_context(&folder_leaf, "episode.mkv");
+        assert_eq!(folder_ctx.title.as_deref(), Some("Dark"));
+        assert_eq!(folder_ctx.season, None);
+        // Absolute path without relative path, with root prefix.
+        let absolute = IdentifyMediaRequest {
+            raw_name: Some("01.mkv".to_string()),
+            path: Some("C:/archive/Dark.S01/01.mkv".to_string()),
+            root: Some("C:/archive".to_string()),
+            relative_path: None,
+            ..Default::default()
+        };
+        let abs_ctx = build_folder_context(&absolute, "01.mkv");
+        assert_eq!(abs_ctx.title.as_deref(), Some("Dark"));
+        assert_eq!(abs_ctx.season, Some(1));
+    }
+
+    #[tokio::test]
+    async fn dotted_year_folder_does_not_invent_season_or_lose_title() {
+        let (dir, pool) = archive_catalog().await;
+        let db_path = dir.join("catalog.sqlite3");
+        pool.close().await;
+        let folder_ctx = build_folder_context(&request_for("Dark.2024/01.mkv"), "01.mkv");
+        assert_eq!(folder_ctx.title.as_deref(), Some("Dark"));
+        assert_eq!(folder_ctx.season, None, "year folder must not become a season");
+        let result = identify_relative(&db_path, &dir, "Dark.2024/01.mkv").await;
+        assert_eq!(result.state, "needs_review", "reason: {}", result.reason);
+        assert_eq!(result.parsed_season, None, "year folder must not become a season");
+        assert_eq!(result.parsed_episode, None, "bare episode number needs a season folder");
+        assert!(result.title.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn series_db_item(
+        id: &str,
+        file_name: &str,
+        season: i64,
+        episode: i64,
+        seasons: Vec<crate::models::SeasonInfo>,
+    ) -> crate::models::MediaItem {
+        use crate::models::{MediaFileMeta, MediaItem, MediaType};
+        let source = format!("J:/Archive/Dark/Season {season:02}/{file_name}");
+        MediaItem {
+            id: id.to_string(),
+            media_type: MediaType::Series,
+            title: "تاریک".to_string(),
+            original_title: Some("Dark".to_string()),
+            year: Some(2017),
+            countries: vec!["Germany".to_string()],
+            source_path: Some(source.clone()),
+            media_files: Some(MediaFileMeta {
+                primary_file_name: Some(file_name.to_string()),
+                total_size_bytes: Some(1000),
+                format: Some("mkv".to_string()),
+                source_path_hint: Some(source),
+                ..Default::default()
+            }),
+            organization_status: Some("ready".to_string()),
+            series_id: Some("t-dark".to_string()),
+            season_number: Some(season),
+            episode_number: Some(episode),
+            media_role: Some("episode".to_string()),
+            seasons,
+            created_at: 1,
+            ..Default::default()
+        }
+    }
+
+    fn season_row(number: u32, file_name: &str) -> crate::models::SeasonInfo {
+        crate::models::SeasonInfo {
+            season_number: number,
+            episode_count: 1,
+            folder_name: Some(format!("Season {number:02}")),
+            episode_files: Some(vec![file_name.to_string()]),
+            folder_path: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn series_episodes_keep_identity_and_seasons_survive_reupsert() {
+        let dir = std::env::temp_dir()
+            .join(format!("exo-organizer-series-db-{}", uuid::Uuid::new_v4()));
+        let pool = crate::db::init(&dir).await.unwrap();
+        let mut ids = Vec::new();
+        for (season, episode, file_name) in [
+            (1_i64, 1_i64, "01.mkv"),
+            (1, 2, "02.mkv"),
+            (1, 3, "03.mkv"),
+            (2, 1, "01.mkv"),
+            (2, 2, "02.mkv"),
+        ] {
+            let id = format!("org-test-s{season}e{episode}");
+            let item = series_db_item(
+                &id,
+                file_name,
+                season,
+                episode,
+                vec![season_row(season as u32, file_name)],
+            );
+            let stored = crate::commands::media::upsert_item(&pool, &item).await.unwrap();
+            assert_eq!(stored, id, "each episode keeps its own id");
+            ids.push(id);
+        }
+        let library = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert_eq!(library.len(), 5, "five episodes, not one collapsed series row");
+        for item in library.iter() {
+            assert_eq!(item.series_id.as_deref(), Some("t-dark"));
+            assert_eq!(item.media_role.as_deref(), Some("episode"));
+            assert_eq!(item.seasons.len(), 1);
+            assert_eq!(
+                item.seasons[0].episode_files.as_deref().map(|files| files.len()),
+                Some(1)
+            );
+        }
+
+        // Re-upsert episode 1 with an incomplete payload (no seasons): stored
+        // season row and its episode files must survive.
+        let mut ep1 = crate::commands::media::load_item(&pool, &ids[0]).await.unwrap();
+        ep1.seasons = Vec::new();
+        crate::commands::media::upsert_item(&pool, &ep1).await.unwrap();
+        let reloaded = crate::commands::media::load_item(&pool, &ids[0]).await.unwrap();
+        assert_eq!(reloaded.seasons.len(), 1);
+        assert_eq!(reloaded.seasons[0].season_number, 1);
+        assert_eq!(
+            reloaded.seasons[0].episode_files,
+            Some(vec!["01.mkv".to_string()])
+        );
+        assert_eq!(reloaded.seasons[0].episode_count, 1);
+
+        // Same id with another file for the same season: file list merges and
+        // the episode count never shrinks.
+        let mut merged = reloaded.clone();
+        merged.seasons = vec![season_row(1, "01-1080p.mkv")];
+        crate::commands::media::upsert_item(&pool, &merged).await.unwrap();
+        let reloaded = crate::commands::media::load_item(&pool, &ids[0]).await.unwrap();
+        assert_eq!(
+            reloaded.seasons[0].episode_files,
+            Some(vec!["01.mkv".to_string(), "01-1080p.mkv".to_string()])
+        );
+        assert_eq!(reloaded.seasons[0].episode_count, 2);
+
+        // Repeating the same save is idempotent; other episodes are untouched.
+        crate::commands::media::upsert_item(&pool, &reloaded).await.unwrap();
+        let again = crate::commands::media::load_item(&pool, &ids[0]).await.unwrap();
+        assert_eq!(again.seasons.len(), reloaded.seasons.len());
+        assert_eq!(again.seasons[0].season_number, reloaded.seasons[0].season_number);
+        assert_eq!(again.seasons[0].episode_count, reloaded.seasons[0].episode_count);
+        assert_eq!(again.seasons[0].episode_files, reloaded.seasons[0].episode_files);
+        assert_eq!(again.seasons[0].folder_name, reloaded.seasons[0].folder_name);
+        assert_eq!(again.seasons[0].folder_path, reloaded.seasons[0].folder_path);
+        let ep2 = crate::commands::media::load_item(&pool, &ids[1]).await.unwrap();
+        assert_eq!(ep2.season_number, Some(1));
+        assert_eq!(ep2.episode_number, Some(2));
+        assert_eq!(
+            ep2.seasons[0].episode_files,
+            Some(vec!["02.mkv".to_string()])
+        );
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn different_source_files_with_same_title_year_are_not_merged() {
+        use crate::models::{MediaFileMeta, MediaItem, MediaType};
+        let dir = std::env::temp_dir()
+            .join(format!("exo-organizer-identity-db-{}", uuid::Uuid::new_v4()));
+        let pool = crate::db::init(&dir).await.unwrap();
+        let mut first = MediaItem {
+            id: "org-movie-a".to_string(),
+            media_type: MediaType::Movie,
+            title: "Verity".to_string(),
+            original_title: Some("Verity".to_string()),
+            year: Some(2026),
+            source_path: Some("J:/Inbox/A/Verity.2026.1080p.mkv".to_string()),
+            media_files: Some(MediaFileMeta {
+                primary_file_name: Some("Verity.2026.1080p.mkv".to_string()),
+                total_size_bytes: Some(1000),
+                ..Default::default()
+            }),
+            created_at: 1,
+            ..Default::default()
+        };
+        let stored_first = crate::commands::media::upsert_item(&pool, &first).await.unwrap();
+        assert_eq!(stored_first, "org-movie-a");
+        let mut second = first.clone();
+        second.id = "org-movie-b".to_string();
+        second.source_path = Some("J:/Inbox/B/Verity.2026.720p.mkv".to_string());
+        if let Some(meta) = second.media_files.as_mut() {
+            meta.primary_file_name = Some("Verity.2026.720p.mkv".to_string());
+            meta.source_path_hint = Some("J:/Inbox/B/Verity.2026.720p.mkv".to_string());
+        }
+        let stored_second = crate::commands::media::upsert_item(&pool, &second).await.unwrap();
+        assert_eq!(stored_second, "org-movie-b");
+        let library = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert_eq!(library.len(), 2, "two different files must stay two records");
+        first.id = "org-movie-a".to_string();
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn destination_plan_keeps_series_together_and_avoids_fake_season() {
+        use crate::models::{MediaItem, MediaType};
+        let template = "{type}/{subtype}/{country}/{title}";
+        let make = |media_type: MediaType,
+                    title: &str,
+                    original: Option<&str>,
+                    year: Option<i64>,
+                    countries: &[&str],
+                    season: Option<i64>| MediaItem {
+            media_type,
+            title: title.to_string(),
+            original_title: original.map(str::to_string),
+            year,
+            countries: countries.iter().map(|value| value.to_string()).collect(),
+            season_number: season,
+            media_role: Some("episode".to_string()),
+            ..Default::default()
+        };
+        let season_one = make(MediaType::Series, "تاریک", Some("Dark"), Some(2017), &["Germany"], Some(1));
+        let season_two = make(MediaType::Series, "تاریک", Some("Dark"), Some(2017), &["Germany"], Some(2));
+        assert_eq!(
+            crate::commands::drives::build_relative_path(&season_one, template),
+            "سریال/Germany/Dark (2017)/Season 01"
+        );
+        assert_eq!(
+            crate::commands::drives::build_relative_path(&season_two, template),
+            "سریال/Germany/Dark (2017)/Season 02"
+        );
+        let unknown_season = make(MediaType::Series, "تاریک", Some("Dark"), Some(2017), &["Germany"], None);
+        let unknown_path = crate::commands::drives::build_relative_path(&unknown_season, template);
+        assert_eq!(unknown_path, "سریال/Germany/Dark (2017)");
+        assert!(!unknown_path.contains("Season"));
+        let turkish = make(MediaType::Series, "شربت زغال‌اخته", Some("Kizilcik Serbeti"), Some(2023), &["Turkey"], Some(5));
+        assert_eq!(
+            crate::commands::drives::build_relative_path(&turkish, template),
+            "سریال/Turkey/Kizilcik Serbeti (2023)/Season 05"
+        );
+        let movie = make(MediaType::Movie, "Verity", Some("Verity"), Some(2026), &["United States"], None);
+        assert_eq!(
+            crate::commands::drives::build_relative_path(&movie, template),
+            "فیلم سینمایی/United States/Verity (2026)"
+        );
+        let no_year = make(MediaType::Movie, "Verity", Some("Verity"), None, &[], None);
+        assert_eq!(
+            crate::commands::drives::build_relative_path(&no_year, template),
+            "فیلم سینمایی/سایر کشورها/Verity"
+        );
+        let unsafe_title = make(MediaType::Movie, "Part/Two: Test...", None, None, &[], None);
+        assert_eq!(
+            crate::commands::drives::build_relative_path(&unsafe_title, template),
+            "فیلم سینمایی/سایر کشورها/Part Two Test"
+        );
     }
 }

@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::models::*;
 use crate::state::{db_error, AppState};
+use super::organizer::series;
 
 fn s(row: &SqliteRow, name: &str) -> String {
     row.try_get::<String, _>(name).unwrap_or_default()
@@ -74,7 +75,66 @@ pub fn missing_episodes(item: &MediaItem) -> bool {
 }
 
 /// آیا این دو رکورد واقعاً یک اثر هستند؟ (شناسه TMDb، مسیر، یا عنوان+سال+نوع)
+fn clean_path_text(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| text.trim_end_matches(['\\', '/']).replace('\\', "/").to_lowercase())
+}
+
 fn identity_matches(left: &MediaItem, right: &MediaItem) -> bool {
+    let left_source = clean_path_text(left.source_path.as_deref());
+    let right_source = clean_path_text(right.source_path.as_deref());
+    // Two different physical source files are never the same library record,
+    // even when they live in one series folder or share title/year/type.
+    if let (Some(a), Some(b)) = (left_source.as_deref(), right_source.as_deref()) {
+        if a != b {
+            return false;
+        }
+    }
+    let left_primary = left
+        .media_files
+        .as_ref()
+        .and_then(|meta| meta.primary_file_path.as_deref())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| text.replace('\\', "/").to_lowercase());
+    let right_primary = right
+        .media_files
+        .as_ref()
+        .and_then(|meta| meta.primary_file_path.as_deref())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| text.replace('\\', "/").to_lowercase());
+    if let (Some(a), Some(b)) = (left_primary.as_deref(), right_primary.as_deref()) {
+        if a != b {
+            return false;
+        }
+    }
+
+    // Series episodes and versions must keep their own identity: same series
+    // with a different season/episode is a different record. Legacy whole-series
+    // rows have no episode identity and keep the previous behaviour.
+    if is_series_like(left) && is_series_like(right) {
+        let left_series = left.series_id.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        let right_series = right.series_id.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        if let (Some(a), Some(b)) = (left_series, right_series) {
+            if !a.eq_ignore_ascii_case(b) {
+                return false;
+            }
+        }
+        let left_has_episode = left.season_number.is_some() || left.episode_number.is_some();
+        let right_has_episode = right.season_number.is_some() || right.episode_number.is_some();
+        if (left_has_episode || right_has_episode)
+            && (left.season_number != right.season_number
+                || left.episode_number != right.episode_number)
+        {
+            return false;
+        }
+    }
+
+    // Only after distinct files have been ruled out may a shared TMDb id make
+    // two records the same title (legacy merged rows).
     if let (Some(a), Some(b)) = (left.tmdb_id, right.tmdb_id) {
         if a > 0 && a == b {
             return true;
@@ -223,12 +283,20 @@ fn merge_media(base: &MediaItem, incoming: &MediaItem) -> MediaItem {
                 existing.folder_path.as_deref(),
                 base_season.folder_path.as_deref(),
             );
-            if existing.episode_count == 0 {
-                existing.episode_count = base_season.episode_count;
-            }
-            if existing.episode_files.is_none() {
-                existing.episode_files = base_season.episode_files.clone();
-            }
+            let merged_files = series::merge_episode_files(
+                base_season.episode_files.as_deref().unwrap_or(&[]),
+                existing.episode_files.as_deref().unwrap_or(&[]),
+            );
+            existing.episode_count = series::merge_episode_count(
+                base_season.episode_count,
+                existing.episode_count,
+                merged_files.len(),
+            );
+            existing.episode_files = if merged_files.is_empty() {
+                None
+            } else {
+                Some(merged_files)
+            };
             if existing.folder_name.is_none() {
                 existing.folder_name = base_season.folder_name.clone();
             }
@@ -802,15 +870,84 @@ async fn insert_item(
     .await
     .map_err(db_error)?;
 
-    // فصل‌ها به‌صورت رابطه‌ای به‌روزرسانی می‌شوند؛ ردیف media_items حذف نمی‌شود تا
-    // روابط extension_queue و media_cast با CASCADE از بین نروند.
-    sqlx::query("DELETE FROM seasons WHERE media_id = ?")
-        .bind(&item.id)
-        .execute(&mut **tx)
-        .await
-        .map_err(db_error)?;
+    // فصل‌ها به‌صورت رابطه‌ای و افزایشی ذخیره می‌شوند؛ ردیف media_items حذف نمی‌شود تا
+    // روابط extension_queue و media_cast با CASCADE از بین نروند. هیچ ردیف فصل حذف
+    // نمی‌شود: ردیف‌های قبلی حفظ و با داده جدید ادغام می‌شوند تا ثبت یک قسمت یا یک
+    // بازنشانی ناقص، قسمت‌ها و فایل‌های معتبر قبلی را از بین نبرد.
+    let existing_season_rows = sqlx::query(
+        "SELECT season_number, episode_count, folder_name, episode_files_json, folder_path
+         FROM seasons WHERE media_id = ? ORDER BY season_number ASC",
+    )
+    .bind(&item.id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    let mut merged_seasons: Vec<SeasonInfo> = Vec::new();
+    for row in existing_season_rows.iter() {
+        let files: Vec<String> = json_vec(os(row, "episode_files_json"));
+        merged_seasons.push(SeasonInfo {
+            season_number: i(row, "season_number").max(0) as u32,
+            episode_count: i(row, "episode_count").max(0) as u32,
+            folder_name: os(row, "folder_name"),
+            episode_files: if files.is_empty() { None } else { Some(files) },
+            folder_path: os(row, "folder_path"),
+        });
+    }
+    for incoming in item.seasons.iter() {
+        if let Some(existing) = merged_seasons
+            .iter_mut()
+            .find(|season| season.season_number == incoming.season_number)
+        {
+            let files = series::merge_episode_files(
+                existing.episode_files.as_deref().unwrap_or(&[]),
+                incoming.episode_files.as_deref().unwrap_or(&[]),
+            );
+            existing.episode_count = series::merge_episode_count(
+                existing.episode_count,
+                incoming.episode_count,
+                files.len(),
+            );
+            if existing
+                .folder_name
+                .as_deref()
+                .map(|name| name.trim().is_empty())
+                .unwrap_or(true)
+            {
+                existing.folder_name = incoming.folder_name.clone();
+            }
+            if let Some(path) = incoming
+                .folder_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                existing.folder_path = Some(path.to_string());
+            }
+            existing.episode_files = if files.is_empty() { None } else { Some(files) };
+        } else {
+            let files = series::merge_episode_files(
+                &[],
+                incoming.episode_files.as_deref().unwrap_or(&[]),
+            );
+            let episode_count =
+                series::merge_episode_count(0, incoming.episode_count, files.len());
+            merged_seasons.push(SeasonInfo {
+                season_number: incoming.season_number,
+                episode_count,
+                folder_name: incoming.folder_name.clone(),
+                episode_files: if files.is_empty() { None } else { Some(files) },
+                folder_path: incoming
+                    .folder_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string),
+            });
+        }
+    }
+    merged_seasons.sort_by_key(|season| season.season_number);
 
-    for season in item.seasons.iter() {
+    for season in merged_seasons.iter() {
         let episode_files = serde_json::to_string(&season.episode_files.clone().unwrap_or_default())
             .unwrap_or_else(|_| "[]".to_string());
         let season_folder_path = keep_path(
@@ -820,10 +957,15 @@ async fn insert_item(
                 .and_then(|path| path.as_deref()),
         );
         sqlx::query(
-            "INSERT OR REPLACE INTO seasons
+            "INSERT INTO seasons
                 (media_id, season_number, episode_count, folder_name, episode_files_json,
                  folder_path)
-             VALUES (?,?,?,?,?,?)",
+             VALUES (?,?,?,?,?,?)
+             ON CONFLICT(media_id, season_number) DO UPDATE SET
+                episode_count = excluded.episode_count,
+                folder_name = excluded.folder_name,
+                episode_files_json = excluded.episode_files_json,
+                folder_path = excluded.folder_path",
         )
         .bind(&item.id)
         .bind(season.season_number as i64)
@@ -950,7 +1092,7 @@ pub async fn find_matching_id(
     Ok(found.map(|item| item.id))
 }
 
-pub async fn upsert_item(pool: &SqlitePool, item: &MediaItem) -> Result<(), String> {
+pub async fn upsert_item(pool: &SqlitePool, item: &MediaItem) -> Result<String, String> {
     let drive_ids: HashSet<String> = sqlx::query_scalar::<_, String>("SELECT id FROM storage_drives")
         .fetch_all(pool)
         .await
@@ -991,9 +1133,10 @@ pub async fn upsert_item(pool: &SqlitePool, item: &MediaItem) -> Result<(), Stri
         }
     }
 
+    let stored_id = target.id.clone();
     insert_item(&mut tx, &target, &drive_ids, stored.get(&target.id)).await?;
     tx.commit().await.map_err(db_error)?;
-    Ok(())
+    Ok(stored_id)
 }
 
 /// جستجوی فیلترشده روی SQLite (نوع، ژانر، کشور، بازیگر، هارد، وضعیت و مرتب‌سازی).
@@ -1122,7 +1265,7 @@ pub async fn save_library(
 pub async fn upsert_media_item(
     state: tauri::State<'_, AppState>,
     item: MediaItem,
-) -> Result<(), String> {
+) -> Result<String, String> {
     upsert_item(&state.pool, &item).await
 }
 
