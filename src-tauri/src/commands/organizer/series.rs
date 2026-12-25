@@ -107,10 +107,36 @@ pub fn folder_title_candidate(title: &str) -> Option<&str> {
     let has_letter = trimmed
         .chars()
         .any(|ch| ch.is_alphabetic() && !ch.is_ascii_digit());
-    if !has_letter || is_technical_folder_name(trimmed) || is_generic_title(trimmed) {
+    if !has_letter || is_technical_folder_name(trimmed) || is_generic_folder_name(trimmed) {
         return None;
     }
     Some(trimmed)
+}
+
+/// Generic folder names such as `Folder`, `New folder`, `Series`, `Collection`
+/// carry no series identity. `Movie` stays a valid folder title (for example
+/// `Movie.2024`) so existing folder-title behaviour is preserved.
+pub fn is_generic_folder_name(title: &str) -> bool {
+    let normalized = latin_digits(title).to_lowercase();
+    let tokens: Vec<String> = normalized
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .map(str::to_string)
+        .collect();
+    if tokens.is_empty() {
+        return true;
+    }
+    const FOLDER_GENERIC: &[&str] = &[
+        "episode", "ep", "video", "clip", "part", "sample", "unknown", "vid", "file",
+        "folder", "folders", "collection", "collections", "series", "serial", "tv", "tvshow",
+        "tvshows", "download", "downloads", "misc", "other", "media", "temp", "temporary",
+        "stuff", "new", "قسمت", "ویدیو", "پارت", "پوشه", "مجموعه", "سریال", "دانلود",
+        "جدید",
+    ];
+    tokens.iter().all(|token| {
+        let stem = token.trim_end_matches(|ch: char| ch.is_ascii_digit());
+        stem.is_empty() || FOLDER_GENERIC.contains(&stem)
+    })
 }
 
 /// Generic file/folder names such as `episode.mkv`, `episode1.mkv`,
@@ -659,6 +685,7 @@ mod tests {
             assert_eq!(folder_title_candidate(generic), None, "{generic}");
         }
         assert_eq!(folder_title_candidate("Show"), Some("Show"));
+        assert_eq!(folder_title_candidate("Movie"), Some("Movie"));
         assert_eq!(folder_title_candidate("Series Name 1080p"), Some("Series Name 1080p"));
         assert!(is_generic_title("episode"));
         assert!(is_generic_title("episode1"));

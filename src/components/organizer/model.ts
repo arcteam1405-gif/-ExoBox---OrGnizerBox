@@ -941,11 +941,13 @@ const TECHNICAL_FOLDER_WORDS = new Set([
   'کیفیت', 'نسخه',
 ]);
 
+// Mirrors backend `is_generic_folder_name`: `Movie` stays a valid folder title
+// (for example `Movie.2024`), while `Folder`, `Series` and `Collection` do not.
 const GENERIC_TITLE_WORDS = new Set([
-  'episode', 'ep', 'video', 'movie', 'film', 'clip', 'part', 'sample', 'unknown',
+  'episode', 'ep', 'video', 'clip', 'part', 'sample', 'unknown',
   'vid', 'file', 'folder', 'folders', 'collection', 'collections', 'series', 'serial',
   'tv', 'tvshow', 'tvshows', 'download', 'downloads', 'misc', 'other', 'media', 'temp',
-  'temporary', 'stuff', 'new', 'قسمت', 'فیلم', 'ویدیو', 'پارت', 'پوشه', 'مجموعه',
+  'temporary', 'stuff', 'new', 'قسمت', 'ویدیو', 'پارت', 'پوشه', 'مجموعه',
   'سریال', 'دانلود', 'جدید',
 ]);
 
