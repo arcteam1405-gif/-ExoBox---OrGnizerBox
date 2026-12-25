@@ -167,3 +167,11 @@ Frontend/TypeScript:
 - فایل‌های جدید: `src-tauri/src/commands/library_health.rs`، `src/components/LibraryHealthWorkspace.tsx`، `src/components/libraryHealth/model.ts`، `scripts/library-health-ui-test.ts`، `EXOBOX-LIBRARY-HEALTH-PHASE-1-REPORT.md`.
 - ویرایش‌ها: `windows-release.yml`، `disk_identity.rs`، `commands/mod.rs`، `db/mod.rs`، `lib.rs`، `App.tsx`، `AppSidebar.tsx`، `navigation.ts`، `desktop/api.ts`، `desktop/types.ts`، `types/media.ts`، مستندات ریشه.
 - CI: run `51832814814` build 33 روی `22be51d` موفق. ۱۸ تست Rust جدید و ۷ تست UI پاس شدند. GUI ویندوز و آرشیو واقعی NOT VERIFIED.
+
+## ۲۰۲۶-۱۲-25 — اصلاحات تکمیلی Library Health Phase 1
+- گزارش کامل: بخش ۷ در `EXOBOX-LIBRARY-HEALTH-PHASE-1-REPORT.md`.
+- کامیت‌های کد: `3aba4c3`, `df9ce4a`, `a2493a4`, `b3558a4`؛ شاخه `feature/storage-completion`؛ `main = b95e0de`.
+- فایل‌های جدید: `src/components/RecoveryCenterWorkspace.tsx`.
+- ویرایش‌ها: `src-tauri/src/commands/library_health.rs`، `src-tauri/src/commands/media.rs`، `src-tauri/src/lib.rs`، `src/App.tsx`، `src/components/LibraryHealthWorkspace.tsx`، `src/components/libraryHealth/model.ts`، `src/components/layout/AppSidebar.tsx`، `src/components/layout/navigation.ts`، `src/lib/desktop/api.ts`، `src/lib/desktop/types.ts`، `src/types/media.ts`، `scripts/library-health-ui-test.ts`، مستندات ریشه.
+- CI ویندوز run `51847532938` روی `b3558a4`: **completed / success**؛ ۲۴ تست Rust `library_health::` و ۹ بررسی UI پاس؛ Release build 37 (NSIS SHA-256 `deb33e861735c1927e96ffd6f4ead52cfc99e605bb3111f0332a04e8769cbeaa`).
+- کارهای بعدی: فقط تأیید ویندوز توسط کاربر؛ Phase 2/3 شروع نشده. GUI/ACL/Volume واقعی ویندوز NOT VERIFIED.

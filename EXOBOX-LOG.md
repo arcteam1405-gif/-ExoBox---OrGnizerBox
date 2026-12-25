@@ -36,3 +36,12 @@
 3. ۱۸ تست Rust مصنوعی + ۷ تست UI؛ فیلترهای CI جدید (`library_health::`, `disk_identity::`, `data_manager::`, `enrichment::`, `local_assets::`).
 4. کامیت‌ها `9f3c415`، `22be51d`؛ CI run `51831624296` روی `9f3c415` با یک خطای کامپایل شکست خورد؛ رفع در `22be51d`؛ run `51832814814` completed/success؛ Release build 33 (NSIS SHA-256 `92f55ec22041d9b75991b58e32b477d460e61ac5ceae8895b624b75d1e133ea5`).
 5. گزارش کامل: `EXOBOX-LIBRARY-HEALTH-PHASE-1-REPORT.md`. GUI/آرشیو واقعی NOT VERIFIED. Phase 2/3 شروع نشد.
+
+## ۲۰۲۶-۱۲-۲۵ — اصلاحات تکمیلی Library Health Phase 1
+1. یکپارچگی کتابخانه فعال: فیلتر `active_in_library = 0` در `media::fetch_library` و `search`؛ `fetch_library_including_inactive` + فرمان `load_library_archive` برای dedupe/upsert/export؛ حفظ ردیف `media_items` و ID اصلی؛ به‌روزرسانی خودکار کتابخانه فعال پس از اسکن/بازیابی در UI.
+2. بازبینی همه نماها: کتابخانه/علاقه‌مندی/جست‌وجو/اخیر/ناقص/جزئیات/Organizer/export همگی با وضعیت سلامت سازگار شدند (علاقه‌مندی بر اساس ID حفظ می‌شود؛ بکاپ کامل DB همه رکوردها را دارد).
+3. Recovery Center جدید + فرمان `library_health_confirm_path`: کاندیدهای اسکنر برای legacy folder anchor فقط `needs_review`؛ تأیید دستی با اعتبارسنجی مسیر، رد مسیر تکراری/متعلق به رکورد دیگر، حفظ چندفایل/چندVolume، بدون درج رکورد جدید، ثبت تاریخچه.
+4. شفاف‌سازی یکپارچگی: ستون‌های افزایشی `readable/size_matches/container_signature/stream_decodable`؛ خواندن محدود ۶۴ بایت اول برای سرآیند؛ UI صریحاً عدم اعتبارسنجی کامل محفظه و عدم دکود جریان را نشان می‌دهد. هیچ فایلی به‌خاطر سرآیند ناشناخته corrupt نشد.
+5. تست‌ها: ۶ تست Rust جدید (مجموع ۲۴ در `library_health::tests`) و ۲ بررسی UI جدید (مجموع ۹)؛ همه در CI پاس. محلی: tsc=0، build:web=0، UI=9، diff-check=0.
+6. کامیت‌ها: `3aba4c3`، `df9ce4a` (رفع borrow)، `a2493a4` (حفظ `needs_review` برای unknown)، `b3558a4` (رفع spec تکراری پوشه). CI run `51844074371` و `51845001273` و `51846293192` به‌ترتیب با ۱ خطای کامپایل و ۲ تست legacy شکست خوردند و هر سه علت واقعی رفع شد (تست‌ها تضعیف نشدند).
+7. CI نهایی run `51847532938` روی `b3558a4`: **completed / success**؛ Release build 37 (Commit `b3558a4`، NSIS SHA-256 `deb33e861735c1927e96ffd6f4ead52cfc99e605bb3111f0332a04e8769cbeaa`، MSI SHA-256 `4723be36bdb6d1215ec9097e3558cf4945942fcb0e0fd36e31a0ecd69d556379`). GUI/ACL/Volume واقعی ویندوز NOT VERIFIED؛ Phase 2/3 شروع نشد.

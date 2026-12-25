@@ -46,3 +46,12 @@
 - CI ویندوز run `51832814814` روی `22be51d`: **completed / success** — Rust check، Core Rust tests (شامل `library_health::`، `disk_identity::`، `data_manager::`، `enrichment::`، `local_assets::`)، تست UI، بیلد NSIS/MSI و انتشار موفق.
 - Release: **EXOBOX Windows development 1.2.0 build 33**، Commit `22be51d`، NSIS SHA-256 `92f55ec22041d9b75991b58e32b477d460e61ac5ceae8895b624b75d1e133ea5`.
 - NOT VERIFIED: GUI واقعی ویندوز، دیدار بصری صفحه سلامت، آرشیو/هارد/ACL واقعی ویندوز، اجرای واقعی `save_library` در GUI. Phase 2/3 شروع نشده؛ `.vibe-changes/` BLOCKED.
+
+## به‌روزرسانی ۲۰۲۶-۱۲-۲۵ — اصلاحات تکمیلی Library Health Phase 1
+- گزارش کامل: بخش ۷ در `EXOBOX-LIBRARY-HEALTH-PHASE-1-REPORT.md`
+- کامیت‌های کد: `3aba4c3`, `df9ce4a`, `a2493a4`, `b3558a4`؛ Remote `feature/storage-completion = b3558a4` (+ کامیت مستندات `[skip ci]`)؛ `main = b95e0de` دست‌نخورده.
+- افزوده/اصلاح شد: فیلتر `active_in_library` در `fetch_library` و `search`؛ نمای کامل `fetch_library_including_inactive` و فرمان `load_library_archive`؛ استفاده از نمای کامل در dedupe/upsert/export؛ `RecoveryCenterWorkspace` جدید + آیتم نوار کناری «بازیابی کتابخانه»؛ فرمان `library_health_confirm_path` برای تأیید دستی مسیر با اعتبارسنجی، رد مسیر تکراری، حفظ ID و ثبت تاریخچه؛ کاندیدهای اسکنر برای رکوردهای legacy بدون هویت Volume (فقط `needs_review`، هرگز خودکار)؛ ستون‌های افزایشی `readable/size_matches/container_signature/stream_decodable` + خواندن محدود ۶۴ بایت اول برای سرآیند محفظه (بدون ادعای اعتبارسنجی کامل/دکود)؛ به‌روزرسانی متن UI؛ ۶ تست Rust جدید (مجموع ۲۴) و ۲ بررسی UI جدید (مجموع ۹).
+- تست‌های محلی: `tsc --noEmit` = 0؛ `build:web` = 0؛ `library-health-ui-test.ts` = ۹ پاس؛ `git diff --check` = 0.
+- CI ویندوز run `51847532938` روی `b3558a4`: **completed / success** — Rust check، Core Rust tests (شامل ۲۴ تست `library_health::` و همه فیلترهای قبلی)، تست UI (۹)، TS/Organizer checks، Web build، TransferEngine، NSIS/MSI و انتشار موفق.
+- Release: **EXOBOX Windows development 1.2.0 build 37**، Commit `b3558a4`، NSIS SHA-256 `deb33e861735c1927e96ffd6f4ead52cfc99e605bb3111f0332a04e8769cbeaa`، MSI SHA-256 `4723be36bdb6d1215ec9097e3558cf4945942fcb0e0fd36e31a0ecd69d556379`.
+- NOT VERIFIED: GUI واقعی ویندوز و دیدار بصری صفحه سلامت/بازیابی، ACL/Volume واقعی ویندوز، خروجی گرفتن واقعی از UI (فرمان و هندلر آماده‌اند). Phase 2/3 شروع نشده؛ `.vibe-changes/` BLOCKED.
