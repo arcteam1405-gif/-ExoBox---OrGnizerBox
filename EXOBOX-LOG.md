@@ -19,3 +19,11 @@
 3. اصلاح Frontend: `resolveTitleFolder` در `model.ts` هم‌راستا با Rust؛ `originalFolderName` از پوشه صاحب عنوان؛ `seriesLikely` و الگوی `explicit` هم‌راستا؛ کلید Root-aware تغییر نکرد.
 4. تست‌ها: `scripts/organizer-debug-regression-test.ts` جدید ۷ پاس؛ Rust `series.rs` ۱۲ پاس؛ همه تست‌های قبلی TS (path 17، architecture 10، Stage B ID 8، Stage B UI 9) و tsc/build:web/diff-check پاس. `cargo check` محلی به‌دلیل offline نبودن crate `base64` ممکن نشد.
 5. CI ویندوز: run #29 روی `2b55910` به‌دلیل شکست تست موجود `Movie.2024` (بعد از عمومی‌گرفتن `Movie`) FAILED شد؛ `is_generic_folder_name` از `is_generic_title` جدا شد و `Movie` معتبر ماند (`ba02939`). run #30 روی `ba02939` — completed/success؛ Release build 30 با NSIS SHA-256 `1b17028f88cd7cc9c9c2dd8f52abefe6467562ac2accc0ba9da692185c7fc62c` منتشر شد. گزارش کامل: `EXOBOX-ORGANIZER-DEBUG-HANDOFF.md`.
+
+## ۲۰۲۶-۱۲-۲۵ — Stage C (هویت سریال/فصل/قسمت/فایل، عدم ادغام اشتباه، UPSERT حفظ‌کننده)
+1. بررسی کارهای قبلی: Remote `feature/storage-completion = c944225` (Stage B + CI build 30 موفق)، `main = b95e0de`. Stage B کامل بود؛ GUI ویندوز هنوز NOT VERIFIED.
+2. شکاف‌ها: `identity_matches` با `primary_file_name` متفاوت یا فایل بدون شماره در یک فصل ادغام می‌کرد؛ `seriesIdentityOf` fallback بدون سال؛ کلید قسمت TS در درخت و نسخه‌ها یکی نبود؛ UPSERT ناقص هویت سریال/قسمت/فصل ذخیره‌شده را پاک می‌کرد.
+3. پیاده‌سازی افزایشی: ماژول خالص `organizer/identity.rs` (Series→Season→Episode→File keys)، اتصال در `media.rs` (`identity_matches`، `StoredPaths`، `insert_item`، `merge_media`)، TS (`mediaIdentityKeys`، fallback سال‌دار `seriesIdentityOf`، کلید مشترک `aggregateSeries`/`analyzeVersions`)، تست `scripts/organizer-stage-c-identity-test.ts` (۶ بررسی) و ۳ تست DB organizer + ۶ تست identity Rust؛ مرحله CI جدید.
+4. تست RED→GREEN: تست Stage C اول شکست خورد (export نبود)؛ سپس همه پاس. محلی: tsc=0، build:web=0، Stage C=6، Stage B ID=8، Stage B UI=9، debug regression=7، architecture=10، path=17، diff-check=0.
+5. محدودیت: `rustc`/`cargo` روی VM نیست؛ تست‌های Rust جدید فقط در CI ویندوز اجرا می‌شوند. Database/Migration/TransferEngine/Trash/mover تغییر نکردند؛ هیچ فایل واقعی تغییر نکرد.
+6. کامیت کد `4adb289` روی `feature/storage-completion`؛ `main` دست‌نخورده. گزارش: `EXOBOX-STAGE-C-IDENTITY-REPORT.md`.

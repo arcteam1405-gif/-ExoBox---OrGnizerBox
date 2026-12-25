@@ -29,3 +29,9 @@
 - قبل از هر تغییر واقعی، `git status`/`git log`/CI فعلی را بخوان و تغییرات uncommitted را حفظ کن.
 - `.vibe-changes/` در این محیط BLOCKED است؛ مستندات را در ریشه به‌روزرسانی کن.
 - هیچ فایل واقعی/DB را بدون بکاپ و بدون درخواست کاربر تغییر نده؛ TransferEngine/mover/Trash/DB را نشکن.
+
+## به‌روزرسانی ۲۰۲۶-۱۲-۲۵ — پس از Stage C
+1. نتیجه CI ویندوز برای کامیت `4adb289` را بررسی کن (Core Rust tests شامل `stage_c_*` و `identity::tests` + مرحله «Organizer Stage C identity checks» + build/نصب‌کننده). اگر تست Rust خطا داد همان را رفع کن؛ تست موجود را تضعیف نکن.
+2. روی ویندوز با کپی داده آزمایشی تأیید کن: دو سریال هم‌نام/هم‌سال جدا بمانند؛ دو قسمت مختلف با عنوان مشابه ادغام نشوند؛ دو نسخه یک قسمت رکورد جدا با episode یکسان داشته باشند؛ اسکن مجدد/ذخیره ناقص فصل/قسمت قبلی را پاک نکند؛ تصمیم دستی پایدار بماند.
+3. **تا دستور صریح کاربر Stage D/E شروع نشود.** `main` دست‌نخورده، TransferEngine/DB/Migration/Trash تغییر نکنند.
+4. `.vibe-changes/` BLOCKED؛ مستندات ریشه (`EXOBOX-STAGE-C-IDENTITY-REPORT.md`، STATE/NEXT/LOG/HANDOFF/ROADMAP) به‌روزرسانی شدند.

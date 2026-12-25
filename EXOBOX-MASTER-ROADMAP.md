@@ -160,3 +160,11 @@
 
 ## گام دقیق بعدی
 تأیید کاربر روی ویندوز با build 28 طبق `EXOBOX-NEXT.md` (درخت/کنترل‌ها/ماندگاری تصمیم/Preview فقط‌خواندنی روی کپی داده، بدون تغییر آرشیو واقعی). پس از تأیید و دستور صریح کاربر، ادامه Stage بعد (Stage C/Storage/Artwork یا اولویت مالک طبق `EXOBOX-UX-UI-BACKLOG.md`) — در این مأموریت هیچ‌کدام شروع نشد. تست دستی P0-1/P0-2/O-1 و سناریوهای ویندوزی قبلی نیز همچنان باز است.
+
+### STATE به‌روزرسانی ۲۰۲۶-۱۲-۲۵ — Stage C (فاز ۲: هویت مستقل و جلوگیری از ادغام اشتباه)
+- شاخه `feature/storage-completion`؛ کامیت کد `4adb289` (پایه `c944225`)؛ `main` دست‌نخورده (`b95e0de`).
+- `organizer/identity.rs`: کلیدهای مستقل Series (کاتالوگ یا عنوان+سال)، Season (نامشخص صریح)، Episode (فقط قسمت شماره‌دار بین نسخه‌ها؛ بدون شماره/extra کلید فایل)، File (Hash→مسیر→نام→id)؛ ۶ تست واحد.
+- `media.rs`: `identity_matches` با `primary_file_name` و هویت سریال/فصل/قسمت؛ UPSERT/`merge_media` هویت ذخیره‌شده را در payload ناقص حفظ می‌کند؛ payload با `media_role` صریح اعمال می‌شود. Schema/SQL/Migration تغییر نکرد.
+- TS: `mediaIdentityKeys`، `fileIdentityOfItem`، `seriesIdentityOf` با سال در fallback، کلید مشترک قسمت در `aggregateSeries`/`analyzeVersions`؛ تست `organizer-stage-c-identity-test.ts` ۶ پاس + مرحله CI.
+- تست‌های محلی پاس: tsc=0، build:web=0، Stage C ۶، Stage B ID ۸، Stage B UI ۹، debug ۷، architecture ۱۰، path ۱۷، diff-check=0. تست‌های Rust جدید فقط CI ویندوز (کامپایلر محلی موجود نیست).
+- NOT VERIFIED: CI `4adb289`، GUI/نصب/آرشیو واقعی ویندوز. Stage D/E شروع نشد.

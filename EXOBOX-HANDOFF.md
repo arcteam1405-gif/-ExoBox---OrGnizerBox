@@ -111,3 +111,46 @@ Frontend/TypeScript:
 - `transfer_engine`، `mover.rs`، `trash.rs`، `db/` و Migrationها تغییر نکردند.
 - هیچ فایل/DB واقعی تغییر نکرد؛ همه تست‌ها synthetic/SSR/در حافظه بودند.
 - `main` تغییر نکرد؛ force-push/reset/clean/merge ناخواسته انجام نشد.
+
+---
+
+# Handoff — پایان Stage C (فاز ۲)
+
+تاریخ: ۲۰۲۶-۱۲-۲۵ · شاخه: `feature/storage-completion` · کامیت کد: `4adb289` · پایه: `c944225` · `main`: `b95e0de` (دست‌نخورده)
+
+## چه چیزی بررسی شد
+- Remote واقعی: `feature/storage-completion = c944225` (کامیت‌های Stage B و رفع باگ `2b55910`/`ba02939` + CI build 30 موفق). `main = b95e0de`.
+- `media.rs` (`identity_matches`/`insert_item`/`merge_media`/`StoredPaths`)، `organizer.rs`، `organizer/series.rs`، `src/components/organizer/model.ts`، تست‌های موجود TS/Rust و workflow.
+
+## چه چیزی تغییر کرد (فایل‌ها)
+- `src-tauri/src/commands/organizer/identity.rs` (جدید)
+- `src-tauri/src/commands/organizer.rs` (mod + ۳ تست DB)
+- `src-tauri/src/commands/media.rs` (identity_matches، حفظ هویت در UPSERT/merge، StoredPaths)
+- `src/components/organizer/model.ts` (mediaIdentityKeys، fallback سال‌دار، کلید مشترک درخت/نسخه‌ها)
+- `scripts/organizer-stage-c-identity-test.ts` (جدید)
+- `.github/workflows/windows-release.yml` (مرحله Stage C)
+
+## باگ‌ها و ریشه
+1. `identity_matches` نام فایل فیزیکی را شاهد نمی‌گرفت و دو فایل با نام متفاوت/عنوان-سال یکسان را ادغام می‌کرد.
+2. سریال‌های بدون شماره قسمت در یک فصل با `target_folder_path` یکسان ادغام می‌شدند (کلید قسمت فایل‌محور نبود).
+3. fallback هویت سریال در TS سال نداشت.
+4. UPSERT ناقص فیلدهای سریال/فصل/قسمت/نقش را با NULL بازنویسی می‌کرد.
+
+## تست‌ها
+- محلی (Linux VM): `npx tsc --noEmit` 0؛ `npm run build:web` 0؛ Stage C identity **۶ پاس**؛ Stage B ID ۸؛ Stage B UI ۹؛ debug regression ۷؛ architecture ۱۰؛ path ۱۷؛ `git diff --check` 0.
+- RED اولیه واقعاً دیده شد (`mediaIdentityKeys` export نبود).
+- تست ناموفق: هیچ (پس از رفع خطای TS `episode` possibly undefined).
+- **اجرا نشد:** `rustc`/`cargo` روی VM نیست؛ تست‌های Rust جدید (۶ identity + ۳ DB) فقط در CI ویندوز کامپایل/اجرا می‌شوند.
+
+## Commit / Push / CI
+- کامیت کد: `4adb289` (`feat(organizer): add Stage C series/season/episode/file identity and safe upsert`).
+- Push/CI نتیجه واقعی در پیام نهایی همین نشست گزارش می‌شود؛ تا آن لحظه CI برای `4adb289` **NOT VERIFIED** است.
+- `main` تغییر نکرد؛ force-push/reset/clean انجام نشد؛ DB/Schema/Migration/TransferEngine/Trash/mover/آرشیو واقعی تغییر نکردند.
+
+## تأییدنشده
+- CI ویندوز برای `4adb289`، نصب build جدید، GUI ویندوز، اسکن آرشیو/هارد/کاتالوگ واقعی.
+- `.vibe-changes/` BLOCKED (وجود ندارد/دسترسی خصوصی نیست). مستندات ریشه به‌روزرسانی شد: `EXOBOX-STAGE-C-IDENTITY-REPORT.md`، `EXOBOX-STATE.md`، `EXOBOX-NEXT.md`، `EXOBOX-LOG.md`، `EXOBOX-MASTER-ROADMAP.md`، همین فایل.
+
+## کار دقیق Agent بعدی
+1. CI ویندوز `4adb289` را بررسی و هر failure واقعی Rust را رفع کن (تست موجود را حذف/ضعیف نکن).
+2. پس از تأیید ویندوز و دستور صریح کاربر، Stage D یا Stage E طبق Roadmap را شروع کن؛ قبل از آن چیزی را تغییر نده.

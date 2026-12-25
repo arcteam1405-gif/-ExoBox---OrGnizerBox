@@ -24,3 +24,9 @@
 - CI ویندوز run #29 روی `2b55910` یک تست موجود (`Movie.2024`) را شکست داد و رفع شد؛ **run #30 روی `ba02939` — completed/success**.
 - Release: EXOBOX Windows development 1.2.0 **build 30**، Commit `ba029398be48a639effe1fca061d89e792443a16`؛ NSIS SHA-256 `1b17028f88cd7cc9c9c2dd8f52abefe6467562ac2accc0ba9da692185c7fc62c`.
 - NOT VERIFIED: GUI واقعی ویندوز، اسکن فایل/آرشیو واقعی، نصب build 30. build 28 این اصلاحات را ندارد.
+
+## به‌روزرسانی ۲۰۲۶-۱۲-۲۵ — Stage C (هویت مستقل و UPSERT ایمن)
+- گزارش کامل: `EXOBOX-STAGE-C-IDENTITY-REPORT.md` · کامیت کد: `4adb289` (پایه `c944225`، `main` دست‌نخورده `b95e0de`).
+- افزوده‌شده: `organizer/identity.rs` (کلیدهای مستقل Series/Season/Episode/File؛ قسمت بدون شماره کلید فایل)، `identity_matches` ایمن‌تر (نام فایل + هویت سریال/قسمت)، `insert_item`/`merge_media` حفظ هویت در payload ناقص، `mediaIdentityKeys` در TS و fallback سال‌دار `seriesIdentityOf`، کلید مشترک `aggregateSeries`/`analyzeVersions`.
+- تست‌ها: Stage C identity ۶ پاس؛ Stage B ID ۸؛ Stage B UI ۹؛ debug ۷؛ architecture ۱۰؛ path ۱۷؛ tsc=0؛ build:web=0. تست‌های Rust جدید (۶ identity + ۳ DB) فقط CI ویندوز (کامپایلر محلی نیست).
+- NOT VERIFIED: CI برای `4adb289`، GUI ویندوز، نصب/اسکن آرشیو واقعی. `.vibe-changes/` BLOCKED.
