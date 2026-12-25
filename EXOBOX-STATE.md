@@ -20,4 +20,7 @@
 - رفع: عنوان گروه از والد بالاتر (نه `Season 01`) در `batch_folder_title` (Rust) و `resolveTitleFolder` (TS)؛ سال میلادی والد به‌عنوان شاهد در `parsed_year`؛ رد پوشه‌های عمومی/فنی/فصل؛ کلید گروه Root-aware بدون تغییر.
 - رفع: `analyze_legacy_folder` دیگر صرفاً با شماره فایل سریال قطعی اعلام نمی‌کند؛ بدون هویت پوشه معتبر (و با `large_file_hint` بزرگ) نیازمند بررسی است؛ TS هم‌راستا شد و الگوی `explicit` تشخیص داده می‌شود.
 - تست‌ها: tsc=0، build:web=0، path=17، architecture=10، Stage B identification=8، Stage B organizer=9، regression جدید=7، Rust standalone series=12، rustfmt parse=0، diff-check=0.
-- CI ویندوز کامیت جدید: بعد از push ثبت می‌شود (build 28 قبلی این اصلاحات را ندارد).
+- کامیت‌ها: `2b55910` (اصلاح اصلی)، `ba02939` (جدا کردن نام‌های عمومی پوشه از نام فایل؛ حفظ عنوان `Movie`).
+- CI ویندوز run #29 روی `2b55910` یک تست موجود (`Movie.2024`) را شکست داد و رفع شد؛ **run #30 روی `ba02939` — completed/success**.
+- Release: EXOBOX Windows development 1.2.0 **build 30**، Commit `ba029398be48a639effe1fca061d89e792443a16`؛ NSIS SHA-256 `1b17028f88cd7cc9c9c2dd8f52abefe6467562ac2accc0ba9da692185c7fc62c`.
+- NOT VERIFIED: GUI واقعی ویندوز، اسکن فایل/آرشیو واقعی، نصب build 30. build 28 این اصلاحات را ندارد.

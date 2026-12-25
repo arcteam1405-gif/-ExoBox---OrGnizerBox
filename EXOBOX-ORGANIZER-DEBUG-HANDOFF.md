@@ -65,12 +65,18 @@
 - `rustfmt --edition 2021 --emit stdout` روی `organizer.rs` و `series.rs` → parse موفق (exit 0)
 - `git diff --check` → exit 0
 - در حین کار دو انتظار تست جدید اصلاح شد (فصل گروه از پوشه صریح `Season 01` می‌آید؛ نام نمونه تست `Other` عمومی بود و به `Second` تغییر کرد). تست ناموفق باقی‌مانده‌ای نیست.
-- **محدودیت محیط:** `cargo check/test` crate اصلی روی Linux VM ممکن نشد (`base64` در حالت offline موجود نیست)؛ کامپایل واقعی Rust از طریق Windows CI انجام می‌شود.
-- CI ویندوز برای این کامیت: در زمان نوشتن اولیه این سند **PENDING** (نتیجه بعد از push در بخش ۷ به‌روزرسانی می‌شود).
+- **محدودیت محیط:** `cargo check/test` crate اصلی روی Linux VM ممکن نشد (`base64` در حالت offline موجود نیست)؛ کامپایل واقعی Rust از طریق Windows CI انجام شد.
+- CI ویندوز run #29 روی `2b55910`: **FAILED** — یک تست موجود (`file_leaf_and_dotted_folder_context_are_correct`، انتظار عنوان `Movie` برای پوشه `Movie.2024`) شکست خورد چون `Movie` در لیست نام‌های عمومی پوشه بود. اصلاح شد: `is_generic_folder_name` جدا از `is_generic_title`؛ `Folder`/`Series`/`Collection` رد می‌شوند و `Movie` معتبر می‌ماند (`ba02939`).
+- CI ویندوز run #30 روی `ba02939`: **COMPLETED / SUCCESS** (۱۴m ۴۷s) — همه مراحل از جمله TypeScript، path checks، architecture checks، Stage B identification/UI، **Organizer debugging regression checks**، Web build، TransferEngine tests، Main Tauri Rust check، Core Rust tests (شامل تست‌های جدید organizer) و ساخت/انتشار نصب‌کننده موفق.
 
 ## ۷. نتیجه Build ویندوز
-- CI ویندوز run جدید روی همین شاخه/کامیت: **PENDING → بعد از push بررسی و اینجا ثبت می‌شود.**
-- Release/نصب‌کننده build 28 متعلق به کامیت قبلی (`22b6499`) است و شامل این اصلاحات **نیست**.
+- CI ویندوز **run #30** روی `ba02939` — **completed / success**.
+  - https://github.com/arcteam1405-gif/-ExoBox---OrGnizerBox/actions/runs/51771698420
+  - همه مراحل تست/بیلد از جمله تست رگرسیون جدید و Core Rust tests پاس شدند.
+- Release: **EXOBOX Windows development 1.2.0 build 30**، Commit `ba029398be48a639effe1fca061d89e792443a16`.
+  - https://github.com/arcteam1405-gif/-ExoBox---OrGnizerBox/releases/tag/windows-latest
+  - NSIS `EXOBOX-Setup-windows-x64.exe` SHA-256: `1b17028f88cd7cc9c9c2dd8f52abefe6467562ac2accc0ba9da692185c7fc62c`
+- توجه: موفقیت CI/بیلد برابر با تأیید GUI یا فایل‌های واقعی ویندوز نیست؛ بخش ۹ را ببینید.
 
 ## ۸. سناریوهایی که واقعاً اجرا شده‌اند
 با داده ساختگی و تست‌های خودکار:
@@ -95,8 +101,12 @@
 - `.vibe-changes/` در این محیط وجود ندارد/BLOCKED؛ مستندات در ریشه به‌روزرسانی شد.
 
 ## ۱۱. Commit و Branch
-- شاخه: `feature/storage-completion` (فقط همین شاخه push می‌شود؛ `main` دست‌نخورده `b95e0de`).
-- کامیت جدید این اصلاحات: بعد از تست‌های محلی ساخته و push شد؛ hash نهایی و نتیجه CI در بخش ۷/۱۲ پس از بررسی ثبت می‌شود.
+- شاخه: `feature/storage-completion` (فقط همین شاخه push شد؛ `main` دست‌نخورده `b95e0de`).
+- کامیت‌ها:
+  - `2b55910` — `fix(organizer): extract series title from parent folder and stop numbered-only series detection`
+  - `ba02939` — `fix(organizer): keep Movie folder titles while rejecting generic folder names`
+- Remote `feature/storage-completion` = `ba029398be48a639effe1fca061d89e792443a16` (+ کامیت مستندات `[skip ci]` بعد از آن).
+- Release build 30 روی `ba02939` منتشر شد (بخش ۷).
 
 ## ۱۲. دستورالعمل تست دستی در نسخه نصب‌شده ویندوز
 1. از آرشیو واقعی **بکاپ** بگیرید؛ برای تست اولیه فقط با کپی فایل‌ها در یک پوشه آزمایشی کار کنید.
