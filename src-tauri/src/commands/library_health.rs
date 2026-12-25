@@ -771,8 +771,11 @@ fn expand_specs(raw: Vec<FileSpec>) -> Vec<FileSpec> {
                 } else {
                     for file in files {
                         let text = file.to_string_lossy().to_string();
-                        let mut file_spec = make_spec(&text, false, None, spec.season, spec.episode)
-                            .unwrap_or_default();
+                        let Some(mut file_spec) =
+                            make_spec(&text, false, None, spec.season, spec.episode)
+                        else {
+                            continue;
+                        };
                         if file_spec.normalized.is_empty() {
                             continue;
                         }
