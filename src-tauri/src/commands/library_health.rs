@@ -1984,7 +1984,10 @@ async fn persist_record_evaluation(
         {
             recovery_state = previous_recovery.clone();
         }
-        if outcome.status != STATUS_MISSING && recovery_state == "needs_review" {
+        if outcome.status != STATUS_MISSING
+            && outcome.status != STATUS_UNKNOWN
+            && recovery_state == "needs_review"
+        {
             recovery_state = "none".to_string();
         }
 
