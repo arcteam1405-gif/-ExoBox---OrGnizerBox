@@ -71,24 +71,31 @@ pub fn title_norm(input: &str) -> String {
     words.join(" ")
 }
 
-fn strip_extension(input: &str) -> &str {
+fn strip_extension_with(input: &str, strip_any_alpha: bool) -> &str {
     let trimmed = input.trim();
     if let Some((stem, ext)) = trimmed.rsplit_once('.') {
         // Real media extensions are alphabetic (`mkv`, `avi`, ...) or known
         // alphanumeric containers (`mp4`, `m4v`, ...). Folder suffixes such as
         // `Dark.S01` or `Movie.2024` are NOT extensions and must keep their
-        // season/year token.
+        // season/year token. For folder names only a known media container
+        // suffix is stripped, so `Series.Name` keeps `Name` in the title.
         let lower = ext.to_ascii_lowercase();
         let alpha_ext = ext.chars().all(|ch| ch.is_ascii_alphabetic());
         let media_ext = matches!(
             lower.as_str(),
-            "mp4" | "m4v" | "m2ts" | "3gp" | "3g2" | "m4a" | "mp3"
+            "mkv" | "mp4" | "m4v" | "avi" | "mov" | "wmv" | "flv" | "webm"
+                | "mpg" | "mpeg" | "ts" | "m2ts" | "mts" | "3gp" | "3g2" | "ogv"
+                | "rmvb" | "divx" | "vob" | "m2v" | "asf" | "m4a" | "mp3"
         );
-        if (2..=4).contains(&ext.len()) && (alpha_ext || media_ext) {
+        if (2..=4).contains(&ext.len()) && (media_ext || (strip_any_alpha && alpha_ext)) {
             return stem;
         }
     }
     trimmed
+}
+
+fn strip_extension(input: &str) -> &str {
+    strip_extension_with(input, true)
 }
 
 struct Word {
@@ -432,8 +439,19 @@ fn merge_language(current: &mut Option<String>, next: &str) {
 
 /// Parse a release file name into identification hints.
 pub fn parse_release_name(input: &str) -> ParsedRelease {
+    parse_release_name_with(input, true)
+}
+
+/// Parse a folder name as folder evidence. Unlike a file name, a folder such
+/// as `Series.Name` never loses its trailing word as a fake extension (for
+/// example `.name`); only a real media container suffix is stripped.
+pub fn parse_folder_name(input: &str) -> ParsedRelease {
+    parse_release_name_with(input, false)
+}
+
+fn parse_release_name_with(input: &str, strip_any_alpha: bool) -> ParsedRelease {
     let digits = latin_digits(input);
-    let stem = strip_extension(digits.trim()).replace('_', ".");
+    let stem = strip_extension_with(digits.trim(), strip_any_alpha).replace('_', ".");
     let words = words_with_positions(&stem);
     let mut parsed = ParsedRelease {
         filename_norm: filename_norm(input),
@@ -896,5 +914,31 @@ mod tests {
         let extra = parse_release_name("Behind the Scenes.mkv");
         assert!(extra.is_extra);
         assert_eq!(extra.episode, None);
+    }
+
+    #[test]
+    fn folder_names_keep_trailing_words_and_dotted_seasons() {
+        let series_name = parse_folder_name("Series.Name");
+        assert_eq!(series_name.title, "Series Name");
+        assert_eq!(series_name.season, None);
+        assert_eq!(series_name.episode, None);
+        let dark_s01 = parse_folder_name("Dark.S01");
+        assert_eq!(dark_s01.title, "Dark");
+        assert_eq!(dark_s01.season, Some(1));
+        assert_eq!(dark_s01.episode, None);
+        let dark_s02 = parse_folder_name("Dark.S02");
+        assert_eq!(dark_s02.title, "Dark");
+        assert_eq!(dark_s02.season, Some(2));
+        let movie_year = parse_folder_name("Movie.2024");
+        assert_eq!(movie_year.title, "Movie");
+        assert_eq!(movie_year.year, Some(2024));
+        assert_eq!(movie_year.season, None);
+        let release_folder = parse_folder_name("My.Series.Release");
+        assert_eq!(release_folder.title, "My Series Release");
+        assert_eq!(release_folder.season, None);
+        // File names keep stripping alpha extensions such as `.mkv`.
+        let file = parse_release_name("Series.Name.mkv");
+        assert_eq!(file.title, "Series Name");
+        assert_eq!(file.container.as_deref(), Some("MKV"));
     }
 }

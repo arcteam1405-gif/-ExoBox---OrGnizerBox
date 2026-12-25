@@ -772,7 +772,7 @@ fn build_folder_context(request: &IdentifyMediaRequest, raw_name: &str) -> Folde
         if super::video_role::is_irrelevant_folder_name(folder) {
             continue;
         }
-        let parsed_folder = normalize::parse_release_name(folder);
+        let parsed_folder = normalize::parse_folder_name(folder);
         // A folder such as `Dark.S01` or `Dark Season 1` carries both the
         // series title and an explicit season number. Only use it when there
         // is no episode marker in the folder name; contradictory season
