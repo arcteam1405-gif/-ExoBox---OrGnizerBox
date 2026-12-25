@@ -1118,6 +1118,11 @@ fn classify_missing(
                                     recorded_id,
                                     &new_root,
                                 );
+                                let signature = if spec.is_folder {
+                                    "directory".to_string()
+                                } else {
+                                    sniff_container(candidate_path)
+                                };
                                 out.resolved_path = Some(new_path);
                                 out.recovery_state = "reconnected".to_string();
                                 out.actual_size = meta.is_file().then(|| meta.len() as i64);
@@ -1126,11 +1131,7 @@ fn classify_missing(
                                 out.size_matches = meta.is_file().then(|| {
                                     spec.expected_size.map(|expected| expected == meta.len())
                                 }).flatten();
-                                out.container_signature = if spec.is_folder {
-                                    "directory".to_string()
-                                } else {
-                                    sniff_container(candidate_path)
-                                };
+                                out.container_signature = signature;
                                 out.stream_decodable = if spec.is_folder {
                                     "not_applicable".to_string()
                                 } else {
