@@ -1,6 +1,6 @@
 # خط لوله خودکار ساخت و انتشار ویندوز (EXOBOX)
 
-- **نسخه برنامه:** `1.2.0` (بدون تغییر در این مرحله)
+- **نسخه برنامه:** `1.2.1`
 - **شاخه توسعه:** `feature/storage-completion`
 - **کانال انتشار توسعه:** `windows-latest` (Prerelease غلتان)
 - **ساخت ویندوز:** GitHub Actions روی `windows-latest`؛ هیچ کامپایل ویندوزی روی لینوکس یا رایانه مالک انجام نمی‌شود.
@@ -46,7 +46,7 @@
 
 | شناسه | منبع | نمونه |
 |---|---|---|
-| نسخه برنامه | `src-tauri/tauri.conf.json` و `Cargo.toml` | `1.2.0` (برای هر Commit توسعه تغییر نمی‌کند) |
+| نسخه برنامه | `src-tauri/tauri.conf.json` و `Cargo.toml` | `1.2.1` |
 | شماره ساخت توسعه | `github.run_number` → متغیر `EXOBOX_BUILD_NUMBER` | `42` |
 | Commit | `github.sha` → متغیر `EXOBOX_BUILD_SHA` | SHA کامل ۴۰ رقمی |
 | کانال | `EXOBOX_RELEASE_CHANNEL` | `windows-latest` (ساخت محلی: `local`) |

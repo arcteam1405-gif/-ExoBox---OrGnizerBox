@@ -17,4 +17,4 @@ Rules that always apply:
   change `main`, force-push, or reset.
 - Do not touch the real database (`%APPDATA%\com.cinematec.organizer\cinematec.db`)
   or the real archive in tests.
-- Report a version in every status message. Current version: `1.2.0`.
+- Report a version in every status message. Current version: `1.2.1`.

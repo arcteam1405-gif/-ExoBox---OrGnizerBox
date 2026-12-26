@@ -1,6 +1,6 @@
 [package]
 name = "cinematec-organizer"
-version = "1.2.0"
+version = "1.2.1"
 description = "سینماتک مک — آرشیو و مرتب‌سازی آفلاین فیلم و سریال روی دسکتاپ"
 authors = ["Cinematec"]
 edition = "2021"
