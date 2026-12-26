@@ -264,14 +264,22 @@ async fn add_new_episodes_compares_hash_for_same_name_and_size() {
     assert_eq!(std::fs::read(dest_season.join("02.mp4")).unwrap(), b"new-episode");
     assert!(!dest_season.join("04.mp4").exists());
 
-    // رزرو و Job ثبت و تکمیل شده است.
-    let consumed: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM storage_reservations WHERE media_id = 'series-dup' AND state = 'consumed'",
+    // رزرو و Job ثبت و تکمیل شده است. موتور انتقال پس از موفقیت رزرو را released می‌کند
+    // (قرارداد موتور؛ رزرو دیگر در ظرفیت رزروشده شمرده نمی‌شود).
+    let finalized: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM storage_reservations WHERE media_id = 'series-dup' AND state = 'released'",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(consumed, 1);
+    assert_eq!(finalized, 1);
+    let still_reserved: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM storage_reservations WHERE media_id = 'series-dup' AND state = 'reserved'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(still_reserved, 0, "رزرو نباید پس از پایان کار باز بماند");
 }
 
 // ---------------------------------------------------------------------------

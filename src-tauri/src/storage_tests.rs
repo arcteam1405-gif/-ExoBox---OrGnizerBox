@@ -436,3 +436,45 @@ async fn backup_retention_limits_growth_and_keeps_latest_healthy() {
     assert_eq!(fixed.retention, 1);
     assert_eq!(fixed.max_total_bytes, db::backup::DEFAULT_MAX_TOTAL_BYTES);
 }
+
+#[tokio::test]
+async fn phase43_newer_schema_is_rejected_without_any_change() {
+    let dir = TempDir::new("newer-schema");
+    let fresh = db::init(dir.path()).await.expect("init تازه");
+    let newer = db::SCHEMA_VERSION + 1;
+    sqlx::raw_sql(&format!("PRAGMA user_version = {newer}"))
+        .execute(&fresh)
+        .await
+        .unwrap();
+    // A marker row must survive untouched.
+    sqlx::raw_sql(
+        "INSERT INTO media_items (id, media_type, title, created_at) VALUES ('keep-1', 'movie', 'Keep Me', 1)",
+    )
+    .execute(&fresh)
+    .await
+    .unwrap();
+    fresh.close().await;
+
+    let result = db::init(dir.path()).await;
+    assert!(result.is_err(), "نسخه اسکیمای جدیدتر باید رد شود");
+    let message = result.unwrap_err();
+    assert!(message.contains("جدیدتر"), "پیام باید علت را بگوید: {message}");
+
+    let backups = db::backup::list_backups(dir.path());
+    assert!(backups.is_empty(), "برای نسخه جدیدتر نباید بکاپ/مهاجرت ساخته شود");
+
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.path().join(db::DB_FILE_NAME));
+    let raw = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let version: i32 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&raw).await.unwrap();
+    assert_eq!(version, newer, "نسخه ذخیره‌شده نباید تغییر کند");
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media_items WHERE id = 'keep-1'")
+        .fetch_one(&raw)
+        .await
+        .unwrap();
+    assert_eq!(count, 1, "داده موجود باید دست‌نخورده بماند");
+    raw.close().await;
+}

@@ -67,6 +67,16 @@ pub async fn init_with_options(
         .fetch_one(&pool)
         .await
         .map_err(|e| format!("خواندن نسخه اسکیمای پایگاه‌داده ناموفق بود: {e}"))?;
+
+    // Fail closed: a database written by a newer application version must not be
+    // opened, backed up or rewritten by this older binary.
+    if current_version > SCHEMA_VERSION {
+        pool.close().await;
+        return Err(format!(
+            "نسخه اسکیمای پایگاه‌داده ({current_version}) از نسخه پشتیبانی‌شده این برنامه ({SCHEMA_VERSION}) جدیدتر است؛ پایگاه‌داده تغییر نکرد."
+        ));
+    }
+
     if db_existed && current_version < SCHEMA_VERSION {
         backup::backup_before_migration(
             app_data_dir,

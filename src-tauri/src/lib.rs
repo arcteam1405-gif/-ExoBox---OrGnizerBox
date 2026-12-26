@@ -5,6 +5,7 @@
 
 mod commands;
 mod db;
+mod debug_isolation;
 mod fsutil;
 mod models;
 mod state;
@@ -92,10 +93,12 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn initialize(app: &mut tauri::App) -> Result<(), String> {
-    let app_dir = app
+    let default_app_dir = app
         .path()
         .app_data_dir()
         .map_err(|error| format!("مسیر داده برنامه پیدا نشد: {error}"))?;
+    // Debug isolation: EXOBOX_DEBUG_ROOT redirects the data root and fails closed.
+    let app_dir = debug_isolation::resolve_app_data_dir(&default_app_dir)?;
 
     std::fs::create_dir_all(&app_dir)
         .map_err(|error| format!("ساخت پوشه داده برنامه ناموفق بود: {error}"))?;
