@@ -1,9 +1,18 @@
 import { useState } from 'react';
+import { convertFileSrc } from '@tauri-apps/api/core';
+import { isDesktop } from '../lib/desktop/tauri';
+
+export function artworkSource(path?: string | null) {
+  if (!path) return undefined;
+  if (/^(?:[a-z]:[\\/]|\\\\)/i.test(path)) return isDesktop() ? convertFileSrc(path) : undefined;
+  return path;
+}
 import { Film, Shapes, Tv } from 'lucide-react';
 import type { MediaType } from '../types/media';
 
 interface PosterImageProps {
   src?: string;
+  localPath?: string;
   title: string;
   originalTitle?: string;
   year?: number | null;
@@ -12,15 +21,18 @@ interface PosterImageProps {
 }
 
 export function PosterImage({
-  src,
+  src: remote,
+  localPath,
   title,
   originalTitle,
   year,
   mediaType,
   className = '',
 }: PosterImageProps) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const showFallback = !src || failedSrc === src;
+  const [failed, setFailed] = useState<Set<string>>(() => new Set());
+  const src = [remote?.startsWith('data:') ? remote : undefined, artworkSource(localPath), artworkSource(remote)]
+    .find(url => url && !failed.has(url));
+  const showFallback = !src;
 
   if (showFallback) {
     return (
@@ -57,7 +69,7 @@ export function PosterImage({
       alt={title}
       referrerPolicy="no-referrer"
       loading="lazy"
-      onError={() => setFailedSrc(src || '')}
+      onError={() => src && setFailed(previous => new Set(previous).add(src))}
       className={`object-cover ${className}`}
     />
   );

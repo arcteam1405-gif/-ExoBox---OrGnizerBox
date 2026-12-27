@@ -149,7 +149,7 @@ export function TransferQueuePanel({ refreshSignal, onJobCompleted }: TransferQu
     );
     return () => {
       mountedRef.current = false;
-      void unlistenPromise.then((unlisten) => unlisten());
+      void unlistenPromise.then((unlisten) => unlisten()).catch(() => undefined);
     };
   }, [load]);
 

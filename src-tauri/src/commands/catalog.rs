@@ -784,7 +784,8 @@ pub async fn sync_catalog(
                    ORDER BY CASE WHEN s.site = 'f2m' THEN 0 ELSE 1 END LIMIT 1) AS source_url,
                 (SELECT a.file_path FROM assets a WHERE a.title_id = t.id AND a.kind = 'poster' AND a.status = 'ok' LIMIT 1) AS poster_file,
                 (SELECT a.source_url FROM assets a WHERE a.title_id = t.id AND a.kind = 'poster' LIMIT 1) AS poster_url,
-                (SELECT a.file_path FROM assets a WHERE a.title_id = t.id AND a.kind = 'banner' AND a.status = 'ok' LIMIT 1) AS banner_file,
+                (SELECT a.file_path FROM assets a WHERE a.title_id = t.id AND a.kind IN ('banner','backdrop')
+                 AND a.status = 'ok' ORDER BY CASE a.kind WHEN 'banner' THEN 0 ELSE 1 END LIMIT 1) AS banner_file,
                 (SELECT tr.file_path FROM trailers tr WHERE tr.title_id = t.id AND tr.status IN ('ok','oversize')
                     AND COALESCE(tr.file_path,'') <> '' LIMIT 1) AS trailer_file,
                 (SELECT COUNT(*) FROM links l WHERE l.title_id = t.id) AS links_count
@@ -792,12 +793,12 @@ pub async fn sync_catalog(
         col("synopsis_full"),
         col("plot_fa"),
         col("writers"),
-        col("is_animation"),
         col("has_dub"),
         col("has_hardsub"),
         col("has_sub"),
         col("audio_langs"),
         col("subtitle_langs"),
+        col("is_animation"),
         col("animation_type"),
         col("is_anime"),
         col("anime_type"),
@@ -903,9 +904,11 @@ pub async fn sync_catalog(
         let kind = opt_text(row, "type").unwrap_or_else(|| "movie".to_string());
         let status = opt_text(row, "status").unwrap_or_else(|| "completed".to_string());
         let synopsis = opt_text(row, "synopsis_short").unwrap_or_default();
-        let poster_file = abs_catalog_path(catalog_dir, opt_text(row, "poster_file"));
+        let poster_file = opt_text(row, "poster_file")
+            .and_then(|path| super::organizer::resolve_asset_path(catalog_dir,&path));
         let poster_url = opt_text(row, "poster_url");
-        let banner_file = abs_catalog_path(catalog_dir, opt_text(row, "banner_file"));
+        let banner_file = opt_text(row, "banner_file")
+            .and_then(|path| super::organizer::resolve_asset_path(catalog_dir,&path));
         let trailer_file = abs_catalog_path(catalog_dir, opt_text(row, "trailer_file"))
             .filter(|path| rel_file_on_disk(catalog_dir, path));
         let genres_json = json_text_list(opt_text(row, "genres"));
@@ -969,12 +972,16 @@ pub async fn sync_catalog(
                 imdb_rating=excluded.imdb_rating, status=excluded.status, overview=excluded.overview,
                 genres_json=excluded.genres_json, countries_json=excluded.countries_json,
                 directors_json=excluded.directors_json, cast_json=excluded.cast_json,
-                languages_json=excluded.languages_json, poster_path=excluded.poster_path,
-                backdrop_path=excluded.backdrop_path, trailer_path=excluded.trailer_path,
-                images_count=excluded.images_count, trailers_count=excluded.trailers_count,
+                languages_json=excluded.languages_json,
+                poster_path=COALESCE(excluded.poster_path,f2m_items.poster_path),
+                backdrop_path=COALESCE(excluded.backdrop_path,f2m_items.backdrop_path),
+                trailer_path=excluded.trailer_path,
+                images_count=(COALESCE(excluded.poster_path,f2m_items.poster_path) IS NOT NULL)
+                    + (COALESCE(excluded.backdrop_path,f2m_items.backdrop_path) IS NOT NULL),
+                trailers_count=excluded.trailers_count,
                 payload_json=excluded.payload_json, updated_at=excluded.updated_at,
                 scraped_at=excluded.scraped_at, imported_at=excluded.imported_at,
-                site=excluded.site, poster_url=excluded.poster_url,
+                site=excluded.site, poster_url=COALESCE(NULLIF(excluded.poster_url,''),f2m_items.poster_url),
                 links_count=excluded.links_count, is_iranian=excluded.is_iranian,
                 is_anime=excluded.is_anime, animation_type=excluded.animation_type,
                 media_type=excluded.media_type",

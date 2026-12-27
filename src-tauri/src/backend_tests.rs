@@ -1249,6 +1249,13 @@ async fn catalog_sync_copies_titles_and_merges_both_sites() {
     .execute(&cat)
     .await
     .expect("seed catalog");
+    sqlx::raw_sql("ALTER TABLE titles ADD COLUMN is_animation INTEGER DEFAULT 0;
+                   ALTER TABLE titles ADD COLUMN has_dub INTEGER DEFAULT 1;
+                   INSERT INTO assets VALUES ('a2','backdrop','t1',NULL,'media/banner.jpg','ok');")
+        .execute(&cat).await.unwrap();
+    std::fs::create_dir_all(catalog_dir.join("media/posters")).unwrap();
+    std::fs::write(catalog_dir.join("media/posters/t1.webp"), b"poster").unwrap();
+    std::fs::write(catalog_dir.join("media/banner.jpg"), b"banner").unwrap();
     cat.close().await;
 
     let result = crate::commands::catalog::sync_catalog(&pool, &catalog_dir)
@@ -1261,7 +1268,7 @@ async fn catalog_sync_copies_titles_and_merges_both_sites() {
 
     let row = sqlx::query(
         "SELECT title, original_title, site, year, imdb_rating, poster_path, poster_url,
-                links_count, cast_json, countries_json, genres_json
+                links_count, cast_json, countries_json, genres_json, backdrop_path,payload_json
          FROM f2m_items WHERE id = 't1'",
     )
     .fetch_one(&pool)
@@ -1273,15 +1280,29 @@ async fn catalog_sync_copies_titles_and_merges_both_sites() {
     assert_eq!(row.get::<i64, _>("links_count"), 1);
     let poster: Option<String> = row.get("poster_path");
     assert!(poster.unwrap_or_default().ends_with("t1.webp"));
+    assert!(row.get::<String,_>("backdrop_path").ends_with("banner.jpg"));
+    let payload:serde_json::Value=serde_json::from_str(&row.get::<String,_>("payload_json")).unwrap();
+    assert_eq!(payload["hasDub"],true);
+    assert_eq!(payload["isAnimation"],false);
     assert_eq!(row.get::<String, _>("poster_url"), "https://img/p.jpg");
     assert_eq!(row.get::<String, _>("cast_json"), "[\"Jane Doe\"]");
     assert!(row.get::<String, _>("countries_json").contains("آمریکا"));
     assert!(row.get::<String, _>("genres_json").contains("جنایی"));
 
+    let connection = sqlx::sqlite::SqlitePoolOptions::new().connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(&db_path)
+    ).await.unwrap();
+    sqlx::query("UPDATE assets SET file_path='media/missing.jpg'")
+        .execute(&connection).await.unwrap();
+    connection.close().await;
     let again = crate::commands::catalog::sync_catalog(&pool, &catalog_dir)
         .await
         .expect("second sync");
     assert_eq!(again.new_items, 0);
+    let paths:(String,String)=sqlx::query_as("SELECT poster_path,backdrop_path FROM f2m_items WHERE id='t1'")
+        .fetch_one(&pool).await.unwrap();
+    assert!(paths.0.ends_with("t1.webp"));
+    assert!(paths.1.ends_with("banner.jpg"));
 }
 
 /// پایگاه‌داده‌های قدیمی جدول `f2m_items` را بدون ستون‌های `site`، `poster_url` و
@@ -1793,5 +1814,74 @@ async fn real_video_with_wrong_name_from_scan_to_playback_blocks_episode_as_trai
         Some(series_root.join("trailer.mp4").to_string_lossy().as_ref())
     );
     assert!(good.movie_path.is_some());
+}
+
+#[test]
+fn intelligence_scanner_preserves_numeric_titles() {
+    for (name,title,year) in [
+        ("1917.2019.1080p.BluRay.x265.mkv","1917",2019),
+        ("1984.1984.BluRay.mkv","1984",1984),
+        ("2012.2009.mkv","2012",2009),
+        ("2001.A.Space.Odyssey.1968.mkv","2001 A Space Odyssey",1968),
+        ("Blade.Runner.2049.2017.mkv","Blade Runner 2049",2017),
+    ] { assert_eq!(scanner::clean_media_title(name),(title.into(),Some(year))); }
+}
+
+#[tokio::test]
+async fn intelligence_provider_is_kind_scoped_and_never_chooses_arbitrary_releases() {
+    let dir = TempDir::new("kind-scope");
+    let pool = pool_for(&dir).await;
+    let mut movie = sample_item("film", "Fargo");
+    movie.tmdb_id = Some(42);
+    media::upsert_item(&pool,&movie).await.unwrap();
+    assert_eq!(media::find_matching_id(&pool,"Fargo",movie.year,"series",Some(42)).await.unwrap(),None);
+    assert_eq!(media::find_matching_id(&pool,"Fargo",movie.year,"movie",Some(43)).await.unwrap(),None);
+    let mut tv = movie.clone();
+    tv.id = "show".into();
+    tv.media_type = MediaType::Series;
+    assert_eq!(media::upsert_item(&pool,&tv).await.unwrap(),"show");
+    let mut variant = movie.clone();
+    variant.id = "uhd".into();
+    variant.source_path = Some(dir.path().join("UHD.mkv").to_string_lossy().into());
+    assert_eq!(media::upsert_item(&pool,&variant).await.unwrap(),"uhd");
+    assert_eq!(media::find_matching_id(&pool,"Fargo",movie.year,"movie",Some(42)).await.unwrap(),None);
+    assert_eq!(media::find_matching_id(&pool,"Fargo",tv.year,"tv",Some(42)).await.unwrap(),Some("show".into()));
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn intelligence_multi_episode_sqlite_roundtrip() {
+    let dir=TempDir::new("multiple-episodes");
+    let pool=pool_for(&dir).await;
+    let mut show=sample_item("org-multi","News");
+    show.media_type=MediaType::Series;
+    show.episode_number=Some(1);
+    show.episode_numbers=Some(vec![1,2,3]);
+    show.episode_date=Some("2024-02-29".into());
+    media::upsert_item(&pool,&show).await.unwrap();
+    pool.close().await;
+    let reopened=pool_for(&dir).await;
+    let stored=media::load_item(&reopened,&show.id).await.unwrap();
+    assert_eq!(stored.episode_numbers,show.episode_numbers);
+    assert_eq!(stored.episode_date,show.episode_date);
+    reopened.close().await;
+}
+
+#[tokio::test]
+async fn intelligence_reimport_preserves_original_id_and_distinct_providers() {
+    let dir = TempDir::new("repeat");
+    let pool = pool_for(&dir).await;
+    let mut item = sample_item("stable","Movie");
+    item.tmdb_id = Some(1);
+    media::persist_library(&pool,&[item.clone()]).await.unwrap();
+    item.id = "later".into();
+    media::persist_library(&pool,&[item.clone(),item.clone()]).await.unwrap();
+    let rows = media::fetch_library(&pool).await.unwrap();
+    assert_eq!(rows.len(),1);
+    assert_eq!(rows[0].id,"stable");
+    item.tmdb_id = Some(2);
+    assert_eq!(media::upsert_item(&pool,&item).await.unwrap(),"later");
+    assert_eq!(media::fetch_library(&pool).await.unwrap().len(),2);
+    pool.close().await;
 }
 

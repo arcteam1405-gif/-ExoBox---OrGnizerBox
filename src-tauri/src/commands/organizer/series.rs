@@ -612,7 +612,7 @@ pub fn organizer_series_block_reason(
         );
     }
     if let Some(season) = season_number {
-        if season < 1 {
+        if !(0..=99).contains(&season) {
             return Some(format!(
                 "شماره فصل نامعتبر است ({season})؛ انتقال خودکار متوقف شد."
             ));
@@ -837,8 +837,9 @@ mod tests {
         // Missing series identity.
         assert!(organizer_series_block_reason(true, true, Some("episode"), None, Some(1), Some(1)).is_some());
         assert!(organizer_series_block_reason(true, true, Some("episode"), Some("  "), Some(1), Some(1)).is_some());
-        // Invalid season number.
-        assert!(organizer_series_block_reason(true, true, Some("episode"), Some("t-dark"), Some(0), Some(1)).is_some());
+        // S00 is the specials season. Negative seasons remain invalid.
+        assert!(organizer_series_block_reason(true, true, Some("episode"), Some("t-dark"), Some(0), Some(1)).is_none());
+        assert!(organizer_series_block_reason(true, true, Some("episode"), Some("t-dark"), Some(-1), Some(1)).is_some());
         // Legacy non-organizer series items and movies are untouched by this gate.
         assert_eq!(
             organizer_series_block_reason(false, true, None, None, None, None),

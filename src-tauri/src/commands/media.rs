@@ -108,9 +108,19 @@ fn file_identity_of(item: &MediaItem) -> String {
     .unwrap_or_default()
 }
 
+fn source_key(item: &MediaItem) -> Option<String> {
+    clean_path_text(item.source_path.as_deref().or_else(||
+        item.media_files.as_ref()?.source_path_hint.as_deref()))
+}
+
 fn identity_matches(left: &MediaItem, right: &MediaItem) -> bool {
-    let left_source = clean_path_text(left.source_path.as_deref());
-    let right_source = clean_path_text(right.source_path.as_deref());
+    if is_series_like(left) != is_series_like(right) { return false; }
+    if matches!((left.tmdb_id, right.tmdb_id), (Some(a), Some(b)) if a>0 && b>0 && a!=b) {
+        return false;
+    }
+    if matches!((left.year,right.year),(Some(a),Some(b)) if a!=b) { return false; }
+    let left_source = source_key(left);
+    let right_source = source_key(right);
     // Two different physical source files are never the same library record,
     // even when they live in one series folder or share title/year/type.
     if let (Some(a), Some(b)) = (left_source.as_deref(), right_source.as_deref()) {
@@ -182,6 +192,7 @@ fn identity_matches(left: &MediaItem, right: &MediaItem) -> bool {
         let right_has_episode = right_role == "episode"
             || right.season_number.is_some()
             || right.episode_number.is_some();
+        if left_has_episode != right_has_episode { return false; }
         if left_has_episode && right_has_episode {
             let left_episode = identity::episode_identity_key(
                 left_series.as_deref().unwrap_or("unknown"),
@@ -211,26 +222,15 @@ fn identity_matches(left: &MediaItem, right: &MediaItem) -> bool {
         }
     }
 
-    for (a, b) in [
-        (
-            left.target_folder_path.as_deref(),
-            right.target_folder_path.as_deref(),
-        ),
-        (left.source_path.as_deref(), right.source_path.as_deref()),
-    ] {
-        if let (Some(a), Some(b)) = (a, b) {
-            let a = a.trim_end_matches(['\\', '/']).to_lowercase();
-            let b = b.trim_end_matches(['\\', '/']).to_lowercase();
-            if !a.is_empty() && a == b {
-                return true;
-            }
-        }
-    }
-
+    // A path hint can be stale or shared between two imports. Different
+    // explicit titles require independent confirmation before merging.
     let left_title = normalize_title(&left.title);
-    !left_title.is_empty()
-        && left_title == normalize_title(&right.title)
-        && left.media_type == right.media_type
+    if left_title.is_empty() || left_title != normalize_title(&right.title) { return false; }
+    if left_source.is_some() && left_source == right_source { return true; }
+    if left_primary.is_some() && left_primary == right_primary {return true;}
+    // A folder may contain multiple editions or unrelated films.
+    if left.year.is_none() || right.year.is_none() {return false;}
+    left.media_type == right.media_type
         && left.year.unwrap_or(0) == right.year.unwrap_or(0)
 }
 
@@ -238,6 +238,8 @@ fn identity_matches(left: &MediaItem, right: &MediaItem) -> bool {
 /// هرگز با مقدار خالی یا قدیمی بازنویسی نمی‌شوند.
 fn merge_media(base: &MediaItem, incoming: &MediaItem) -> MediaItem {
     let mut merged = incoming.clone();
+    merged.id = base.id.clone();
+    merged.created_at = base.created_at;
 
     let blank = |value: Option<&str>| value.map(str::trim).filter(|item| item.is_empty()).is_some()
         || value.is_none();
@@ -414,25 +416,47 @@ fn merge_media(base: &MediaItem, incoming: &MediaItem) -> MediaItem {
 }
 
 /// حذف تکراری‌ها: دو رکورد با یک هویت یکی می‌شوند و مسیرهای واقعی حفظ می‌شوند.
+fn match_bucket(item:&MediaItem) -> String {
+    if let Some(path)=source_key(item) { return format!("source:{path}"); }
+    if let Some(id)=item.tmdb_id.filter(|n| *n>0) {
+        return format!("provider:{}:{id}",is_series_like(item));
+    }
+    format!("title:{}:{:?}:{}",is_series_like(item),item.year,normalize_title(&item.title))
+}
+
 fn dedupe_items(items: &[MediaItem], existing: &[MediaItem]) -> Vec<MediaItem> {
-    let mut result: Vec<MediaItem> = Vec::new();
+    let ids:HashSet<&str> = existing.iter().map(|m|m.id.as_str()).collect();
+    let mut stored:HashMap<String,Vec<&MediaItem>>=HashMap::new();
+    for row in existing { stored.entry(match_bucket(row)).or_default().push(row); }
+    let mut result:Vec<MediaItem>=Vec::new();
+    let mut positions:HashMap<String,usize>=HashMap::new();
+    let mut buckets:HashMap<String,Vec<usize>>=HashMap::new();
+    let mut pathless=HashMap::<String,Vec<usize>>::new();
     for item in items {
-        if let Some(index) = result
-            .iter()
-            .position(|candidate| identity_matches(candidate, item))
-        {
-            let merged = merge_media(&result[index].clone(), item);
-            result[index] = merged;
-            continue;
+        let key=match_bucket(item);
+        let title_key = format!("{}:{:?}",normalize_title(&item.title),item.year);
+        let already_stored = ids.contains(item.id.as_str());
+        let mut next = item.clone();
+        if !already_stored {
+            let mut candidates=stored.get(&key).into_iter().flatten().filter(|base|identity_matches(base,item));
+            if let Some(base)=candidates.next() {
+                if candidates.next().is_none() {next=merge_media(base,item);}
+            }
         }
-        if let Some(base) = existing
-            .iter()
-            .find(|candidate| candidate.id != item.id && identity_matches(candidate, item))
-        {
-            result.push(merge_media(base, item));
-            continue;
+        let index = positions.get(&next.id).copied().or_else(|| {
+            if already_stored {return None;}
+            buckets.get(&key).into_iter().flatten().chain(pathless.get(&title_key).into_iter().flatten()).copied().find(|&i|identity_matches(&result[i],&next))
+        });
+        if let Some(i)=index {
+            result[i]=merge_media(&result[i],&next);
+        } else {
+            if source_key(&next).is_none() {
+                pathless.entry(title_key).or_default().push(result.len());
+            }
+            positions.insert(next.id.clone(), result.len());
+            buckets.entry(key).or_default().push(result.len());
+            result.push(next);
         }
-        result.push(item.clone());
     }
     result
 }
@@ -512,6 +536,8 @@ pub fn row_to_media(row: &SqliteRow) -> MediaItem {
         series_id: os(row, "series_id"),
         season_number: oi(row, "season_number"),
         episode_number: oi(row, "episode_number"),
+        episode_numbers: os(row, "episode_numbers_json").and_then(|v|serde_json::from_str(&v).ok()),
+        episode_date: os(row, "episode_date"),
         episode_title: os(row, "episode_title"),
         media_role: os(row, "media_role"),
         created_at: i(row, "created_at"),
@@ -519,15 +545,18 @@ pub fn row_to_media(row: &SqliteRow) -> MediaItem {
 }
 
 pub(crate) async fn attach_relations(pool: &SqlitePool, items: &mut [MediaItem]) -> Result<(), String> {
-    let mut seasons_by_media: HashMap<String, Vec<SeasonInfo>> = HashMap::new();
-    let season_rows = sqlx::query(
-        "SELECT media_id, season_number, episode_count, folder_name, episode_files_json, folder_path
-         FROM seasons ORDER BY media_id ASC, season_number ASC",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(db_error)?;
+    let mut conn = pool.acquire().await.map_err(db_error)?;
+    attach_relations_on(&mut conn,items).await
+}
 
+async fn attach_relations_on(conn:&mut sqlx::SqliteConnection,items:&mut [MediaItem])-> Result<(),String>{
+    let id = (items.len()==1).then(|| items[0].id.as_str());
+    let mut seasons_by_media: HashMap<String, Vec<SeasonInfo>> = HashMap::new();
+    let mut query = QueryBuilder::<Sqlite>::new(
+        "SELECT media_id, season_number, episode_count, folder_name, episode_files_json, folder_path FROM seasons");
+    if let Some(id)=id {query.push(" WHERE media_id = ").push_bind(id);}
+    query.push(" ORDER BY media_id ASC, season_number ASC");
+    let season_rows=query.build().fetch_all(&mut *conn).await.map_err(db_error)?;
     for row in season_rows.iter() {
         let media_id = s(row, "media_id");
         let files: Vec<String> = json_vec(os(row, "episode_files_json"));
@@ -544,16 +573,12 @@ pub(crate) async fn attach_relations(pool: &SqlitePool, items: &mut [MediaItem])
     }
 
     let mut cast_by_media: HashMap<String, Vec<CastMember>> = HashMap::new();
-    let cast_rows = sqlx::query(
+    let mut query = QueryBuilder::<Sqlite>::new(
         "SELECT mc.media_id AS media_id, a.name AS name, mc.character_name AS character_name
-         FROM media_cast mc
-         JOIN actors a ON a.id = mc.actor_id
-         ORDER BY mc.media_id ASC, mc.cast_order ASC",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(db_error)?;
-
+         FROM media_cast mc JOIN actors a ON a.id = mc.actor_id");
+    if let Some(id)=id {query.push(" WHERE mc.media_id = ").push_bind(id);}
+    query.push(" ORDER BY mc.media_id ASC, mc.cast_order ASC");
+    let cast_rows=query.build().fetch_all(&mut *conn).await.map_err(db_error)?;
     for row in cast_rows.iter() {
         cast_by_media
             .entry(s(row, "media_id"))
@@ -688,16 +713,16 @@ fn keep_path(incoming: Option<&str>, stored: Option<&str>) -> Option<String> {
 }
 
 async fn load_stored_paths(
-    pool: &SqlitePool,
+    conn: &mut sqlx::SqliteConnection, id: Option<&str>,
 ) -> Result<HashMap<String, StoredPaths>, String> {
     let mut map: HashMap<String, StoredPaths> = HashMap::new();
-    let rows = sqlx::query(
+    let mut query = QueryBuilder::<Sqlite>::new(
         "SELECT id, organization_status, target_folder_path, primary_file_path, poster_path,
                 trailer_path, metadata_path, age_rating, is_kids, needs_review,
                 series_id, season_number, episode_number, episode_title, media_role
-         FROM media_items",
-    )
-    .fetch_all(pool)
+         FROM media_items");
+    if let Some(id)=id {query.push(" WHERE id = ").push_bind(id);}
+    let rows=query.build().fetch_all(&mut *conn)
     .await
     .map_err(db_error)?;
     for row in rows.iter() {
@@ -723,8 +748,9 @@ async fn load_stored_paths(
         );
     }
 
-    let season_rows = sqlx::query("SELECT media_id, season_number, folder_path FROM seasons")
-        .fetch_all(pool)
+    let mut query=QueryBuilder::<Sqlite>::new("SELECT media_id, season_number, folder_path FROM seasons");
+    if let Some(id)=id {query.push(" WHERE media_id = ").push_bind(id);}
+    let season_rows=query.build().fetch_all(&mut *conn)
         .await
         .map_err(db_error)?;
     for row in season_rows.iter() {
@@ -961,8 +987,8 @@ async fn insert_item(
             custom_order, tmdb_id, folder_name, source_html_name, media_format,
             primary_file_name, primary_file_path, poster_path, trailer_path, metadata_path,
             series_id, season_number, episode_number, episode_title, media_role,
-            notes, created_at
-         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            notes, created_at, episode_numbers_json, episode_date
+         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET
             media_type = excluded.media_type,
             animation_format = excluded.animation_format,
@@ -980,8 +1006,8 @@ async fn insert_item(
             genres_json = excluded.genres_json,
             countries_json = excluded.countries_json,
             overview = excluded.overview,
-            poster_url = excluded.poster_url,
-            backdrop_url = excluded.backdrop_url,
+            poster_url = COALESCE(NULLIF(excluded.poster_url,''),media_items.poster_url),
+            backdrop_url = COALESCE(NULLIF(excluded.backdrop_url,''),media_items.backdrop_url),
             trailer_url = excluded.trailer_url,
             source_path = excluded.source_path,
             drive_id = excluded.drive_id,
@@ -1001,6 +1027,10 @@ async fn insert_item(
             series_id = excluded.series_id,
             season_number = excluded.season_number,
             episode_number = excluded.episode_number,
+            episode_numbers_json = CASE WHEN excluded.episode_number IS media_items.episode_number
+                THEN COALESCE(excluded.episode_numbers_json,media_items.episode_numbers_json)
+                ELSE excluded.episode_numbers_json END,
+            episode_date = COALESCE(excluded.episode_date,media_items.episode_date),
             episode_title = excluded.episode_title,
             media_role = excluded.media_role,
             notes = excluded.notes",
@@ -1047,6 +1077,8 @@ async fn insert_item(
     .bind(effective_media_role.as_deref())
     .bind(item.notes.as_deref())
     .bind(item.created_at)
+    .bind(item.episode_numbers.as_ref().map(|numbers|serde_json::to_string(numbers).expect("integer list")))
+    .bind(item.episode_date.as_deref())
     .execute(&mut **tx)
     .await
     .map_err(db_error)?;
@@ -1211,7 +1243,7 @@ pub async fn persist_library(pool: &SqlitePool, items: &[MediaItem]) -> Result<u
         .into_iter()
         .collect();
 
-    let stored = load_stored_paths(pool).await?;
+    let stored = load_stored_paths(&mut *pool.acquire().await.map_err(db_error)?, None).await?;
     // رکوردهای قبلی (از جمله رکوردهای موقتاً خارج از کتابخانه فعال) پیش از
     // به‌روزرسانی خوانده می‌شوند تا تکرارها ادغام شوند و شناسه اصلی حفظ شود.
     let existing = fetch_library_including_inactive(pool).await?;
@@ -1236,89 +1268,87 @@ pub async fn find_matching_id(
     media_type: &str,
     tmdb_id: Option<i64>,
 ) -> Result<Option<String>, String> {
-    let rows = sqlx::query("SELECT * FROM media_items")
-        .fetch_all(pool)
-        .await
-        .map_err(db_error)?;
-    let items: Vec<MediaItem> = rows.iter().map(row_to_media).collect();
-
-    if let Some(payload_tmdb) = tmdb_id.filter(|value| *value > 0) {
-        if let Some(item) = items
-            .iter()
-            .find(|item| item.tmdb_id == Some(payload_tmdb))
-        {
-            return Ok(Some(item.id.clone()));
+    let series = matches!(media_type, "series" | "tv" | "animation_series");
+    let provider = tmdb_id.filter(|n| *n > 0);
+    // TMDb numbers overlap across namespaces. A title-level capture has
+    // no evidence for choosing between two physical releases.
+    if let Some(id) = provider {
+        let ids = sqlx::query_scalar::<_, String>(
+            "SELECT id FROM media_items WHERE tmdb_id = ?
+             AND (media_type = 'series' OR (media_type = 'animation' AND COALESCE(animation_format,'') = 'series')) = ?
+             LIMIT 2")
+            .bind(id).bind(series).fetch_all(pool).await.map_err(db_error)?;
+        if !ids.is_empty() {
+            return Ok((ids.len() == 1).then(|| ids[0].clone()));
         }
     }
 
-    let target_title = normalize_title(title);
-    if target_title.is_empty() {
-        return Ok(None);
+    let key = normalize_title(title);
+    if key.is_empty() { return Ok(None); }
+    let mut query = QueryBuilder::<Sqlite>::new(
+        "SELECT id,title,original_title FROM media_items WHERE
+         (media_type = 'series' OR (media_type = 'animation' AND COALESCE(animation_format,'') = 'series')) = ");
+    query.push_bind(series);
+    if let Some(y) = year {
+        query.push(" AND year = ").push_bind(y);
+    } else {
+        query.push(" AND (title = ").push_bind(title.trim())
+            .push(" COLLATE NOCASE OR original_title = ").push_bind(title.trim()).push(" COLLATE NOCASE)");
     }
-    let kind_series = matches!(media_type, "series" | "tv" | "animation_series");
-
-    let found = items.into_iter().find(|item| {
-        if is_series_like(item) != kind_series {
-            return false;
-        }
-        if normalize_title(&item.title) != target_title {
-            return false;
-        }
-        match (year, item.year) {
-            (Some(expected), Some(actual)) => expected == actual,
-            _ => true,
-        }
+    if provider.is_some() { query.push(" AND COALESCE(tmdb_id,0) <= 0"); }
+    let rows = query.build().fetch_all(pool).await.map_err(db_error)?;
+    let mut matches = rows.iter().filter(|row| {
+        normalize_title(&s(row,"title")) == key || normalize_title(&s(row,"original_title")) == key
     });
-
-    Ok(found.map(|item| item.id))
+    let first = matches.next().map(|row|s(row,"id"));
+    Ok(if matches.next().is_none() {first} else {None})
 }
 
 pub async fn upsert_item(pool: &SqlitePool, item: &MediaItem) -> Result<String, String> {
-    let drive_ids: HashSet<String> = sqlx::query_scalar::<_, String>("SELECT id FROM storage_drives")
-        .fetch_all(pool)
-        .await
-        .map_err(db_error)?
-        .into_iter()
-        .collect();
-
-    let stored = load_stored_paths(pool).await?;
-    // اگر همین اثر با شناسه دیگری وجود دارد، در همان تراکنش ادغام می‌شود؛ شناسه رکورد
-    // قبلی حفظ می‌شود تا روابط فرزند آن (فصل، بازیگر، صف افزونه) از بین نروند.
-    // رکوردهای خارج از کتابخانه فعال هم بررسی می‌شوند تا رکورد تکراری ساخته نشود.
-    let existing = fetch_library_including_inactive(pool).await?;
-    let duplicate = existing
-        .iter()
-        .find(|candidate| candidate.id != item.id && identity_matches(candidate, item))
-        .cloned();
-
-    let mut tx = pool.begin().await.map_err(db_error)?;
-    let mut target = item.clone();
-    if let Some(base) = duplicate {
-        target = merge_media(&base, item);
-        target.id = base.id.clone();
-        // انتقال صف افزونه از شناسه قدیمی به شناسه حفظ‌شده.
-        sqlx::query(
-            "INSERT OR IGNORE INTO extension_queue (media_id, season_number, status, added_at)
-             SELECT ?, season_number, status, added_at FROM extension_queue WHERE media_id = ?",
-        )
-        .bind(&base.id)
-        .bind(&item.id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-        if item.id != base.id {
-            sqlx::query("DELETE FROM media_items WHERE id = ?")
-                .bind(&item.id)
-                .execute(&mut *tx)
-                .await
-                .map_err(db_error)?;
+    // Serialize the lookup and insert. A second importer must see the
+    // committed identity even when both generated different incoming ids.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(db_error)?;
+    let source = source_key(item);
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM media_items WHERE id = ");
+    query.push_bind(&item.id);
+    if let Some(path) = source {
+        query.push(r" OR lower(replace(rtrim(source_path, '/\'), '\', '/')) = ").push_bind(path);
+    } else {
+        if let Some(provider) = item.tmdb_id.filter(|n| *n>0) {
+            query.push(" OR tmdb_id = ").push_bind(provider);
+        }
+        if let Some(year) = item.year {
+            query.push(" OR year = ").push_bind(year);
+        }
+        if let Some(path) = item.media_files.as_ref().and_then(|m|m.primary_file_path.as_deref()) {
+            query.push(" OR primary_file_path = ").push_bind(path);
         }
     }
-
-    let stored_id = target.id.clone();
+    let rows = query.build().fetch_all(&mut *tx).await.map_err(db_error)?;
+    let exact = rows.iter().find(|row| s(row,"id")==item.id);
+    if let Some(row)=exact {
+        if item.id.starts_with("org-") && matches!((source_key(&row_to_media(row)),source_key(item)),
+            (Some(old),Some(new)) if old!=new) {
+            return Err("شناسهٔ این فایل به مسیر دیگری تعلق دارد. انتقال متوقف شد.".into());
+        }
+    }
+    let mut target = item.clone();
+    if exact.is_none() {
+        let mut candidates = rows.iter().map(row_to_media).filter(|base|identity_matches(base,item));
+        if let Some(mut base) = candidates.next() {
+            if candidates.next().is_some() {
+                return Err("چند رکورد سازگار پیدا شد. انتخاب فایل به بررسی دستی نیاز دارد.".into());
+            }
+            attach_relations_on(&mut tx, std::slice::from_mut(&mut base)).await?;
+            target = merge_media(&base,item);
+        }
+    }
+    let stored = load_stored_paths(&mut tx,Some(&target.id)).await?;
+    let drive_ids: HashSet<String> = sqlx::query_scalar::<_, String>("SELECT id FROM storage_drives WHERE id = ?")
+        .bind(&target.drive_id).fetch_all(&mut *tx).await.map_err(db_error)?.into_iter().collect();
     insert_item(&mut tx, &target, &drive_ids, stored.get(&target.id)).await?;
     tx.commit().await.map_err(db_error)?;
-    Ok(stored_id)
+    Ok(target.id)
 }
 
 /// جستجوی فیلترشده روی SQLite (نوع، ژانر، کشور، بازیگر، هارد، وضعیت و مرتب‌سازی).

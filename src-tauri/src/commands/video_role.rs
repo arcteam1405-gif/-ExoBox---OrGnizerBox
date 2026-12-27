@@ -161,38 +161,6 @@ fn sample_regex() -> &'static Regex {
     })
 }
 
-fn sxxexx_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)(?:^|[^a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,4})(?:[^a-z0-9]|$)").unwrap())
-}
-
-fn nxnn_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)(?:^|[^a-z0-9])(\d{1,2})x(\d{1,3})(?:[^a-z0-9]|$)").unwrap())
-}
-
-fn e_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[^a-z0-9])(?:e|ep|episode)[ ._-]*(\d{1,4})(?:[^a-z0-9]|$)|قسمت[ ._-]*(\d{1,4})").unwrap()
-    })
-}
-
-fn season_ep_fa_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)فصل[ ._-]*(\d{1,2})[ ._-]*قسمت[ ._-]*(\d{1,4})").unwrap())
-}
-
-fn bare_number_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(?:episode[ ._-]*)?(\d{1,3})$").unwrap())
-}
-
-fn year_only_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(19\d{2}|20[0-3]\d)$").unwrap())
-}
-
 fn extras_folder_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -211,103 +179,23 @@ fn irrelevant_folder_regex() -> &'static Regex {
     })
 }
 
-fn persian_number_word(token: &str) -> Option<i64> {
-    let normalized = crate::fsutil::to_latin_digits(token).trim().to_lowercase();
-    match normalized.as_str() {
-        "اول" | "نخست" => Some(1),
-        "دوم" => Some(2),
-        "سوم" => Some(3),
-        "چهارم" => Some(4),
-        "پنجم" => Some(5),
-        "ششم" => Some(6),
-        "هفتم" => Some(7),
-        "هشتم" => Some(8),
-        "نهم" => Some(9),
-        "دهم" => Some(10),
-        "یازدهم" => Some(11),
-        "دوازدهم" => Some(12),
-        "سیزدهم" => Some(13),
-        "چهاردهم" => Some(14),
-        "پانزدهم" => Some(15),
-        "شانزدهم" => Some(16),
-        "هفدهم" => Some(17),
-        "هجدهم" => Some(18),
-        "نوزدهم" => Some(19),
-        "بیستم" => Some(20),
-        "one" | "first" => Some(1),
-        "two" | "second" => Some(2),
-        "three" | "third" => Some(3),
-        "four" | "fourth" => Some(4),
-        "five" | "fifth" => Some(5),
-        "six" | "sixth" => Some(6),
-        "seven" | "seventh" => Some(7),
-        "eight" | "eighth" => Some(8),
-        "nine" | "ninth" => Some(9),
-        "ten" | "tenth" => Some(10),
-        "eleven" | "eleventh" => Some(11),
-        "twelve" | "twelfth" => Some(12),
-        "thirteen" | "thirteenth" => Some(13),
-        "fourteen" | "fourteenth" => Some(14),
-        "fifteen" | "fifteenth" => Some(15),
-        "sixteen" | "sixteenth" => Some(16),
-        "seventeen" | "seventeenth" => Some(17),
-        "eighteen" | "eighteenth" => Some(18),
-        "nineteen" | "nineteenth" => Some(19),
-        "twenty" | "twentieth" => Some(20),
-        _ => normalized.parse::<i64>().ok(),
-    }
-}
-
-/// شماره صریح پوشه فصل را برمی‌گرداند؛ پوشه عددی تنها (مثل `01`) فصل نیست.
-/// الگوها: Season 1/Season 01/S01/S1/Series 1/فصل اول/فصل ۱/فصل ۲/فصل سوم.
 pub fn parse_season_folder_number(folder_name: &str) -> Option<i64> {
     let digits = to_latin_digits(folder_name).trim().to_lowercase();
     if digits.is_empty() || extras_folder_regex().is_match(&digits) || irrelevant_folder_regex().is_match(&digits) {
         return None;
     }
-    let cleaned = digits.replace(['_', '.', '-'], " ");
-    let tokens: Vec<&str> = cleaned.split_whitespace().collect();
-    if tokens.is_empty() {
-        return None;
+    if matches!(digits.as_str(), "specials" | "special" | "ویژه") {
+        return Some(0);
     }
-    // S01 / S1 / S 01
-    if let Some(first) = tokens.first() {
-        if let Some(rest) = first.strip_prefix('s') {
-            if !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()) {
-                if let Ok(number) = rest.parse::<i64>() {
-                    return ((1..=99).contains(&number)).then_some(number);
-                }
-            }
-            if rest.is_empty() && tokens.len() == 2 {
-                if let Some(number) = persian_number_word(tokens[1]) {
-                    return ((1..=99).contains(&number)).then_some(number);
-                }
-            }
-        }
-        // Season1 / Season01 / Series2
-        for prefix in ["season", "series"] {
-            if let Some(rest) = first.strip_prefix(prefix) {
-                if !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()) {
-                    if let Ok(number) = rest.parse::<i64>() {
-                        return ((1..=99).contains(&number)).then_some(number);
-                    }
-                }
-            }
-        }
-        // فصل۱ / فصل ۱ / فصل اول
-        if let Some(rest) = first.strip_prefix("فصل") {
-            let value = if rest.is_empty() { tokens.get(1).copied() } else { Some(rest) };
-            if let Some(number) = value.and_then(persian_number_word) {
-                return ((1..=99).contains(&number)).then_some(number);
-            }
-        }
-        if matches!(*first, "season" | "series" | "فصل") && tokens.len() >= 2 {
-            if let Some(number) = persian_number_word(tokens[1]) {
-                return ((1..=99).contains(&number)).then_some(number);
-            }
-        }
-    }
-    None
+    let parsed = super::organizer::normalize::parse_folder_name(&digits);
+    if parsed.episode.is_some() { return None; }
+    // A folder like Dark.S01 carries title and season together. Let the
+    // folder-context reader consume both instead of discarding the title.
+    if parsed.season.is_some() && !parsed.title.is_empty() { return None; }
+    parsed.season.or_else(|| {
+        let n = digits.strip_prefix("season").or_else(||digits.strip_prefix("series"))?;
+        n.parse::<i64>().ok().filter(|n| (0..=99).contains(n))
+    })
 }
 
 /// نام پوشه صریحاً یک فصل سریال است؟ (پوشه عددی محض یا کیفیت، فصل نیست)
@@ -388,85 +276,22 @@ fn multi_part_marker(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn parse_episode(name: &str) -> Option<(Option<u32>, Option<u32>)> {
-    let stem = normalized_stem(name);
-    if let Some(c) = sxxexx_regex().captures(&stem) {
-        return Some((
-            c.get(1).and_then(|m| m.as_str().parse().ok()),
-            c.get(2).and_then(|m| m.as_str().parse().ok()),
-        ));
+fn parse_episode(name: &str, series_context: bool) -> Option<(Option<u32>, Option<u32>)> {
+    let parsed = super::organizer::normalize::parse_release_name(name);
+    if let Some(ep) = parsed.episode {
+        return Some((parsed.season.map(|n| n as u32), Some(ep as u32)));
     }
-    if let Some(c) = season_ep_fa_regex().captures(&stem) {
-        return Some((
-            c.get(1).and_then(|m| m.as_str().parse().ok()),
-            c.get(2).and_then(|m| m.as_str().parse().ok()),
-        ));
+    if parsed.episode_date.is_some() {
+        return Some((None, None));
     }
-    if let Some(c) = nxnn_regex().captures(&stem) {
-        return Some((
-            c.get(1).and_then(|m| m.as_str().parse().ok()),
-            c.get(2).and_then(|m| m.as_str().parse().ok()),
-        ));
-    }
-    if let Some(c) = e_regex().captures(&stem) {
-        let ep = c
-            .get(1)
-            .or_else(|| c.get(2))
-            .and_then(|m| m.as_str().parse().ok());
-        return Some((None, ep));
-    }
-    // Written Persian numbers: `فصل اول قسمت پنجم` / `قسمت سیزدهم`.
-    {
-        let tokens: Vec<&str> = stem
-            .split(|ch: char| !ch.is_alphanumeric() && ch != '\u{200C}')
-            .filter(|token| !token.is_empty())
-            .collect();
-        let mut season: Option<u32> = None;
-        let mut episode: Option<u32> = None;
-        for token in tokens.iter().copied() {
-            let (kind, rest) = if let Some(rest) = token.strip_prefix("فصل") {
-                ("season", rest)
-            } else if let Some(rest) = token.strip_prefix("قسمت") {
-                ("episode", rest)
-            } else {
-                continue;
-            };
-            if let Some(value) = persian_number_word(rest).and_then(|value| u32::try_from(value).ok()) {
-                if kind == "season" {
-                    season = Some(value);
-                } else {
-                    episode = Some(value);
-                }
+    if series_context {
+        let stem = normalized_stem(name);
+        if stem.len() <= 3 {
+            let number = stem.parse::<u32>().ok()?;
+            if number > 0 && !matches!(number, 480 | 540 | 720) {
+                return Some((None, Some(number)));
             }
         }
-        for pair in tokens.windows(2) {
-            let (kind, rest) = if let Some(rest) = pair[0].strip_prefix("فصل") {
-                ("season", rest)
-            } else if let Some(rest) = pair[0].strip_prefix("قسمت") {
-                ("episode", rest)
-            } else {
-                continue;
-            };
-            if rest.is_empty() {
-                if let Some(value) = persian_number_word(pair[1]).and_then(|value| u32::try_from(value).ok()) {
-                    if kind == "season" {
-                        season = Some(value);
-                    } else {
-                        episode = Some(value);
-                    }
-                }
-            }
-        }
-        if season.is_some() || episode.is_some() {
-            return Some((season, episode));
-        }
-    }
-    if let Some(c) = bare_number_regex().captures(&stem) {
-        let value: u32 = c.get(1)?.as_str().parse().ok()?;
-        if year_only_regex().is_match(&stem) {
-            return None;
-        }
-        return Some((None, Some(value)));
     }
     None
 }
@@ -475,7 +300,6 @@ fn parse_episode(name: &str) -> Option<(Option<u32>, Option<u32>)> {
 pub fn classify(name: &str, size_bytes: u64, probe: &ProbeSummary, ctx: &RoleContext) -> RoleDecision {
     let stem = normalized_stem(name);
     let mut reasons: Vec<String> = Vec::new();
-    let mut needs_review = false;
 
     let make = |role: VideoRole,
                 reasons: Vec<String>,
@@ -509,7 +333,7 @@ pub fn classify(name: &str, size_bytes: u64, probe: &ProbeSummary, ctx: &RoleCon
     if let Some(manual) = ctx.manual_role {
         if manual != VideoRole::Invalid {
             reasons.push("نقش دستی تأییدشده کاربر".to_string());
-            let (s, e) = parse_episode(name).map(|(s, e)| (s, e)).unwrap_or((None, None));
+            let (s, e) = parse_episode(name, ctx.series_context).unwrap_or((None, None));
             return make(manual, reasons, false, s, e);
         }
     }
@@ -522,27 +346,7 @@ pub fn classify(name: &str, size_bytes: u64, probe: &ProbeSummary, ctx: &RoleCon
     let trailer_name = has_trailer_marker(name);
     let explicit_trailer_name = has_explicit_trailer_name(name);
     let sample = has_sample_marker(name);
-    let parsed_episode = parse_episode(name);
-    let bare_only = parsed_episode.is_some()
-        && !sxxexx_regex().is_match(&stem)
-        && !season_ep_fa_regex().is_match(&stem)
-        && !nxnn_regex().is_match(&stem)
-        && !e_regex().is_match(&stem);
-
-    let episode_evidence: Option<(Option<u32>, Option<u32>)> = match parsed_episode {
-        Some((season, ep)) => {
-            // شماره خالی فقط با پوشه سریال/فصل شاهد است؛ در پوشه نامعلوم یا سال، نه.
-            if bare_only && !ctx.series_context {
-                None
-            } else if bare_only && year_only_regex().is_match(&stem) {
-                None
-            } else {
-                Some((season, ep))
-            }
-        }
-        None => None,
-    };
-
+    let episode_evidence = parse_episode(name, ctx.series_context);
     if episode_evidence.is_some() && trailer_name {
         // تضاد جدی مانند S01E01.Trailer.mp4
         reasons.push("تضاد نام قسمت و تریلر در یک فایل؛ نیازمند بررسی دستی".to_string());
@@ -607,7 +411,7 @@ pub fn classify(name: &str, size_bytes: u64, probe: &ProbeSummary, ctx: &RoleCon
             reasons.push("نشانه چندبخشی؛ به‌عنوان قسمت تنها ثبت نشد".to_string());
             return make(VideoRole::Unknown, reasons, true, season, ep);
         }
-        reasons.push(if bare_only {
+        reasons.push(if stem.chars().all(|c| c.is_ascii_digit()) {
             "شماره قسمت داخل پوشه سریال/فصل".to_string()
         } else {
             "الگوی صریح فصل/قسمت در نام".to_string()

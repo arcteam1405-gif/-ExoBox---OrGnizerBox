@@ -231,6 +231,7 @@ export function Dashboard({
                     <div className="aspect-[2/3] w-full overflow-hidden rounded-md border" style={{ borderColor: 'var(--border)', background: 'var(--elevated)' }}>
                       <PosterImage
                         src={item.posterUrl}
+                        localPath={item.mediaFiles?.posterPath}
                         title={item.title}
                         originalTitle={item.originalTitle}
                         year={item.year}

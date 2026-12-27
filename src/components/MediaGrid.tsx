@@ -282,6 +282,7 @@ export function MediaGrid({
                         <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md border border-white/[0.08] bg-[#202938]">
                           <PosterImage
                             src={item.posterUrl}
+                            localPath={item.mediaFiles?.posterPath}
                             title={item.title}
                             originalTitle={item.originalTitle}
                             year={item.year}
@@ -386,6 +387,7 @@ export function MediaGrid({
               >
                 <PosterImage
                   src={item.posterUrl}
+                  localPath={item.mediaFiles?.posterPath}
                   title={item.title}
                   originalTitle={item.originalTitle}
                   year={item.year}

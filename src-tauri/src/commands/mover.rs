@@ -408,7 +408,7 @@ async fn copy_file(
         ));
     }
 
-    tokio::fs::rename(&temporary, destination)
+    transfer_engine::publish_new(&temporary, destination)
         .await
         .map_err(|error| format!("تغییر نام فایل موقت به نام نهایی ناموفق بود: {error}"))?;
 
@@ -1048,7 +1048,7 @@ async fn transfer_entries_with_volume(
                     .await
                     .map_err(|error| format!("ساخت پوشه مقصد ناموفق بود: {error}"))?;
             }
-            match tokio::fs::rename(source, &destination).await {
+            match transfer_engine::publish_new(source, &destination).await {
                 Ok(_) => {
                     let dest_meta = tokio::fs::metadata(&destination)
                         .await

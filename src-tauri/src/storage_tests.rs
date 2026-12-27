@@ -438,6 +438,21 @@ async fn backup_retention_limits_growth_and_keeps_latest_healthy() {
 }
 
 #[tokio::test]
+async fn intelligence_reject_catalog_masquerading_as_library_before_migration() {
+    let dir = TempDir::new("not-library");
+    let path=dir.path().join(db::DB_FILE_NAME);
+    let pool=sqlx::sqlite::SqlitePoolOptions::new().connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(true)
+    ).await.unwrap();
+    sqlx::raw_sql(&format!("CREATE TABLE titles(id TEXT PRIMARY KEY); PRAGMA user_version={}",db::SCHEMA_VERSION))
+        .execute(&pool).await.unwrap();
+    pool.close().await;
+    let before=std::fs::read(&path).unwrap();
+    assert!(db::init(dir.path()).await.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(),before);
+}
+
+#[tokio::test]
 async fn phase43_newer_schema_is_rejected_without_any_change() {
     let dir = TempDir::new("newer-schema");
     let fresh = db::init(dir.path()).await.expect("init تازه");

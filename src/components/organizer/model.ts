@@ -73,8 +73,8 @@ export function validateSeasonEpisode(
   }
   const season = seasonClean ? Number(seasonClean) : null;
   const episode = episodeClean ? Number(episodeClean) : null;
-  if ((season !== null && season < 1) || (episode !== null && episode < 1)) {
-    return { ok: false, season: null, episode: null, error: 'شماره فصل و قسمت باید بزرگ‌تر از صفر باشد.' };
+  if (episode !== null && episode < 1) {
+    return { ok: false, season: null, episode: null, error: 'شماره قسمت باید بزرگ‌تر از صفر باشد.' };
   }
   return { ok: true, season, episode, error: null };
 }
@@ -413,6 +413,7 @@ function numberValue(token: string): number | null {
 export function seasonFromFolderName(folder: string): number | null {
   const cleaned = latinDigits(folder).trim().toLowerCase().replace(/[_\-.]/g, ' ');
   const compact = cleaned.replace(/\s+/g, ' ');
+  if (/^(?:specials?|ویژه|s\s*0{1,2}|season\s*0{1,2})$/.test(compact)) return 0;
   let match = compact.match(/^s(\d{1,3})$/);
   if (match) {
     const value = Number(match[1]);
@@ -530,8 +531,20 @@ export function parseTech(
   return { quality, audio, season, episode, mediaRole };
 }
 
-export function isAlreadyOrganized(file: OrganizerScannedFile, library: MediaItem[]): boolean {
+export function organizedPaths(library: MediaItem[]): Set<string> {
+  const paths = new Set<string>();
+  for (const item of library) {
+    if (item.organizationStatus !== 'moved') continue;
+    for (const path of [item.sourcePath, item.mediaFiles?.primaryFilePath, item.targetFolderPath]) {
+      if (path) paths.add(normalizePath(path));
+    }
+  }
+  return paths;
+}
+
+export function isAlreadyOrganized(file: OrganizerScannedFile, library: MediaItem[] | Set<string>): boolean {
   const target = normalizePath(file.path);
+  if (library instanceof Set) return library.has(target);
   return library.some((item) => {
     if (item.organizationStatus !== 'moved') return false;
     const candidates = [item.mediaFiles?.primaryFilePath, item.sourcePath, item.targetFolderPath];
@@ -541,7 +554,7 @@ export function isAlreadyOrganized(file: OrganizerScannedFile, library: MediaIte
 
 export function resolveEntry(
   raw: OrganizerRawEntry,
-  library: MediaItem[]
+  library: MediaItem[] | Set<string>
 ): { status: Classification; chosen: OrganizerIdentifiedTitle | null; confidence: number } {
   const decision = raw.decision;
   if (decision?.action === 'confirm' && decision.title) {
@@ -599,11 +612,25 @@ export function titleIsInLibrary(title: OrganizerIdentifiedTitle | null, library
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
   return library.some((item) => {
+    if (isSeriesMediaItem(item) !== (title.kind === 'series')) return false;
+    if (item.seriesId && title.kind === 'series') return item.seriesId === title.id;
+    if (item.tmdbId && title.tmdbId) return String(item.tmdbId) === title.tmdbId;
+    if (!title.year || title.year !== item.year) return false;
     const itemNames = [item.title, item.originalTitle ?? '']
       .map((value) => value.trim().toLowerCase())
       .filter(Boolean);
     return itemNames.some((name) => names.includes(name));
   });
+}
+
+export function recognitionBand(entry: Entry) {
+  const result = entry.result;
+  if (entry.decision?.action === 'confirm' && entry.decision.title) return 'تأیید کاربر';
+  if (result?.conflicts?.length || result?.reason === 'conflicting identity evidence') return 'شواهد متناقض';
+  if (entry.status === 'multiple_matches') return 'چند گزینه';
+  if (entry.status === 'identified' && entry.chosen) return 'اطمینان بالا';
+  if (entry.status === 'needs_review' && result?.candidates?.length === 1) return 'احتمالی';
+  return 'نامشخص';
 }
 
 export function buildMediaItem(
@@ -633,6 +660,9 @@ export function buildMediaItem(
     countries: title.countries,
     overview: title.synopsisShort || title.synopsisFull || '',
     posterUrl: '',
+    backdropUrl: title.bannerPath || undefined,
+    tmdbId: title.tmdbId && /^\d+$/.test(title.tmdbId) && Number.isSafeInteger(Number(title.tmdbId))
+      ? Number(title.tmdbId) : null,
     trailerUrl: '',
     folderName: entry.file.fileName,
     mediaFiles: {
@@ -653,6 +683,9 @@ export function buildMediaItem(
     seriesId: isSeries ? title.id : null,
     seasonNumber: isSeries ? tech.season : null,
     episodeNumber: isSeries ? tech.episode : null,
+    episodeNumbers: isSeries && entry.decision?.episode === undefined && !entry.decision?.keepUnnumbered
+      ? entry.result?.release?.episodes : isSeries && tech.episode !== null ? [tech.episode] : [],
+    episodeDate: isSeries && !entry.decision?.keepUnnumbered ? entry.result?.release?.episodeDate : null,
     episodeTitle: null,
     mediaRole: tech.mediaRole,
     seasons:
@@ -709,7 +742,10 @@ export interface SeriesTree {
 export function seriesIdentityOf(item: MediaItem): string {
   const explicit = item.seriesId?.trim();
   if (explicit) return explicit;
-  const title = (item.originalTitle || item.title || '').trim().toLowerCase();
+  if (item.tmdbId && item.tmdbId > 0) return `tmdb:tv:${item.tmdbId}`;
+  const title = latinDigits(item.originalTitle || item.title || '').normalize('NFC')
+    .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[._\s\u200c-]+/g, ' ').trim().toLowerCase();
+  if (!title) return `unknown:${item.id}`;
   // The year keeps two different shows with the same title apart when the
   // catalog id is missing; it is never used to merge two records.
   return `title:${title}|${item.year ?? ''}`;
@@ -767,6 +803,8 @@ export function isSeriesMediaItem(item: MediaItem): boolean {
 
 export function aggregateSeries(items: MediaItem[]): SeriesTree[] {
   const trees = new Map<string, SeriesTree>();
+  const seasons = new Map<string, SeriesTreeSeason>();
+  const episodes = new Map<string, SeriesTreeEpisode>();
   for (const item of items) {
     if (!isSeriesMediaItem(item)) continue;
     const seriesId = seriesIdentityOf(item);
@@ -800,23 +838,30 @@ export function aggregateSeries(items: MediaItem[]): SeriesTree[] {
     const season = item.seasonNumber ?? null;
     const episode = item.episodeNumber ?? null;
     const seasonKey = season === null ? 'season:unknown' : `season:${season}`;
-    let seasonNode = tree.seasons.find((node) => node.key === seasonKey);
+    const bucket = `${seriesId}|${seasonKey}`;
+    let seasonNode = seasons.get(bucket);
     if (!seasonNode) {
       seasonNode = { key: seasonKey, season, episodes: [] };
       tree.seasons.push(seasonNode);
+      seasons.set(bucket, seasonNode);
     }
     // Known episode numbers group versions of the same episode together.
     // Unknown episode numbers and extras keep a per-file key and never form
     // a fake episode or a shared version group.
     const identity = mediaIdentityKeys(item);
-    const episodeKey = identity.episodeKey;
-    let episodeNode = seasonNode.episodes.find((node) => node.key === episodeKey);
-    if (!episodeNode) {
-      episodeNode = { key: episodeKey, seriesId, season, episode, files: [] };
-      seasonNode.episodes.push(episodeNode);
-      tree.episodesCount += 1;
+    const numbers = item.mediaRole === 'episode' && episode !== null && item.episodeNumbers?.[0] === episode
+      ? new Set(item.episodeNumbers.filter(n => Number.isInteger(n) && n > 0)) : [episode];
+    for (const number of numbers) {
+      const episodeKey = number === episode ? identity.episodeKey : `${bucket}|episode:${number}`;
+      let node = episodes.get(episodeKey);
+      if (!node) {
+        node = { key: episodeKey, seriesId, season, episode: number, files: [] };
+        episodes.set(episodeKey, node);
+        seasonNode.episodes.push(node);
+        tree.episodesCount += 1;
+      }
+      node.files.push(file);
     }
-    episodeNode.files.push(file);
   }
   const treesList = Array.from(trees.values());
   for (const tree of treesList) {
@@ -1515,7 +1560,7 @@ export function seriesTransferBlockReason(
   if (tech.episode === null) {
     return 'شماره قسمت مشخص نیست؛ انتقال خودکار سریال بدون شماره قسمت انجام نمی‌شود.';
   }
-  if (tech.season !== null && tech.season < 1) {
+  if (tech.season !== null && (tech.season < 0 || tech.season > 99)) {
     return `شماره فصل نامعتبر است (${tech.season})؛ انتقال خودکار متوقف شد.`;
   }
   return null;
@@ -1539,7 +1584,8 @@ export function analyzeVersions(entries: Entry[]): {
     // real versions of one numbered episode collapse into one group; unknown
     // episode numbers, extras and trailers keep their own per-file group.
     const identityItem = buildMediaItem(entry, null, 0);
-    const key = identityItem
+    const key = entry.chosen.kind === 'movie' && entry.chosen.id && tech.mediaRole !== 'extra'
+      ? `movie:${entry.chosen.id}` : identityItem
       ? mediaIdentityKeys(identityItem).episodeKey
       : `${entry.chosen.id}|${tech.season ?? ''}|${tech.episode ?? ''}|${tech.mediaRole}|file:${hashPath(entry.file.path)}`;
     let group = map.get(key);
@@ -1572,7 +1618,7 @@ export function analyzeVersions(entries: Entry[]): {
   for (const group of groups) {
     const seen = new Map<string, number>();
     for (const item of group.items) {
-      const signature = `${item.quality ?? 'unknown'}|${item.audio}`;
+      const signature = normalizePath(item.entry.file.path);
       const count = (seen.get(signature) ?? 0) + 1;
       seen.set(signature, count);
       if (count > 1) {

@@ -24,6 +24,16 @@ const PROBE_TIMEOUT_SECS: u64 = 30;
 
 static FFPROBE_RUNS: AtomicU64 = AtomicU64::new(0);
 
+// Different scanner tests run concurrently on separate synthetic folders.
+// Count actual process launches in each fixture, including cache misses.
+#[cfg(test)]
+static TEST_PROBES: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub fn executions_under(root: &Path) -> usize {
+    TEST_PROBES.lock().unwrap().iter().filter(|p|p.starts_with(root)).count()
+}
+
 /// تعداد واقعی اجرای FFprobe از ابتدای اجرای برنامه (برای تست و بنچمارک).
 pub fn ffprobe_execution_count() -> u64 {
     FFPROBE_RUNS.load(Ordering::SeqCst)
@@ -190,7 +200,10 @@ pub async fn probe_file_full(path: &Path, file_size: u64) -> VideoProbeInfo {
     };
     let _permit = limiter().acquire().await.ok();
     FFPROBE_RUNS.fetch_add(1, Ordering::SeqCst);
+    #[cfg(test)]
+    TEST_PROBES.lock().unwrap().push(path.to_path_buf());
     let mut command = tokio::process::Command::new(ffprobe);
+    command.kill_on_drop(true);
     command
         .arg("-v")
         .arg("error")

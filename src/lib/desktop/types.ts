@@ -893,6 +893,9 @@ export interface OrganizerFolderGroup {
 }
 
 export interface OrganizerReleaseMetadata {
+  tags?: string[];
+  episodes?: number[];
+  episodeDate?: string | null;
   quality?: number | null;
   source?: string | null;
   audio?: string | null;
@@ -921,6 +924,7 @@ export interface OrganizerScanRequest {
 }
 
 export interface OrganizerScannedFile {
+  subtitles?: string[];
   path: string;
   fileName: string;
   root: string;

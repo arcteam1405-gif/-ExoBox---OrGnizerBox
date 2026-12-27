@@ -66,6 +66,7 @@ pub async fn enqueue_transfer_job(
     source_path: Option<String>,
     priority: Option<i64>,
     expected_destination: Option<String>,
+    expected_subtitles: Option<Vec<String>>,
 ) -> Result<JobView, String> {
     // رزرو/بررسی فضا و ثبت کار باید سریال باشد تا دو درخواست هم‌زمان
     // نتوانند یک فضای آزاد را دو بار رزرو کنند.
@@ -124,7 +125,20 @@ pub async fn enqueue_transfer_job(
     );
     transfer_engine::validate_destination(&raw_source, &destination_root, &allowed_root)?;
 
-    let entries = transfer_engine::scan_source_entries(&raw_source)?;
+    if organizer_origin {
+        let name=raw_source.file_name().and_then(|n|n.to_str()).unwrap_or_default();
+        if !raw_source.is_file() || !crate::fsutil::is_video_file(name) {
+            return Err("این مسیر فایل ویدیویی معتبر نیست.".into());
+        }
+        let (info,_) = super::probe_cache::probe_cached(&state.pool,&raw_source).await?;
+        if !info.failed && !info.has_video_stream {
+            return Err("جریان ویدیویی واقعی پیدا نشد. تصویر جلد ویدیو نیست.".into());
+        }
+        if info.failed && super::trailer_opt::resolve_tool("ffprobe").is_some() {
+            return Err("بررسی محتوای فایل ناموفق بود. پیش از انتقال فایل را بازبینی کنید.".into());
+        }
+    }
+    let entries = transfer_engine::preview_entries(&raw_source, expected_subtitles.as_deref())?;
     let total_bytes: u64 = entries.iter().map(|entry| entry.size).sum();
 
     // کار تکراری فعال برای همین اثر و مقصد ساخته نمی‌شود.
@@ -163,6 +177,9 @@ pub async fn enqueue_transfer_job(
             .filter(|value| !value.is_empty());
         if let Some(recorded_guid) = recorded_guid {
             let snap = disk_identity::probe_root(allowed_path);
+            if snap.volume_guid.is_none() {
+                return Err("هویت هارد مقصد قابل تأیید نیست.".into());
+            }
             if let Some(current_guid) = snap.volume_guid.as_deref() {
                 let same = recorded_guid
                     .trim_start_matches("vol:")
@@ -222,7 +239,7 @@ pub async fn enqueue_transfer_job(
         source_volume_id,
         destination_volume_id,
     };
-    let job_id = state.transfer.enqueue(request).await?;
+    let job_id = state.transfer.enqueue_previewed(request,expected_subtitles.as_deref()).await?;
     state.transfer.get_job(&job_id).await
 }
 
@@ -460,7 +477,17 @@ pub(crate) async fn ensure_retry_capacity(
     job_id: &str,
 ) -> Result<(), String> {
     let job = engine.get_job(job_id).await?;
-    let path = Path::new(&job.destination_root);
+    let allowed:String=sqlx::query_scalar("SELECT allowed_root FROM transfer_jobs WHERE id=?")
+        .bind(job_id).fetch_one(pool).await.map_err(db_error)?;
+    let path = Path::new(&allowed);
+    let recorded:Option<String>=sqlx::query_scalar("SELECT volume_guid FROM storage_drives WHERE id=?")
+        .bind(&job.drive_id).fetch_optional(pool).await.map_err(db_error)?.flatten();
+    if let Some(id) = recorded.filter(|v|!v.trim().is_empty()) {
+        let current=disk_identity::probe_root(path).volume_guid.unwrap_or_default();
+        if !current.trim_matches('\\').eq_ignore_ascii_case(id.trim_start_matches("vol:").trim_matches('\\')) {
+            return Err("هویت هارد مقصد برای تلاش مجدد تأیید نشد.".into());
+        }
+    }
     if !path.exists() {
         return Err(format!(
             "پوشه مقصد «{}» برای تلاش مجدد در دسترس نیست (هارد آفلاین است؟).",
@@ -518,7 +545,7 @@ pub async fn revalidate_recovered_jobs(
     engine: &transfer_engine::TransferEngine,
 ) -> Result<u64, String> {
     let rows = sqlx::query(
-        "SELECT id, drive_id, destination_root, volume_key, total_bytes, mode, same_volume FROM transfer_jobs
+        "SELECT id, drive_id, allowed_root AS destination_root, volume_key, total_bytes, mode, same_volume FROM transfer_jobs
          WHERE state IN ('queued','paused')",
     )
     .fetch_all(pool)
@@ -546,14 +573,9 @@ pub async fn revalidate_recovered_jobs(
             continue;
         };
         let path = Path::new(&destination_root);
-        if !path.exists() {
-            continue;
-        }
         let snap = disk_identity::probe_root(path);
-        let Some(current_guid) = snap.volume_guid.as_deref() else {
-            continue;
-        };
-        let same = recorded_guid
+        let current_guid = snap.volume_guid.as_deref().unwrap_or_default();
+        let same = path.is_dir() && !current_guid.is_empty() && recorded_guid
             .trim_start_matches("vol:")
             .trim_matches('\\')
             .eq_ignore_ascii_case(current_guid.trim_matches('\\'));

@@ -147,6 +147,21 @@ pub fn evaluate(request: &RankRequest, candidates: Vec<Candidate>) -> Ranked {
     }
 
     let top = scored[0].clone();
+    // Provider numbers are scoped to a media kind. An exact external
+    // number must never erase contrary episode, year or provider evidence.
+    let candidate = &top.candidate;
+    let contradicts = |a: Option<&str>, b: Option<&str>| matches!((a,b),
+        (Some(a),Some(b)) if !a.trim().is_empty() && !b.trim().is_empty() && !a.trim().eq_ignore_ascii_case(b.trim()));
+    if kind_adjust(request, candidate) < 0.0
+        || contradicts(request.imdb_id.as_deref(), candidate.imdb_id.as_deref())
+        || contradicts(request.tmdb_id.as_deref(), candidate.tmdb_id.as_deref())
+        || top.year_delta.is_some_and(|delta| delta.abs() > 1)
+    {
+        return Ranked {
+            state: "needs_review".into(), confidence: 0.0,
+            reason: "conflicting identity evidence".into(), chosen: None, candidates: scored,
+        };
+    }
     if is_external_match(&top.candidate) && scored.len() == 1 {
         return Ranked {
             state: "matched".to_string(),
@@ -202,6 +217,14 @@ mod tests {
             matched_by: matched_by.to_string(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn intelligence_external_id_cannot_override_kind() {
+        let result = evaluate(&RankRequest { kind: Some("series".into()), ..Default::default() },
+            vec![candidate("A","movie",Some(2022),1.0,"tmdb_id")]);
+        assert_eq!(result.state,"needs_review");
+        assert!(result.chosen.is_none());
     }
 
     #[test]

@@ -1501,6 +1501,9 @@ fn evaluate_spec(
                 outcome.unchanged = false;
             } else if let Some(expected) = spec.expected_size {
                 if expected != size {
+                    outcome.status = STATUS_UNKNOWN.to_string();
+                    outcome.recovery_state = "needs_review".into();
+                    outcome.unchanged = false;
                     outcome.message = format!(
                         "اندازه فایل با مقدار ثبت‌شده متفاوت است ({} در برابر {} بایت).",
                         size, expected
@@ -2355,7 +2358,8 @@ async fn reconcile_missing_rows(
     ctx: &VerifyContext,
     run_id: i64,
 ) -> Result<i64, String> {
-    let rows = sqlx::query("SELECT * FROM library_health_files WHERE status = 'missing'")
+    let rows = sqlx::query("SELECT * FROM library_health_files WHERE status = 'missing' AND last_run_id = ?")
+        .bind(run_id)
         .fetch_all(pool)
         .await
         .map_err(db_error)?;
@@ -2715,7 +2719,7 @@ where
     }
 
     let mut recovered_extra = 0i64;
-    if !cancelled {
+    if !cancelled && scope == "all" {
         recovered_extra = reconcile_missing_rows(pool, &ctx, run_id).await?;
     }
 
@@ -3488,6 +3492,49 @@ mod tests {
             .fetch_one(pool)
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn intelligence_nonzero_size_mismatch_requires_review() {
+        let root = temp_root("wrong-size");
+        disk_identity::test_register_volume_id(&root, "vol:wrong-size", true);
+        let file = root.join("Movie.mkv");
+        write_file(&file, 128);
+        let (_db_dir, pool) = test_pool().await;
+        insert_movie(&pool, "m", "Movie", &text(&file), Some(&text(&file)), 256).await;
+        let run = run_verify(&pool, "all", None, None).await;
+        assert_eq!(run.healthy, 0);
+        let row = record_view(&pool, "m").await;
+        assert_ne!(row.status, "healthy");
+        assert_eq!(row.files[0].size_matches, Some(false));
+        disk_identity::test_unregister_volume_id(&root);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn intelligence_scoped_run_cannot_reconnect_outside_missing_file() {
+        let root = temp_root("scoped-missing");
+        disk_identity::test_register_volume_id(&root, "vol:scoped-missing", true);
+        let file = root.join("B").join("Film.mkv");
+        write_file(&file, 128);
+        let (_db_dir, pool) = test_pool().await;
+        insert_movie(&pool, "b", "B", &text(&file), Some(&text(&file)), 128).await;
+        run_verify(&pool, "all", None, None).await;
+        std::fs::remove_file(&file).unwrap();
+        run_verify(&pool, "all", None, None).await;
+        assert_eq!(record_view(&pool,"b").await.status,"missing");
+        let relocated = root.join("Elsewhere").join("Film.mkv");
+        write_file(&relocated,128);
+        crate::commands::library_scanner::scan_root_at(
+            &pool, &text(&root), &[], &AtomicBool::new(false), |_| {}
+        ).await.unwrap();
+        let a = root.join("A");
+        std::fs::create_dir_all(&a).unwrap();
+        let scoped = run_verify(&pool,"folder",None,Some(&text(&a))).await;
+        assert_eq!(scoped.recovered,0);
+        assert_eq!(record_view(&pool,"b").await.status,"missing");
+        disk_identity::test_unregister_volume_id(&root);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
@@ -4401,7 +4448,7 @@ mod tests {
 
     #[tokio::test]
     async fn database_migration_backs_up_previous_version_and_keeps_tables() {
-        assert_eq!(crate::db::SCHEMA_VERSION, 5);
+        assert_eq!(crate::db::SCHEMA_VERSION, 6);
         let dir = temp_root("migration");
         let pool = crate::db::init(&dir).await.unwrap();
         // Simulate a previous schema version 4 database without health tables.

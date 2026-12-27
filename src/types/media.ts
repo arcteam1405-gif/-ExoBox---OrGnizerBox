@@ -107,6 +107,8 @@ export interface MediaItem {
   seriesId?: string | null;
   seasonNumber?: number | null;
   episodeNumber?: number | null;
+  episodeNumbers?: number[] | null;
+  episodeDate?: string | null;
   episodeTitle?: string | null;
   mediaRole?: string | null;
   createdAt: number;

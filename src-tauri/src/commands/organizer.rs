@@ -14,7 +14,7 @@
 //! Weak or ambiguous evidence returns `needs_review`; nothing is saved here.
 
 pub mod identity;
-mod normalize;
+pub(crate) mod normalize;
 mod ranking;
 pub mod series;
 mod sidecar;
@@ -173,6 +173,9 @@ pub struct CatalogVersionInfo {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReleaseMetadata {
+    pub tags: Vec<String>,
+    pub episodes: Vec<i64>,
+    pub episode_date: Option<String>,
     pub quality: Option<i64>,
     pub source: Option<String>,
     /// `dubbed` | `dual_audio` | `original`; release tags are evidence only.
@@ -461,7 +464,10 @@ async fn load_title(
         return Ok(None);
     };
     let poster_path = load_poster_path(pool, catalog_dir, id).await;
-    let banner_path = load_asset_path(pool, catalog_dir, id, "banner").await;
+    let banner_path = match load_asset_path(pool, catalog_dir, id, "banner").await {
+        Some(path) => Some(path),
+        None => load_asset_path(pool, catalog_dir, id, "backdrop").await,
+    };
     Ok(Some(TitleRecord {
         id: text_of(&row, "id"),
         kind: text_of(&row, "type"),
@@ -488,7 +494,7 @@ async fn load_title(
     }))
 }
 
-fn resolve_asset_path(catalog_dir: &Path, relative: &str) -> Option<String> {
+pub(super) fn resolve_asset_path(catalog_dir: &Path, relative: &str) -> Option<String> {
     let relative = relative.trim();
     if relative.is_empty() {
         return None;
@@ -499,6 +505,12 @@ fn resolve_asset_path(catalog_dir: &Path, relative: &str) -> Option<String> {
     } else {
         catalog_dir.join(path)
     };
+    // Stale DB entries can survive a catalog move. Only display files
+    // under the selected catalog, including after resolving junctions.
+    let actual = absolute.canonicalize().ok()?;
+    if !actual.starts_with(catalog_dir.canonicalize().ok()?) || !actual.is_file() {
+        return None;
+    }
     Some(absolute.to_string_lossy().to_string())
 }
 
@@ -508,18 +520,16 @@ async fn load_asset_path(
     title_id: &str,
     kind: &str,
 ) -> Option<String> {
-    let row = sqlx::query(
+    let rows = sqlx::query(
         "SELECT file_path FROM assets WHERE title_id = ? AND kind = ? AND status = 'ok' \
-           AND COALESCE(file_path, '') <> '' LIMIT 1",
+           AND COALESCE(file_path, '') <> '' ORDER BY file_path",
     )
     .bind(title_id)
     .bind(kind)
-    .fetch_optional(pool)
+    .fetch_all(pool)
     .await
-    .ok()
-    .flatten()?;
-    let relative = opt_text_of(&row, "file_path")?;
-    resolve_asset_path(catalog_dir, &relative)
+    .ok()?;
+    rows.iter().find_map(|row|resolve_asset_path(catalog_dir,&opt_text_of(row, "file_path")?))
 }
 
 async fn load_poster_path(pool: &SqlitePool, catalog_dir: &Path, title_id: &str) -> Option<String> {
@@ -1105,8 +1115,7 @@ fn folder_key_of_request(request: &IdentifyMediaRequest) -> String {
 }
 
 async fn identify_with_pool(
-    pool: &SqlitePool,
-    columns: &HashSet<String>,
+    catalog: Option<(&SqlitePool, &HashSet<String>, bool)>,
     catalog_dir: &Path,
     request: &IdentifyMediaRequest,
     folder_group: Option<&series::LegacyFolderGroup>,
@@ -1144,8 +1153,10 @@ async fn identify_with_pool(
     let title_is_bare_number = bare_stem.is_some()
         && !effective_title.is_empty()
         && effective_title.chars().all(|ch| ch.is_ascii_digit());
-    let title_is_generic = series::is_generic_title(&effective_title);
-    if (effective_title.is_empty() || title_is_bare_number || title_is_generic)
+    let numeric_title = !effective_title.is_empty()
+        && effective_title.chars().all(|ch| ch.is_ascii_digit());
+    let title_is_generic = !numeric_title && series::is_generic_title(&effective_title);
+    if request_title.is_none() && (effective_title.is_empty() || title_is_bare_number || title_is_generic)
         && folder_ctx.title.is_some()
     {
         if let Some(folder_title) = folder_ctx.title.clone() {
@@ -1232,7 +1243,8 @@ async fn identify_with_pool(
         }
     }
 
-    let has_episode_evidence = effective_season.is_some() || effective_episode.is_some();
+    let has_episode_evidence = effective_season.is_some() || effective_episode.is_some()
+        || parsed.episode_date.is_some();
     let explicit_kind = request
         .kind
         .as_deref()
@@ -1283,7 +1295,6 @@ async fn identify_with_pool(
         append_release_key(&mut keys, &key);
     }
     let metadata_keys: Vec<String> = keys.iter().skip(base_key_count).cloned().collect();
-    let fts_available = has_fts(pool).await;
     if let Some(year) = jalali_year {
         let warning = format!("سال شمسی {year} حفظ شد و به سال میلادی تبدیل نشد.");
         if !warnings.contains(&warning) {
@@ -1328,6 +1339,9 @@ async fn identify_with_pool(
         conflicts: conflicts.clone(),
         media_role: media_role.clone(),
         release: ReleaseMetadata {
+            tags: parsed.tags.clone(),
+            episodes: parsed.episodes.clone(),
+            episode_date: parsed.episode_date.clone(),
             quality: parsed.quality,
             source: parsed.source_tag.clone(),
             audio: parsed.audio.clone(),
@@ -1389,6 +1403,12 @@ async fn identify_with_pool(
         return Ok(result);
     }
 
+    let Some((pool,columns,fts_available))=catalog else {
+        result.state = CATALOG_STATE_NEEDS_REVIEW.into();
+        result.reason = "نام و پوشه به‌صورت محلی تحلیل شد. برای تأیید هویت، کاتالوگ در دسترس نیست.".into();
+        result.source = "filename".into();
+        return Ok(result);
+    };
     let seeds = collect_seeds(
         pool,
         columns,
@@ -1473,8 +1493,9 @@ async fn identify_with_pool(
         kind: effective_kind.clone(),
         season: effective_season,
         episode: effective_episode,
-        imdb_id: request.imdb_id.clone(),
-        tmdb_id: request.tmdb_id.clone(),
+        imdb_id: request.imdb_id.clone().or_else(||sidecar.imdb_id.clone()),
+        tmdb_id: request.tmdb_id.as_deref().and_then(normalize::normalize_tmdb_id)
+            .or_else(||sidecar.tmdb_id.clone()),
     };
     let ranked = ranking::evaluate(&rank_request, rank_candidates);
 
@@ -1507,10 +1528,10 @@ async fn identify_with_pool(
             result.confidence = (result.confidence + 0.02).min(1.0);
         }
         if let Some(record) = records.get(&chosen.title_id) {
-            let seasons = load_seasons(pool, &record.id).await;
+            let identified = build_identified_title(pool, record).await;
             result.episode_known =
-                episode_is_known(&seasons, effective_season, effective_episode);
-            result.title = Some(build_identified_title(pool, record).await);
+                episode_is_known(&identified.seasons, effective_season, effective_episode);
+            result.title = Some(identified);
         }
     } else if result.state == CATALOG_STATE_NEEDS_REVIEW && result.reason.is_empty() {
         result.reason = "شناسایی قطعی نیست و به بازبینی نیاز دارد.".to_string();
@@ -1598,6 +1619,8 @@ pub struct OrganizerScanRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct OrganizerScannedFile {
+    #[serde(default)]
+    pub subtitles: Vec<String>,
     pub path: String,
     pub file_name: String,
     pub root: String,
@@ -1736,6 +1759,7 @@ pub fn scan_sources_with<F: FnMut(usize, &Path)>(
             let key = normalize_scan_path(&root_path);
             if seen.insert(key) {
                 result.files.push(OrganizerScannedFile {
+                    subtitles: Vec::new(),
                     path: root_path.to_string_lossy().to_string(),
                     file_name,
                     root: root_text.to_string(),
@@ -1797,6 +1821,7 @@ pub fn scan_sources_with<F: FnMut(usize, &Path)>(
                 .to_string_lossy()
                 .replace('\\', "/");
             result.files.push(OrganizerScannedFile {
+                subtitles: Vec::new(),
                 path: path.to_string_lossy().to_string(),
                 file_name,
                 root: root_text.to_string(),
@@ -1811,6 +1836,15 @@ pub fn scan_sources_with<F: FnMut(usize, &Path)>(
         }
     }
 
+    let mut subtitles = HashMap::new();
+    for file in &mut result.files {
+        if result.cancelled { break; }
+        let Some(dir) = Path::new(&file.path).parent() else {continue};
+        let index = subtitles.entry(dir.to_owned()).or_insert_with(||
+            transfer_engine::subtitle_index(dir).unwrap_or_default());
+        file.subtitles = index.remove(&file.file_name).unwrap_or_default();
+        file.subtitles.retain(|name| !is_excluded_path(&dir.join(name),&excludes_norm));
+    }
     result.files.sort_by(|left, right| {
         crate::fsutil::natural_cmp(&left.path.to_lowercase(), &right.path.to_lowercase())
     });
@@ -1901,13 +1935,12 @@ fn batch_file_parent(file: &OrganizerBatchFile, name: &str) -> Option<(String, S
 }
 
 async fn identify_batch_with_pool(
-    pool: &SqlitePool,
-    columns: &HashSet<String>,
+    catalog: Option<(&SqlitePool, &HashSet<String>, bool)>,
     catalog_dir: &Path,
     files: &[OrganizerBatchFile],
 ) -> OrganizerBatchIdentifyResult {
     let mut result = OrganizerBatchIdentifyResult {
-        catalog_available: true,
+        catalog_available: catalog.is_some(),
         ..Default::default()
     };
     // Group files by folder so mixed formats (MKV/MP4/AVI) stay one group.
@@ -1953,7 +1986,7 @@ async fn identify_batch_with_pool(
             },
             ..Default::default()
         };
-        match identify_with_pool(pool, columns, catalog_dir, &request, group).await {
+        match identify_with_pool(catalog, catalog_dir, &request, group).await {
             Ok(outcome) => result.items.push(OrganizerBatchIdentifyItem {
                 path: file.path.clone(),
                 file_name: name,
@@ -1973,41 +2006,54 @@ async fn identify_batch_with_pool(
 }
 
 /// Identify a list of files against the catalog with one read-only connection.
+async fn without_catalog(files:&[OrganizerBatchFile],message:String)->OrganizerBatchIdentifyResult {
+    let mut batch=identify_batch_with_pool(None,Path::new(""),files).await;
+    batch.message=message;
+    batch
+}
+
 pub async fn identify_batch_at(
     db_path: &Path,
     catalog_dir: &Path,
     files: &[OrganizerBatchFile],
 ) -> OrganizerBatchIdentifyResult {
     if !db_path.is_file() {
-        return OrganizerBatchIdentifyResult {
-            catalog_available: false,
-            items: Vec::new(),
-            message: "پایگاه‌داده کاتالوگ هنوز ساخته نشده است.".to_string(),
-        };
+        return without_catalog(files,"پایگاه‌داده کاتالوگ هنوز ساخته نشده است.".to_string()).await;
     }
     let pool = match super::catalog::open_catalog_ro(db_path).await {
         Ok(pool) => pool,
         Err(error) => {
-            return OrganizerBatchIdentifyResult {
-                catalog_available: false,
-                items: Vec::new(),
-                message: error,
-            };
+            return without_catalog(files,error).await;
         }
     };
     let outcome = async {
         match load_title_columns(&pool).await {
-            Ok(columns) => identify_batch_with_pool(&pool, &columns, catalog_dir, files).await,
-            Err(error) => OrganizerBatchIdentifyResult {
-                catalog_available: false,
-                items: Vec::new(),
-                message: error,
-            },
+            Ok(columns) => identify_batch_with_pool(Some((&pool, &columns,has_fts(&pool).await)), catalog_dir, files).await,
+            Err(error) => without_catalog(files,error).await,
         }
     }
     .await;
     pool.close().await;
     outcome
+}
+
+#[tokio::test]
+async fn intelligence_offline_batch_preserves_episode_context() {
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let mut files = Vec::new();
+    for (folder, name) in [("Season 01","01.mkv"),("Season 02","E01.mkv"),("فصل اول","قسمت 01.mkv")] {
+        let relative_path = format!("Breaking Bad/{folder}/{name}");
+        files.push(OrganizerBatchFile { file_name:name.into(), path:root.join(&relative_path).to_string_lossy().into(), relative_path, ..Default::default() });
+    }
+    let batch = identify_batch_at(&root.join("missing.sqlite3"),&root,&files).await;
+    assert!(!batch.catalog_available);
+    assert_eq!(batch.items.len(),3);
+    for (row,season) in batch.items.iter().zip([1,2,1]) {
+        let r = row.result.as_ref().unwrap();
+        assert_eq!(r.parsed_title,"Breaking Bad");
+        assert_eq!((r.parsed_season,r.parsed_episode),(Some(season),Some(1)));
+        assert!(r.title.is_none());
+    }
 }
 
 /// Identify one file name/title against a catalog database. Read-only.
@@ -2027,7 +2073,7 @@ pub async fn identify_media_at(
     let pool = super::catalog::open_catalog_ro(db_path).await?;
     let outcome = async {
         let columns = load_title_columns(&pool).await?;
-        identify_with_pool(&pool, &columns, catalog_dir, request, None).await
+        identify_with_pool(Some((&pool, &columns,has_fts(&pool).await)), catalog_dir, request, None).await
     }
     .await;
     pool.close().await;
@@ -2231,11 +2277,7 @@ pub async fn organizer_identify_batch(
     let catalog_dir = match catalog_read_location(&state) {
         Ok(location) => location.dir,
         Err(message) => {
-            return Ok(OrganizerBatchIdentifyResult {
-                catalog_available: false,
-                items: Vec::new(),
-                message,
-            });
+            return Ok(without_catalog(&request.files,message).await);
         }
     };
     let db_path = catalog_dir.join(super::catalog::CATALOG_DB);

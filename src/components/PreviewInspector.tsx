@@ -359,6 +359,7 @@ export function PreviewInspector({
                 <div className="relative h-32 w-24 shrink-0 overflow-hidden rounded-lg border border-white/[0.1] bg-[#181b22]">
                   <PosterImage
                     src={draft.posterUrl}
+                    localPath={draft.mediaFiles?.posterPath}
                     title={draft.title}
                     originalTitle={draft.originalTitle}
                     year={draft.year}
@@ -729,6 +730,7 @@ export function PreviewInspector({
                 >
                   <PosterImage
                     src={item.posterUrl}
+                    localPath={item.mediaFiles?.posterPath}
                     title={item.title}
                     originalTitle={item.originalTitle}
                     year={item.year}
@@ -1233,6 +1235,7 @@ export function PreviewInspector({
             </button>
             <PosterImage
               src={item.posterUrl}
+              localPath={item.mediaFiles?.posterPath}
               title={item.title}
               originalTitle={item.originalTitle}
               year={item.year}

@@ -242,13 +242,32 @@ export default function App() {
         })
         .catch(() => undefined);
     };
-    loadJobs();
-    const timer = window.setInterval(loadJobs, 5000);
+    const subscription = listenDesktopEvent<{ job: TransferJobView }>('transfer-queue', ({job}) => {
+      if (cancelled || !job) return;
+      setTransferJobs(prev => {
+        const index = prev.findIndex(row => row.id === job.id);
+        if (index < 0) return [job, ...prev];
+        const next = [...prev];
+        next[index] = job;
+        return next;
+      });
+    });
+    void subscription.then(loadJobs, loadJobs);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      void subscription.then(stop => stop()).catch(() => undefined);
     };
   }, []);
+
+  const transferActive = transferJobs.some(job => ['queued','running','finalizing'].includes(job.state));
+  useEffect(() => {
+    if (!isDesktop() || !transferActive) return;
+    let disposed = false;
+    const timer = window.setInterval(() => {
+      void listTransferJobs().then(rows => { if (!disposed) setTransferJobs(rows); }).catch(() => undefined);
+    }, 5000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [transferActive]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

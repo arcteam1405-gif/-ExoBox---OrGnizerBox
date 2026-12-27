@@ -298,9 +298,8 @@ async fn real_ffprobe_blocks_six_minute_trailer_and_caches_results() {
     // فایل ۶ دقیقه‌ای (۳۶۰ ثانیه) با نام trailer.mp4
     make_video(&season.join("trailer.mp4"), 360);
 
-    probe_cache::reset_ffprobe_execution_count();
     let first = scanner::scan_folder_cached(&show, &pool).await.expect("اسکن اول");
-    let runs_first = probe_cache::ffprobe_execution_count();
+    let runs_first = probe_cache::executions_under(&show);
     assert_eq!(runs_first, 3, "اسکن اول برای هر ۳ فایل یک Probe اجرا می‌کند");
 
     let trailer_entry = first
@@ -323,7 +322,7 @@ async fn real_ffprobe_blocks_six_minute_trailer_and_caches_results() {
 
     // اسکن مجدد بدون تغییر: هیچ اجرای تازه FFprobe.
     let second = scanner::scan_folder_cached(&show, &pool).await.expect("اسکن دوم");
-    let runs_second = probe_cache::ffprobe_execution_count();
+    let runs_second = probe_cache::executions_under(&show);
     assert_eq!(runs_second, runs_first, "اسکن دوم باید از کش بخواند");
     assert_eq!(second.trailer_files, first.trailer_files);
     let cached_rows = probe_cache::cache_row_count(&pool).await.unwrap();
@@ -334,7 +333,7 @@ async fn real_ffprobe_blocks_six_minute_trailer_and_caches_results() {
     std::fs::remove_file(&trailer_path).unwrap();
     make_video(&trailer_path, 90);
     let third = scanner::scan_folder_cached(&show, &pool).await.expect("اسکن سوم");
-    let runs_third = probe_cache::ffprobe_execution_count();
+    let runs_third = probe_cache::executions_under(&show);
     assert_eq!(runs_third, runs_first + 1, "فقط فایل تغییرکرده Probe شود");
     assert!(
         third.trailer_files.iter().any(|name| name.ends_with("trailer.mp4")),
@@ -378,7 +377,7 @@ async fn real_ffprobe_blocks_six_minute_trailer_and_caches_results() {
 
     // اسکن چهارم: هیچ اجرای تازه‌ای.
     let _ = scanner::scan_folder_cached(&show, &pool).await.unwrap();
-    assert_eq!(probe_cache::ffprobe_execution_count(), runs_third);
+    assert_eq!(probe_cache::executions_under(&show), runs_third);
 }
 
 #[tokio::test]
@@ -390,9 +389,8 @@ async fn movie_with_valid_probe_roles_and_db_roundtrip() {
     make_video(&movie_dir.join("Movie (2024).mp4"), 360);
     make_video(&movie_dir.join("trailer.mp4"), 90);
 
-    probe_cache::reset_ffprobe_execution_count();
     let scan = scanner::scan_folder_cached(&movie_dir, &pool).await.unwrap();
-    assert_eq!(probe_cache::ffprobe_execution_count(), 2);
+    assert_eq!(probe_cache::executions_under(&movie_dir), 2);
     assert_eq!(scan.kind, "movie_file");
     assert_eq!(scan.primary_file_name, "Movie (2024).mp4");
     let trailer = scan.files.iter().find(|f| f.file_name == "trailer.mp4").unwrap();
@@ -402,6 +400,6 @@ async fn movie_with_valid_probe_roles_and_db_roundtrip() {
 
     // اسکن دوم از کش: صفر اجرای تازه.
     let again = scanner::scan_folder_cached(&movie_dir, &pool).await.unwrap();
-    assert_eq!(probe_cache::ffprobe_execution_count(), 2);
+    assert_eq!(probe_cache::executions_under(&movie_dir), 2);
     assert_eq!(again.primary_file_name, "Movie (2024).mp4");
 }

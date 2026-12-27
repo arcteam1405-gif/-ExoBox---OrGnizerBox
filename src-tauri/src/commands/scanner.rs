@@ -71,21 +71,6 @@ pub struct ScanResult {
     pub enrichment: Option<crate::commands::enrichment::MediaEnrichment>,
 }
 
-fn noise_regex() -> &'static Regex {
-    static NOISE: OnceLock<Regex> = OnceLock::new();
-    NOISE.get_or_init(|| {
-        Regex::new(
-            r"(?i)\b(2160p|1080p|720p|480p|4k|uhd|hdr10|hdr|bluray|blu-ray|bdrip|brrip|web-dl|webdl|webrip|hdrip|dvdrip|x264|x265|h264|h265|hevc|10bit|aac|dts|ac3|ddp5\.1|yify|rarbg|farsi|dubbed|subbed|softsub|hardsub|film2movie|zarfilm|digimoviez|imdb|tmdb)\b",
-        )
-        .unwrap_or_else(|_| Regex::new(r"$^").unwrap())
-    })
-}
-
-fn year_regex() -> &'static Regex {
-    static YEAR: OnceLock<Regex> = OnceLock::new();
-    YEAR.get_or_init(|| Regex::new(r"\b(19[2-9]\d|20[0-3]\d|13\d{2}|14[0-4]\d)\b").unwrap())
-}
-
 fn extension_regex() -> &'static Regex {
     static EXT: OnceLock<Regex> = OnceLock::new();
     EXT.get_or_init(|| {
@@ -127,25 +112,6 @@ fn animation_regex() -> &'static Regex {
     })
 }
 
-fn season_regex() -> &'static Regex {
-    static SEASON: OnceLock<Regex> = OnceLock::new();
-    SEASON.get_or_init(|| {
-        Regex::new(r"(?i)(?:season|series|فصل|s)\s*[-_.]?\s*(\d{1,2})\b").unwrap()
-    })
-}
-
-fn bare_number_regex() -> &'static Regex {
-    static NUMBER: OnceLock<Regex> = OnceLock::new();
-    NUMBER.get_or_init(|| Regex::new(r"\b(\d{1,2})\b").unwrap())
-}
-
-fn episode_marker_regex() -> &'static Regex {
-    static EP: OnceLock<Regex> = OnceLock::new();
-    EP.get_or_init(|| {
-        Regex::new(r"(?i)s\d{1,2}[ ._-]*e\d{1,4}|\d{1,2}x\d{1,3}|\be\d{1,3}\b|episode[ ._-]*\d|قسمت").unwrap()
-    })
-}
-
 fn collapse_whitespace(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -154,26 +120,12 @@ fn collapse_whitespace(value: &str) -> String {
 pub fn clean_media_title(raw: &str) -> (String, Option<i64>) {
     let mut cleaned = to_latin_digits(raw);
     cleaned = extension_regex().replace(&cleaned, "").to_string();
-    cleaned = cleaned.replace(['-', '_'], " ");
-    cleaned = collapse_whitespace(&cleaned);
-
     cleaned = site_suffix_regex().replace(&cleaned, "").to_string();
     cleaned = download_prefix_regex().replace(&cleaned, "").to_string();
     cleaned = trailer_noise_regex().replace(&cleaned, "").to_string();
-
-    let year = year_regex()
-        .find(&cleaned)
-        .and_then(|matched| matched.as_str().parse::<i64>().ok());
-
-    if let Some(value) = year {
-        cleaned = cleaned.replace(&value.to_string(), " ");
-    }
-
-    cleaned = noise_regex().replace_all(&cleaned, " ").to_string();
-    cleaned = cleaned.replace(['[', ']', '(', ')'], " ");
-    cleaned = cleaned.replace('.', " ");
-    cleaned = collapse_whitespace(&cleaned);
-
+    let parsed = super::organizer::normalize::parse_folder_name(&cleaned);
+    let (cleaned, jalali) = super::organizer::series::split_jalali_year(&parsed.title);
+    let year = parsed.year.or(jalali);
     if cleaned.is_empty() {
         (collapse_whitespace(raw), year)
     } else {
@@ -397,7 +349,7 @@ fn scan_folder_core(
         .count();
     let root_has_episode_marker = root_content
         .iter()
-        .any(|file| episode_marker_regex().is_match(&to_latin_digits(&file.file_name)));
+        .any(|file| super::organizer::normalize::parse_release_name(&file.file_name).episode.is_some());
     let root_series_context = has_season_subfolder
         || root_has_episode_marker
         || (root_numbered >= 2 && root_content.len() >= 2);

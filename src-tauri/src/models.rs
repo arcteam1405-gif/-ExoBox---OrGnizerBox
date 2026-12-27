@@ -163,6 +163,8 @@ pub struct MediaItem {
     pub series_id: Option<String>,
     pub season_number: Option<i64>,
     pub episode_number: Option<i64>,
+    pub episode_numbers: Option<Vec<i64>>,
+    pub episode_date: Option<String>,
     pub episode_title: Option<String>,
     /// `episode` | `movie` | `extra` | `unknown`.
     pub media_role: Option<String>,

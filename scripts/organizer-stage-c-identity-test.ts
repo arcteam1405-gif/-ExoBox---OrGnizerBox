@@ -135,6 +135,22 @@ function itemOf(entry: Entry, order: number): MediaItem {
 
 const dark = title();
 
+check('multi-episode files count once physically and appear under each episode', () => {
+  const first = itemOf(entryFor('Dark/Dark.S01E01-E03.mkv',result(dark,{parsedSeason:1,parsedEpisode:1})),0);
+  const tree = aggregateSeries([{...first,episodeNumbers:[1,2,3]}, {...first,id:'variant',episodeNumber:2}])[0];
+  assert.equal(tree.filesCount,2);
+  assert.deepEqual(tree.seasons[0].episodes.map(e=>[e.episode,e.files.length]),[[1,1],[2,2],[3,1]]);
+});
+
+check('movie variants retain catalog artwork and group without marking editions duplicate', () => {
+  const movie = {...dark,kind:'movie',posterPath:'G:/catalog/p.jpg',bannerPath:'G:/catalog/b.jpg'};
+  const entries = ['Film.1080p.mkv','Film.Extended.Cut.1080p.mkv'].map(name=>entryFor(name,result(movie)));
+  const versions = analyzeVersions(entries);
+  assert.equal(versions.groups.length,1);
+  assert.equal(versions.duplicateCount,0);
+  assert.equal(itemOf(entries[0],0).backdropUrl,movie.bannerPath);
+});
+
 check('C1: series, season, episode and file identities are independent', () => {
   const first = itemOf(entryFor('Dark/Season 01/Dark.S01E01.1080p.mkv', result(dark, {
     parsedSeason: 1,

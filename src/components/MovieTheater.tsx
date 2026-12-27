@@ -17,7 +17,7 @@ import {
   type PlaybackSources,
 } from '../lib/desktop/playback';
 import { parseTrailerUrl } from '../utils/trailer';
-import { PosterImage } from './PosterImage';
+import { artworkSource, PosterImage } from './PosterImage';
 
 type PlaybackMode = 'movie' | 'trailer';
 
@@ -160,7 +160,7 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
       controls
       playsInline
       preload="metadata"
-      poster={item.backdropUrl || item.posterUrl || undefined}
+      poster={artworkSource(item.backdropUrl) || artworkSource(item.mediaFiles?.posterPath) || item.posterUrl || undefined}
       className="h-full w-full bg-black object-contain"
       onError={() =>
         setMediaError(
@@ -399,6 +399,7 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
           <div className="mx-auto aspect-[3/4] w-[168px] overflow-hidden rounded-xl border border-white/[0.08] bg-[#191f2a]">
             <PosterImage
               src={item.posterUrl}
+              localPath={item.mediaFiles?.posterPath}
               title={item.title}
               originalTitle={item.originalTitle}
               year={item.year}

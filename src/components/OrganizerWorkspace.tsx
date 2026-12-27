@@ -76,6 +76,8 @@ import {
   legacyFolderGroups,
   mediaIdForPath,
   normalizePath,
+  organizedPaths,
+  recognitionBand,
   parseTech,
   resolveEntry,
   seriesTransferBlockReason,
@@ -245,6 +247,7 @@ export function OrganizerWorkspace({
               file: {
                 path: file.path,
                 fileName: file.fileName,
+                subtitles: Array.isArray(file.subtitles) ? strList(file.subtitles) : undefined,
                 root: typeof file.root === 'string' ? file.root : '',
                 relativePath: typeof file.relativePath === 'string' ? file.relativePath : '',
                 sizeBytes: typeof file.sizeBytes === 'number' ? file.sizeBytes : 0,
@@ -268,9 +271,11 @@ export function OrganizerWorkspace({
   }, []);
 
   // Persist state (decisions stay across restarts and are never overwritten by a new scan).
+  const pendingSave = useRef<(() => void) | null>(null);
+  useEffect(() => () => { pendingSave.current?.(); }, []);
   useEffect(() => {
     if (!hydrated) return;
-    const payload = JSON.stringify({
+    const snapshot = {
       version: 1,
       roots,
       excludes,
@@ -283,16 +288,29 @@ export function OrganizerWorkspace({
         queuedJobId: entry.queuedJobId,
         queueError: entry.queueError,
       })),
-    });
-    try {
-      localStorage.setItem(LOCAL_STATE_KEY, payload);
-    } catch {
-      // ignore quota errors
-    }
-    const timer = window.setTimeout(() => {
-      void saveOrganizerState(payload).catch(() => undefined);
-    }, 700);
-    return () => window.clearTimeout(timer);
+    };
+    const persist = () => {
+      if (pendingSave.current !== persist) return;
+      pendingSave.current = null;
+      const full = JSON.stringify(snapshot);
+      // Protect manual decisions even when a large catalog response exceeds
+      // the backend's snapshot size. Only cached lookup results are expendable.
+      const compact = () => JSON.stringify({ ...snapshot, entries: [] });
+      const payload = new Blob([full]).size <= 32 * 1024 * 1024 ? full : compact();
+      try {
+        localStorage.setItem(LOCAL_STATE_KEY, payload);
+      } catch {
+        try { localStorage.setItem(LOCAL_STATE_KEY, compact()); } catch { /* desktop file below */ }
+      }
+      void saveOrganizerState(payload).catch(() => setNotice('ذخیرهٔ تصمیم‌های سازمان‌دهنده روی دیسک ناموفق بود.'));
+    };
+    pendingSave.current = persist;
+    const timer = window.setTimeout(persist, 500);
+    window.addEventListener('pagehide', persist);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', persist);
+    };
   }, [hydrated, roots, excludes, rawEntries, manualGroups]);
 
   const refreshDataStatus = useCallback(() => {
@@ -368,19 +386,22 @@ export function OrganizerWorkspace({
 
   // Real scan progress from Rust.
   useEffect(() => {
+    let disposed = false;
     let stop: (() => void) | null = null;
     void listenOrganizerScanProgress((progress) => {
       if (typeof progress.scanned === 'number') setScanProgress(progress.scanned);
     })
       .then((unlisten) => {
-        stop = unlisten;
+        if (disposed) unlisten();
+        else stop = unlisten;
       })
       .catch(() => undefined);
-    return () => stop?.();
+    return () => { disposed = true; stop?.(); };
   }, []);
 
   // Live transfer queue updates for the report page.
   useEffect(() => {
+    let disposed = false;
     let stop: (() => void) | null = null;
     void listenDesktopEvent<{ job: TransferJobView }>('transfer-queue', (payload) => {
       const job = payload?.job;
@@ -394,16 +415,18 @@ export function OrganizerWorkspace({
       });
     })
       .then((unlisten) => {
-        stop = unlisten;
+        if (disposed) unlisten();
+        else stop = unlisten;
       })
       .catch(() => undefined);
-    return () => stop?.();
+    return () => { disposed = true; stop?.(); };
   }, []);
 
+  const organized = useMemo(() => organizedPaths(library), [library]);
   const entries = useMemo<Entry[]>(
     () =>
       rawEntries.map((raw) => {
-        const resolved = resolveEntry(raw, library);
+        const resolved = resolveEntry(raw, organized);
         const status = pathStatuses[normalizePath(raw.file.path)] ?? null;
         return {
           ...raw,
@@ -413,7 +436,7 @@ export function OrganizerWorkspace({
           pathStatus: status,
         };
       }),
-    [rawEntries, library, pathStatuses]
+    [rawEntries, organized, pathStatuses]
   );
 
   const revalidatePaths = useCallback(async (paths: string[]) => {
@@ -903,6 +926,7 @@ export function OrganizerWorkspace({
             // Backend recomputes the destination and stops if it differs from
             // this previewed folder (no silent destination change).
             expectedDestination: row.plan.fullDisplayPath,
+            expectedSubtitles: row.entry.file.subtitles,
           });
           setRawEntries((prev) =>
             prev.map((entry) =>
@@ -1614,7 +1638,11 @@ export function OrganizerWorkspace({
                         {chosen.genres.slice(0, 3).join('، ')}
                         {chosen.countries.length ? ` · ${chosen.countries.slice(0, 2).join('، ')}` : ''}
                         {tech.quality ? ` · ${tech.quality}p` : ''}
-                        {tech.season ? ` · S${String(tech.season).padStart(2, '0')}${tech.episode ? `E${String(tech.episode).padStart(2, '0')}` : ''}` : ''}
+                        {tech.season !== null ? ` · S${String(tech.season).padStart(2, '0')}` : ''}
+                        {tech.episode !== null ? ` E${String(tech.episode).padStart(2, '0')}` : ''}
+                        {entry.result?.release?.episodeDate ? ` · ${entry.result.release.episodeDate}` : ''}
+                        {entry.result?.release?.edition ? ` · ${entry.result.release.edition}` : ''}
+                        {entry.result?.release?.tags?.length ? ` · ${entry.result.release.tags.join(' · ')}` : ''}
                       </span>
                     ) : entry.result?.reason ? (
                       <span className="mt-0.5 block truncate text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
@@ -1623,6 +1651,7 @@ export function OrganizerWorkspace({
                     ) : null}
                     {entry.result || entry.decision ? (
                       <span className="mt-0.5 flex flex-wrap gap-x-2.5 text-[10px]">
+                        <span>{recognitionBand(entry)}</span>
                         {entry.result && entry.result.confidence > 0 ? (
                           <span className="font-mono-num" style={{ color: 'var(--text-secondary)' }}>
                             اطمینان {Math.round(entry.confidence * 100)}٪
@@ -1915,6 +1944,9 @@ export function OrganizerWorkspace({
                         <p className="mt-1 flex flex-wrap items-center gap-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                           <span>مسیر پیشنهادی:</span>
                           <span className="break-all" dir="ltr">{row.plan.fullDisplayPath || '—'}</span>
+                          {row.entry.file.subtitles?.map(name =>
+                            <span className="block break-all text-xs" key={name}>زیرنویس همراه <bdi>{name}</bdi></span>
+                          )}
                         </p>
                         <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
                           <span>هارد: {row.plan.drive?.name || 'نامشخص'}</span>

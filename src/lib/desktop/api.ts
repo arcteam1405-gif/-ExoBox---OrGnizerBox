@@ -881,6 +881,7 @@ export async function enqueueTransferJob(params: {
   priority?: number;
   /** Destination folder shown in the preview; the backend stops if it differs. */
   expectedDestination?: string | null;
+  expectedSubtitles?: string[];
 }): Promise<TransferJobView> {
   requireDesktopTransfer();
   return invokeCommand<TransferJobView>('enqueue_transfer_job', {
@@ -890,6 +891,7 @@ export async function enqueueTransferJob(params: {
     sourcePath: params.sourcePath ?? null,
     priority: params.priority ?? 0,
     expectedDestination: params.expectedDestination ?? null,
+    expectedSubtitles: params.expectedSubtitles ?? null,
   });
 }
 

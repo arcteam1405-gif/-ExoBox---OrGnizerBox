@@ -492,7 +492,8 @@ check('UI-5: set season/episode, keep unnumbered and validation are real model d
   assert.equal(persian.episode, 10);
   assert.equal(validateSeasonEpisode('abc', '3').ok, false);
   assert.match(validateSeasonEpisode('abc', '3').error ?? '', /شماره فصل/);
-  assert.equal(validateSeasonEpisode('0', '1').ok, false);
+  assert.equal(validateSeasonEpisode('0', '1').season, 0, 'specials use season zero');
+  assert.equal(validateSeasonEpisode('1', '0').ok, false);
   assert.equal(validateSeasonEpisode('', '1000').ok, false);
 });
 

@@ -596,7 +596,7 @@ where
             upsert_root(
                 pool,
                 root_trimmed,
-                &current_volume,
+                saved,
                 "volume_mismatch",
                 "هویت درایو یکسان نیست.",
                 Some(run_id),
@@ -665,6 +665,10 @@ where
                 continue;
             }
         };
+        if entry.read_children_error.is_some() {
+            errors += 1;
+            continue;
+        }
         if !entry.file_type().is_file() {
             continue;
         }
@@ -686,15 +690,12 @@ where
             truncated = true;
             break;
         }
-        let meta = entry.metadata().ok();
-        let size_bytes = meta
-            .as_ref()
-            .map(|value| value.len())
-            .unwrap_or_else(|| std::fs::metadata(&path).map(|value| value.len()).unwrap_or(0))
-            as i64;
-        let modified_ms = meta
-            .as_ref()
-            .and_then(|value| value.modified().ok())
+        let Ok(meta) = std::fs::metadata(&path) else {
+            errors += 1;
+            continue;
+        };
+        let size_bytes = meta.len() as i64;
+        let modified_ms = meta.modified().ok()
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map(|duration| duration.as_millis() as i64);
         let relative_path = path
@@ -787,15 +788,23 @@ where
 
     // 6) Removed files are marked only after a complete online scan of a
     // verified volume. Offline, cancelled and truncated scans never remove.
-    if !cancelled && !truncated {
+    cancelled |= cancel.load(Ordering::Relaxed);
+    let verified = !volume_id.is_empty() && root_path.is_dir()
+        && current_volume_id(&root_path) == volume_id;
+    if !cancelled && !truncated && errors == 0 && verified {
         let mut removed_keys: Vec<String> = cache
             .iter()
-            .filter(|(key, row)| row.status == "present" && !seen.contains(*key))
+            .filter(|(key, row)| row.status == "present" && !seen.contains(*key)
+                && !is_excluded(key, &excludes_norm))
             .map(|(key, _)| key.clone())
             .collect();
         removed_keys.sort();
+        let mut tx = pool.begin().await.map_err(db_error)?;
         for chunk in removed_keys.chunks(SCAN_BATCH_SIZE) {
-            let mut tx = pool.begin().await.map_err(db_error)?;
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                break;
+            }
             for key in chunk {
                 sqlx::query(
                     "UPDATE library_scan_files SET status = 'removed', removed_at = ?, last_run_id = ?
@@ -810,6 +819,12 @@ where
                 .map_err(db_error)?;
                 run.removed += 1;
             }
+        }
+        if cancelled || !root_path.is_dir() || current_volume_id(&root_path) != volume_id {
+            tx.rollback().await.map_err(db_error)?;
+            run.removed = 0;
+            if !cancelled { run.errors += 1; }
+        } else {
             tx.commit().await.map_err(db_error)?;
         }
     }
@@ -824,11 +839,15 @@ where
     };
     run.status = if cancelled {
         "cancelled".to_string()
+    } else if run.errors > 0 || truncated {
+        "failed".to_string()
     } else {
         "completed".to_string()
     };
     run.message = if cancelled {
         "اسکن به درخواست کاربر متوقف شد؛ هیچ فایلی حذف‌شده علامت نخورد و اسکن بعدی افزایشی ادامه می‌دهد.".to_string()
+    } else if run.errors > 0 {
+        format!("اسکن ناقص بود. {} خطا رخ داد و هیچ مسیر قبلی حذف‌شده علامت نخورد.",run.errors)
     } else if truncated {
         format!(
             "سقف {} فایل رسید؛ اسکن ناقص است و هیچ فایلی حذف‌شده علامت نخورد.",
@@ -869,8 +888,8 @@ where
         pool,
         root_trimmed,
         &volume_id,
-        "ok",
-        "",
+        if run.status == "completed" { "ok" } else { &run.status },
+        if run.status == "completed" { "" } else { &run.message },
         Some(run_id),
         Some(finished_at),
     )
@@ -1134,6 +1153,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn intelligence_new_exclusions_are_not_deletions() {
+        let root = temp_dir("excluded-later");
+        let sub = root.join("skip");
+        std::fs::create_dir_all(&sub).unwrap();
+        touch(&sub.join("keep.mkv"), 100);
+        let pool = test_pool().await;
+        let cancel = AtomicBool::new(false);
+        let first = scan_root_at(&pool, &root.to_string_lossy(), &[], &cancel, |_| {}).await.unwrap();
+        assert_eq!(first.added, 1);
+        let next = scan_root_at(&pool, &root.to_string_lossy(), &[sub.to_string_lossy().into_owned()], &cancel, |_| {}).await.unwrap();
+        assert_eq!(next.removed, 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
     async fn first_full_scan_records_all_files() {
         let root = temp_dir("first");
         touch(&root.join("Movie.2020.mkv"), 100);
@@ -1361,6 +1395,8 @@ mod tests {
             .unwrap();
         assert_eq!(mismatch.status, "volume_mismatch");
         assert_eq!(mismatch.removed, 0);
+        let again = scan_root_at(&pool, &root_a.to_string_lossy(), &[], &cancel, |_| {}).await.unwrap();
+        assert_eq!(again.status, "volume_mismatch", "a mismatch must not rebind the root");
         std::fs::remove_dir_all(&root_a).unwrap();
         std::fs::remove_dir_all(&root_b).unwrap();
     }

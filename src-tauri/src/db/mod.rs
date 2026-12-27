@@ -14,7 +14,7 @@ pub const DB_FILE_NAME: &str = "cinematec.db";
 
 /// نسخه فعلی اسکیمای پایگاه‌داده (در `PRAGMA user_version` ذخیره می‌شود).
 /// پایگاه‌داده‌های قدیمی‌تر (نسخه 1.1.9 = 0) پیش از ارتقا بکاپ می‌گیرند.
-pub const SCHEMA_VERSION: i32 = 5;
+pub const SCHEMA_VERSION: i32 = 6;
 
 /// گزینه‌های راه‌اندازی پایگاه‌داده (برای تست نقاط شکست هم استفاده می‌شود).
 #[derive(Debug, Clone, Default)]
@@ -46,6 +46,33 @@ pub async fn init_with_options(
         .unwrap_or_else(|| DB_FILE_NAME.to_string());
     let db_path = app_data_dir.join(&db_file);
     let db_existed = db_path.exists();
+
+    // Validate before enabling WAL. Switching an unrelated database to
+    // WAL already changes its header, even without running a migration.
+    if db_existed {
+        let probe = SqlitePoolOptions::new().max_connections(1).connect_with(
+            SqliteConnectOptions::new().filename(&db_path).read_only(true)
+        ).await.map_err(|e|format!("بررسی اولیه پایگاه‌داده ناموفق بود: {e}"))?;
+        let version:i32 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&probe)
+            .await.map_err(|e|e.to_string())?;
+        let tables:i64=sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+            .fetch_one(&probe).await.map_err(|e|e.to_string())?;
+        let columns:i64=sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info('media_items')
+            WHERE name IN ('id','title','media_type','created_at','source_path','tmdb_id','year')")
+            .fetch_one(&probe).await.map_err(|e|e.to_string())?;
+        // The earliest scraper-only build had no media_items table yet.
+        let scraper_only:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM sqlite_master
+             WHERE type='table' AND name IN ('media_items','titles')) AND
+             (SELECT COUNT(*) FROM pragma_table_info('f2m_items') WHERE name IN ('id','title','source_url'))=3")
+            .fetch_one(&probe).await.map_err(|e|e.to_string())?;
+        probe.close().await;
+        if version > SCHEMA_VERSION {
+            return Err(format!("نسخه پایگاه‌داده ({version}) جدیدتر از نسخه پشتیبانی‌شده است."));
+        }
+        if (tables > 0 || version > 0) && columns != 7 && !(version==0 && scraper_only) {
+            return Err("ساختار فایل با کتابخانه سازگار نیست. فایل کاتالوگ باید جدا بماند.".into());
+        }
+    }
 
     let options = SqliteConnectOptions::new()
         .filename(&db_path)
@@ -190,6 +217,8 @@ async fn migrate_path_indexes(pool: &SqlitePool) -> Result<(), String> {
         ("media_items", "series_id", "series_id TEXT"),
         ("media_items", "season_number", "season_number INTEGER"),
         ("media_items", "episode_number", "episode_number INTEGER"),
+        ("media_items", "episode_numbers_json", "episode_numbers_json TEXT"),
+        ("media_items", "episode_date", "episode_date TEXT"),
         ("media_items", "episode_title", "episode_title TEXT"),
         ("media_items", "media_role", "media_role TEXT"),
         ("seasons", "folder_path", "folder_path TEXT"),
@@ -206,6 +235,11 @@ async fn migrate_path_indexes(pool: &SqlitePool) -> Result<(), String> {
     }
 
     for index in [
+        "CREATE INDEX IF NOT EXISTS idx_media_provider ON media_items(tmdb_id, media_type, animation_format)",
+        "CREATE INDEX IF NOT EXISTS idx_media_year ON media_items(year)",
+        "CREATE INDEX IF NOT EXISTS idx_media_title ON media_items(title COLLATE NOCASE)",
+        "CREATE INDEX IF NOT EXISTS idx_media_original ON media_items(original_title COLLATE NOCASE)",
+        r"CREATE INDEX IF NOT EXISTS idx_media_source_key ON media_items(lower(replace(rtrim(source_path, '/\'), '\', '/')))",
         "CREATE INDEX IF NOT EXISTS idx_media_target_folder ON media_items(target_folder_path)",
         "CREATE INDEX IF NOT EXISTS idx_media_primary_path ON media_items(primary_file_path)",
         "CREATE INDEX IF NOT EXISTS idx_media_status_drive ON media_items(organization_status, drive_id)",

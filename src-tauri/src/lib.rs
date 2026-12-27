@@ -183,14 +183,14 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
 
     // Library Health Phase 1: اجرای نیمه‌کاره قبلی را «interrupted» علامت بزن؛
     // وضعیت تأییدشده رکوردها دست‌نخورده می‌ماند.
-    let health_recovery_pool = pool.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) =
-            commands::library_health::recover_interrupted_runs(&health_recovery_pool).await
-        {
-            eprintln!("[library-health] interrupted run recovery failed: {error}");
-        }
-    });
+    // Finish recovery before IPC can enqueue work or start a fresh scan.
+    tauri::async_runtime::block_on(async {
+        commands::library_health::recover_interrupted_runs(&pool).await?;
+        commands::library_scanner::recover_interrupted_runs(&pool).await?;
+        transfer_engine.recover().await?;
+        commands::transfer_queue::revalidate_recovered_jobs(&pool, &transfer_engine).await?;
+        Ok::<(), String>(())
+    })?;
 
     app.manage(AppState {
         pool,
@@ -220,32 +220,7 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
     });
 
     // بازیابی کارهای نیمه‌تمام پس از قطع/بسته شدن قبلی برنامه و شروع زمان‌بند.
-    let engine_for_start = transfer_engine.clone();
-    tauri::async_runtime::spawn(async move {
-        match engine_for_start.recover().await {
-            Ok(report) => {
-                if report.interrupted_jobs > 0 || !report.leftover_temp_files.is_empty() {
-                    eprintln!(
-                        "[transfer-queue] recovery: {} interrupted jobs, {} verified files kept, {} leftover temp files kept",
-                        report.interrupted_jobs,
-                        report.verified_files_kept,
-                        report.leftover_temp_files.len()
-                    );
-                }
-                let pool = engine_for_start.pool().clone();
-                if let Err(error) = commands::transfer_queue::revalidate_recovered_jobs(
-                    &pool,
-                    &engine_for_start,
-                )
-                .await
-                {
-                    eprintln!("[transfer-queue] recovered job revalidation failed: {error}");
-                }
-            }
-            Err(error) => eprintln!("[transfer-queue] recovery failed: {error}"),
-        }
-        engine_for_start.start();
-    });
+    tauri::async_runtime::spawn(async move { transfer_engine.start(); });
 
     // پل افزونه مرورگر همان ابتدا بالا می‌آید تا داده سایت‌ها از دست نرود.
     if let Err(error) = commands::extension_bridge::start_from_app(&app.handle()) {
