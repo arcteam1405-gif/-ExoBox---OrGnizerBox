@@ -2265,6 +2265,9 @@ async fn test27_same_volume_move_recovers_when_destination_already_moved() {
     );
     let job_id = engine.enqueue_manifest(req).await.unwrap();
     // Simulate a crash right after the atomic rename but before the DB update.
+    // The pre-rename digest is committed independently of the done state.
+    sqlx::query("UPDATE transfer_files SET sha256=? WHERE job_id=?")
+        .bind(&hash).bind(&job_id).execute(engine.pool()).await.unwrap();
     std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
     std::fs::rename(&file, &destination).unwrap();
     engine.start_queue().await.unwrap();
@@ -2274,5 +2277,27 @@ async fn test27_same_volume_move_recovers_when_destination_already_moved() {
     assert_eq!(sha256_file(&destination), hash);
     assert!(!file.exists());
     assert_eq!(*trash_calls.lock().unwrap(), 0);
+    engine.shutdown();
+}
+
+#[tokio::test]
+async fn recovery_rejects_unproven_same_size_destination() {
+    let (_db,engine)=new_engine("no-proof",fast_config()).await;
+    engine.set_finalizer(ok_finalizer());
+    let dir = TempDir::new("unproven");
+    let source=dir.path().join("input");
+    let dest=dir.path().join("output");
+    let file=source.join("Movie.mkv");
+    make_file(&file,4096,22);
+    let req=manifest_request_on_volumes(&source,&dest,&dest,"unknown","move","add_episodes",
+        "disk-proof","vol:proof","vol:proof",vec![(&file,"Movie.mkv")]);
+    let id=engine.enqueue_manifest(req.clone()).await.unwrap();
+    assert!(engine.enqueue_manifest(req).await.is_err());
+    std::fs::rename(&file,source.join("original.mkv")).unwrap();
+    let other=make_file(&dest.join("Movie.mkv"),4096,23);
+    engine.start_queue().await.unwrap();
+    engine.run_until_idle().await.unwrap();
+    assert_ne!(engine.get_job(&id).await.unwrap().state,"completed");
+    assert_eq!(sha256_file(&dest.join("Movie.mkv")),other);
     engine.shutdown();
 }

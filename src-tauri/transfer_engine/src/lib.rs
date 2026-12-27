@@ -768,6 +768,10 @@ impl TransferEngine {
     // -----------------------------------------------------------------------
 
     pub async fn enqueue(&self, request: EnqueueRequest) -> Result<String, String> {
+        self.enqueue_previewed(request,None).await
+    }
+
+    pub async fn enqueue_previewed(&self, request: EnqueueRequest, subtitles:Option<&[String]>) -> Result<String, String> {
         let mode = match request.mode.as_str() {
             "move" | "copy_only" => request.mode.clone(),
             other => return Err(format!("حالت انتقال نامعتبر است: {other}")),
@@ -775,7 +779,7 @@ impl TransferEngine {
         let source = PathBuf::from(&request.source_path);
         let destination_root = PathBuf::from(&request.destination_root);
         let allowed_root = PathBuf::from(&request.allowed_root);
-        let entries = scan_source_entries(&source)?;
+        let entries = preview_entries(&source,subtitles)?;
         validate_destination(&source, &destination_root, &allowed_root)?;
         let total_bytes: u64 = entries.iter().map(|e| e.size).sum();
         let same_volume = request_same_volume(
@@ -792,7 +796,13 @@ impl TransferEngine {
         let job_id = format!("job-{}", uuid::Uuid::new_v4());
         let now = now_millis();
 
-        let mut tx = self.inner.pool.begin().await.map_err(db_err)?;
+        let mut tx = self.inner.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db_err)?;
+        let duplicate:i64=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM transfer_jobs
+            WHERE media_id=? AND drive_id=? AND mode=? AND source_path=? COLLATE NOCASE
+            AND destination_root=? COLLATE NOCASE AND state IN ('queued','running','paused','finalizing'))")
+            .bind(&request.media_id).bind(&request.drive_id).bind(&mode).bind(&request.source_path)
+            .bind(&request.destination_root).fetch_one(&mut *tx).await.map_err(db_err)?;
+        if duplicate!=0 {return Err("درخواست تکراری در صف فعال است.".into());}
         sqlx::query(
             "INSERT INTO transfer_jobs
              (id, media_id, title, drive_id, source_path, destination_root, allowed_root,
@@ -948,7 +958,13 @@ impl TransferEngine {
         };
         let job_id = format!("job-{}", uuid::Uuid::new_v4());
         let now = now_millis();
-        let mut tx = self.inner.pool.begin().await.map_err(db_err)?;
+        let mut tx = self.inner.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db_err)?;
+        let duplicate:i64=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM transfer_jobs
+            WHERE media_id=? AND drive_id=? AND mode=? AND source_path=? COLLATE NOCASE
+            AND destination_root=? COLLATE NOCASE AND state IN ('queued','running','paused','finalizing'))")
+            .bind(&request.media_id).bind(&request.drive_id).bind(&mode).bind(&request.source_path)
+            .bind(&request.destination_root).fetch_one(&mut *tx).await.map_err(db_err)?;
+        if duplicate!=0 {return Err("درخواست تکراری در صف فعال است.".into());}
         sqlx::query(
             "INSERT INTO transfer_jobs
              (id, media_id, title, drive_id, source_path, destination_root, allowed_root,
@@ -2246,7 +2262,7 @@ async fn process_pending_file(
                 && job.same_volume
                 && !source.exists()
                 && dst_len == file.size_bytes
-                && (file.sha256.is_empty() || file.sha256 == dst_hash)
+                && !file.sha256.is_empty() && file.sha256 == dst_hash
             {
                 // Crash recovery after an atomic same-volume rename: the file
                 // already sits at the destination and the old path is gone.
@@ -2316,18 +2332,29 @@ async fn process_pending_file(
                 temp: String::new(),
             };
         }
-        if tokio::fs::rename(&source, &destination).await.is_ok() {
-            match tokio::fs::metadata(&destination).await {
-                Ok(meta) if meta.len() == file.size_bytes => {
+        // Commit content evidence *before* moving. A same-size file after
+        // a crash is not sufficient proof that we moved this source.
+        let digest=match sha256_file(&source).await {
+            Ok((sha,n)) if n==file.size_bytes && (file.sha256.is_empty() || file.sha256==sha)=>sha,
+            _=>return StepResult::Failed{error:"تأیید مبدأ پیش از جابه‌جایی ناموفق بود.".into(),copied:0,temp:String::new()}
+        };
+        let persisted=sqlx::query("UPDATE transfer_files SET sha256=? WHERE id=? AND job_id=?")
+            .bind(&digest).bind(file.id).bind(&job.id).execute(&inner.pool).await;
+        if !matches!(persisted,Ok(ref r) if r.rows_affected()==1) {
+            return StepResult::Failed{error:"ثبت هش پیش از انتقال ناموفق بود.".into(),copied:0,temp:String::new()};
+        }
+        if publish_new(&source, &destination).await.is_ok() {
+            match sha256_file(&destination).await {
+                Ok((hash,n)) if n == file.size_bytes && hash==digest => {
                     return StepResult::Done {
-                        sha: file.sha256.clone(),
+                        sha: digest,
                         already: false,
                     };
                 }
                 _ => {
                     // Size changed unexpectedly: move the file back so the
                     // source stays at its original path.
-                    let rollback = tokio::fs::rename(&destination, &source).await;
+                    let rollback = publish_new(&destination, &source).await;
                     return StepResult::Failed {
                         error: if rollback.is_ok() {
                             "اندازه فایل پس از جابجایی همان‌والیوم با مبدأ یکسان نیست؛ فایل به مبدأ برگشت.".to_string()
@@ -2626,7 +2653,7 @@ async fn process_pending_file(
             temp: temp_text,
         };
     }
-    if let Err(error) = tokio::fs::rename(&temp, &destination).await {
+    if let Err(error) = publish_new(&temp, &destination).await {
         return StepResult::Failed {
             error: format!("تغییر نام فایل موقت به نام نهایی ناموفق بود: {error}"),
             copied,
@@ -2677,7 +2704,7 @@ async fn verify_done_file(file: &FileRow) -> Result<bool, String> {
         return Ok(false);
     }
     if file.sha256.is_empty() {
-        return Ok(true);
+        return Ok(false);
     }
     let (hash, _) = sha256_file(destination).await?;
     Ok(hash == file.sha256)
@@ -2958,6 +2985,98 @@ pub struct SourceEntry {
     pub size: u64,
 }
 
+/// One directory pass. Only exact stems plus a closed list of language
+/// and accessibility labels qualify. An ambiguous stem has no owner.
+pub fn subtitle_index(dir: &Path) -> Result<HashMap<String, Vec<String>>, String> {
+    let mut videos=HashMap::<String,Vec<String>>::new();
+    let mut subs=Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|e|e.to_string())? {
+        let entry=entry.map_err(|e|e.to_string())?;
+        if !entry.file_type().map_err(|e|e.to_string())?.is_file(){continue;}
+        let Ok(name)=entry.file_name().into_string() else {continue};
+        let Some((stem,ext))=name.rsplit_once('.') else {continue};
+        match ext.to_ascii_lowercase().as_str() {
+            "mp4"|"mkv"|"avi"|"mov"|"webm"|"m4v"|"ts"|"wmv"|"flv"|"mpg"|"mpeg"|"m2ts"|
+            "mts"|"3gp"|"ogv"|"rmvb"|"divx"|"vob"|"m2v"|"asf" =>videos.entry(stem.to_lowercase()).or_default().push(name),
+            "srt"|"ass"|"ssa"|"vtt"|"sub"|"idx"|"sup"=>subs.push((stem.to_lowercase(),name)),
+            _=>{}
+        }
+    }
+    let mut index=HashMap::<String,Vec<String>>::new();
+    for (stem,name) in subs {
+        let mut key=stem.as_str();
+        loop {
+            if let Some(matches)=videos.get(key) {
+                if let [owner]=matches.as_slice() {index.entry(owner.clone()).or_default().push(name);}
+                break;
+            }
+            let Some((prefix,label))=key.rsplit_once('.') else {break};
+            if !matches!(label, "fa"|"fas"|"per"|"farsi"|"فارسی"|"en"|"eng"|"english"|"ar"|"ara"|
+                "es"|"spa"|"fr"|"fre"|"fra"|"de"|"ger"|"deu"|"ja"|"jpn"|"ko"|"kor"|"zh"|"chi"|
+                "ru"|"rus"|"it"|"ita"|"tr"|"tur"|"pt"|"pt-br"|"en-us"|"fa-ir"|"forced"|"sdh"|
+                "hi"|"cc"|"hearing-impaired"|"default"|"full") {break;}
+            key=prefix;
+        }
+    }
+    for list in index.values_mut() {list.sort();}
+    Ok(index)
+}
+
+pub fn preview_entries(source:&Path, expected:Option<&[String]>)->Result<Vec<SourceEntry>,String>{
+    let mut entries=scan_source_entries(source)?;
+    if let Some(expected)=expected {
+        if !source.is_file() {return Err("پیش‌نمایش زیرنویس به یک فایل نیاز دارد.".into());}
+        let dir=source.parent().ok_or("مسیر پوشه موجود نیست.")?;
+        let actual=subtitle_index(dir)?.remove(&entries[0].relative).unwrap_or_default();
+        if actual!=expected {return Err("فهرست زیرنویس‌ها تغییر کرده است. پیش‌نمایش را تازه کنید.".into());}
+        for relative in actual {
+            let path=dir.join(&relative);
+            let meta=std::fs::symlink_metadata(&path).map_err(|e|e.to_string())?;
+            if !meta.is_file() {return Err("مسیر زیرنویس معتبر نیست.".into());}
+            entries.push(SourceEntry{source:path,relative,size:meta.len()});
+        }
+    }
+    Ok(entries)
+}
+
+/// Windows rename normally replaces a destination created between the
+/// existence check and publication. MoveFileW never replaces that file.
+#[cfg(windows)]
+pub async fn publish_new(from:&Path,to:&Path)->std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name="kernel32")]
+    extern "system" { fn MoveFileW(from:*const u16,to:*const u16)->i32; }
+    fn wide(p:&Path)->std::io::Result<Vec<u16>> {
+        let p=std::path::absolute(p)?;
+        let mut v:Vec<u16>=p.as_os_str().encode_wide().collect();
+        if v.contains(&0){return Err(std::io::ErrorKind::InvalidInput.into());}
+        if v.len() >= 248 && !p.starts_with(r"\\?\") {
+            let s=p.to_str().ok_or(std::io::ErrorKind::InvalidInput)?;
+            if !s.starts_with(r"\\?\") {
+                let long=match s.strip_prefix(r"\\") {
+                    Some(unc)=>format!(r"\\?\UNC\{unc}"),
+                    None=>format!(r"\\?\{s}"),
+                };
+                v=long.encode_utf16().collect();
+            }
+        }
+        v.push(0);
+        Ok(v)
+    }
+    let a=wide(from)?;
+    let b=wide(to)?;
+    tokio::task::spawn_blocking(move || {
+        // SAFETY: both owned buffers are NUL-terminated and live through the call.
+        if unsafe {MoveFileW(a.as_ptr(),b.as_ptr())}==0 {Err(std::io::Error::last_os_error())} else {Ok(())}
+    }).await?
+}
+
+#[cfg(not(windows))]
+pub async fn publish_new(from:&Path,to:&Path)->std::io::Result<()> {
+    tokio::fs::hard_link(from,to).await?;
+    tokio::fs::remove_file(from).await
+}
+
 /// فهرست قطعی فایل‌های یک فایل یا پوشه مبدأ (بدون `.part`).
 pub fn scan_source_entries(source: &Path) -> Result<Vec<SourceEntry>, String> {
     let metadata = std::fs::metadata(source)
@@ -3195,6 +3314,20 @@ fn unix_device_key(_path: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn publish_never_replaces_existing_file() {
+        let dir=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let a=dir.join("الف");
+        let b=dir.join("ب");
+        std::fs::write(&a,b"first").unwrap();
+        std::fs::write(&b,b"second").unwrap();
+        assert!(publish_new(&a,&b).await.is_err());
+        assert_eq!(std::fs::read(&a).unwrap(),b"first");
+        assert_eq!(std::fs::read(&b).unwrap(),b"second");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn destination_validation_rules() {
         let root = PathBuf::from("/archive");
@@ -3203,6 +3336,30 @@ mod tests {
         assert!(validate_destination(&source, &source.join("sub"), &root).is_err());
         assert!(validate_destination(&source, &PathBuf::from("/other/Movie"), &root).is_err());
         assert!(validate_destination(&source, &PathBuf::from("/archive/New"), &root).is_ok());
+    }
+
+    #[test]
+    fn subtitles_follow_only_the_unambiguous_physical_variant() {
+        let dir = std::env::temp_dir().join(format!("te-subs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let video = dir.join("سریال.S01E01.720p.mkv");
+        std::fs::write(&video,b"a").unwrap();
+        for suffix in ["fa.forced.srt","en.sdh.ass","ssa","vtt","sub","idx","sup"] {
+            std::fs::write(video.with_extension(suffix),b"sub").unwrap();
+        }
+        for name in ["سریال.S01E01.1080p.mkv","سریال.S01E01.1080p.srt","سریال.S01E01.srt",
+            "سریال.S01E01.720p.1080p.ass","سریال.S01E02.720p.srt","سریال.S01E01.720p.srt.part"] {
+            std::fs::write(dir.join(name),b"other").unwrap();
+        }
+        let expected=subtitle_index(&dir).unwrap().remove("سریال.S01E01.720p.mkv").unwrap();
+        let files = preview_entries(&video,Some(&expected)).unwrap();
+        assert_eq!(files.len(),8);
+        assert!(files.iter().any(|e|e.relative.ends_with("fa.forced.srt")));
+        assert!(files.iter().all(|e|e.relative.starts_with("سریال.S01E01.720p.") && !e.relative.contains("1080p")));
+        std::fs::write(video.with_extension("mp4"),b"second").unwrap();
+        assert!(preview_entries(&video,Some(&expected)).is_err());
+        assert_eq!(preview_entries(&video,Some(&[])).unwrap().len(),1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
