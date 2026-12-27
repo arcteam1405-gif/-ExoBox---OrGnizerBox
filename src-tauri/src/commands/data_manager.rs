@@ -1034,11 +1034,12 @@ mod tests {
         let location = resolve_catalog(&app_dir, &settings);
         assert_eq!(location.state, "volume_mismatch");
 
-        // Binding the real volume makes the same catalog usable again.
+        // Binding must refuse while the saved identity still points at another
+        // volume. The test supplies the settings explicitly because a source
+        // checkout can expose a discoverable project catalog.
+        settings::save_settings(&app_dir, &settings).unwrap();
         let bound = bind_volume_at(&app_dir).await;
-        // No storage_dir in settings yet -> resolve has no location; bind the
-        // valid directory first, then record identity and check it matches.
-        assert!(bound.is_err());
+        assert!(bound.is_err(), "a volume mismatch must block binding");
         let selected = select_catalog_at(&app_dir, &data_dir.to_string_lossy())
             .await
             .unwrap();
