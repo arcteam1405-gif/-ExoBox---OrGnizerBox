@@ -123,6 +123,11 @@ pub async fn init_with_options(
         .await
         .map_err(|e| format!("اجرای Migration اولیه ناموفق بود: {e}"))?;
 
+    // The earliest scraper-only database has a minimal f2m_items table. The
+    // catalog script creates indexes on columns that table lacks, so add the
+    // missing columns first. Fresh databases get the table from the script.
+    ensure_existing_f2m_columns(&pool).await?;
+
     // جدول‌های کاتالوگ باید پیش از مایگریشن ستون‌ها ساخته شوند تا روی پایگاه‌داده‌ی
     // تازه هم `ALTER TABLE` روی جدول موجود اجرا شود.
     sqlx::raw_sql(include_str!("migrations/002_film2media.sql"))
@@ -256,6 +261,48 @@ async fn migrate_path_indexes(pool: &SqlitePool) -> Result<(), String> {
             .map_err(|e| format!("ساخت ایندکس مسیر ناموفق بود: {e}"))?;
     }
 
+    Ok(())
+}
+
+/// Additive repair for a legacy `f2m_items` table that predates the full
+/// catalog columns. It never drops or rewrites existing values.
+async fn ensure_existing_f2m_columns(pool: &SqlitePool) -> Result<(), String> {
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='f2m_items'",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("بررسی جدول f2m_items ناموفق بود: {e}"))?;
+    if exists == 0 {
+        return Ok(());
+    }
+    for (column, definition) in [
+        ("original_title", "original_title TEXT"),
+        ("kind", "kind TEXT"),
+        ("year", "year INTEGER"),
+        ("imdb_rating", "imdb_rating REAL"),
+        ("duration", "duration TEXT"),
+        ("quality", "quality TEXT"),
+        ("status", "status TEXT NOT NULL DEFAULT ''"),
+        ("overview", "overview TEXT NOT NULL DEFAULT ''"),
+        ("genres_json", "genres_json TEXT NOT NULL DEFAULT '[]'"),
+        ("countries_json", "countries_json TEXT NOT NULL DEFAULT '[]'"),
+        ("directors_json", "directors_json TEXT NOT NULL DEFAULT '[]'"),
+        ("cast_json", "cast_json TEXT NOT NULL DEFAULT '[]'"),
+        ("languages_json", "languages_json TEXT NOT NULL DEFAULT '[]'"),
+        ("poster_id", "poster_id TEXT"),
+        ("poster_path", "poster_path TEXT"),
+        ("backdrop_path", "backdrop_path TEXT"),
+        ("trailer_path", "trailer_path TEXT"),
+        ("images_count", "images_count INTEGER NOT NULL DEFAULT 0"),
+        ("trailers_count", "trailers_count INTEGER NOT NULL DEFAULT 0"),
+        ("payload_json", "payload_json TEXT NOT NULL DEFAULT '{}'"),
+        ("updated_at", "updated_at TEXT"),
+        ("scraped_at", "scraped_at TEXT"),
+        ("imported_at", "imported_at INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        ensure_column(pool, "f2m_items", column, definition).await?;
+    }
     Ok(())
 }
 

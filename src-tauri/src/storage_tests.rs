@@ -493,3 +493,272 @@ async fn phase43_newer_schema_is_rejected_without_any_change() {
     assert_eq!(count, 1, "داده موجود باید دست‌نخورده بماند");
     raw.close().await;
 }
+
+async fn sql_on(path: &Path, sql: &str) {
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true);
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+    pool.close().await;
+}
+
+fn has_column(rows: &[sqlx::sqlite::SqliteRow], column: &str) -> bool {
+    rows.iter().any(|row| {
+        row.try_get::<String, _>("name")
+            .map(|name| name == column)
+            .unwrap_or(false)
+    })
+}
+
+/// Fill a fresh database with one movie, one series episode, a drive, a cast
+/// link and transfer queue rows so a later downgrade/upgrade can prove that
+/// values (not only row counts) survive.
+async fn seed_library(pool: &SqlitePool) {
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO storage_drives (id, name, root_path, capacity_bytes, used_bytes, created_at)
+        VALUES ('d1', 'Archive', 'E:\Archive', 1000000, 10, 1);
+        INSERT INTO media_items (id, media_type, title, year, tmdb_id, source_path, drive_id,
+            target_folder_path, organization_status, poster_path, primary_file_path,
+            series_id, season_number, episode_number, episode_numbers_json, episode_date,
+            media_role, created_at)
+        VALUES
+            ('movie-1', 'movie', 'Movie Five', 2011, 12345, 'E:\Archive\Movies\Movie Five', NULL,
+             NULL, 'moved', 'covers/movie.jpg', 'E:\Archive\Movies\Movie Five\movie.mkv',
+             NULL, NULL, NULL, NULL, NULL, 'movie', 1700000000000),
+            ('ep-1', 'series', 'Dark', 2017, 70523, 'E:\Archive\Series\Dark\S01E02.mkv', 'd1',
+             'E:\Archive\Series\Dark\Season 01', 'moved', NULL, 'E:\Archive\Series\Dark\Season 01\S01E02.mkv',
+             't-dark', 1, 2, '[1,2]', '2020-01-02', 'episode', 1700000000001);
+        INSERT INTO seasons (media_id, season_number, episode_count, folder_path, episode_files_json)
+        VALUES ('ep-1', 1, 1, 'E:\Archive\Series\Dark\Season 01', '["S01E02.mkv"]');
+        INSERT INTO actors (id, name, created_at) VALUES ('a1', 'Actor One', 1);
+        INSERT INTO media_cast (media_id, actor_id, character_name, cast_order) VALUES ('movie-1', 'a1', 'Lead', 0);
+        INSERT INTO transfer_jobs (id, media_id, title, drive_id, source_path, destination_root,
+            allowed_root, mode, state, total_bytes, created_at, updated_at)
+        VALUES ('job-1', 'movie-1', 'Movie Five', 'd1', 'D:\Incoming\movie.mkv',
+            'E:\Archive\Movies\Movie Five', 'E:\Archive', 'copy', 'queued', 4096, 1, 1);
+        INSERT INTO transfer_files (job_id, relative_path, source_path, destination_path, size_bytes, updated_at)
+        VALUES ('job-1', 'movie.mkv', 'D:\Incoming\movie.mkv',
+            'E:\Archive\Movies\Movie Five\movie.mkv', 4096, 1);
+        "#,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn assert_seeded_library_is_preserved(pool: &SqlitePool) {
+    let movie = sqlx::query(
+        "SELECT title, year, tmdb_id, poster_path, primary_file_path, organization_status FROM media_items WHERE id = 'movie-1'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(movie.get::<String, _>("title"), "Movie Five");
+    assert_eq!(movie.get::<Option<i64>, _>("year"), Some(2011));
+    assert_eq!(movie.get::<Option<i64>, _>("tmdb_id"), Some(12345));
+    assert_eq!(movie.get::<Option<String>, _>("poster_path").as_deref(), Some("covers/movie.jpg"));
+    assert_eq!(
+        movie.get::<Option<String>, _>("primary_file_path").as_deref(),
+        Some("E:\\Archive\\Movies\\Movie Five\\movie.mkv")
+    );
+    assert_eq!(movie.get::<String, _>("organization_status"), "moved");
+
+    let ep = sqlx::query(
+        "SELECT series_id, season_number, episode_number, media_role, episode_numbers_json, episode_date FROM media_items WHERE id = 'ep-1'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(ep.get::<Option<String>, _>("series_id").as_deref(), Some("t-dark"));
+    assert_eq!(ep.get::<Option<i64>, _>("season_number"), Some(1));
+    assert_eq!(ep.get::<Option<i64>, _>("episode_number"), Some(2));
+    assert_eq!(ep.get::<Option<String>, _>("media_role").as_deref(), Some("episode"));
+
+    let season_folder: Option<String> = sqlx::query_scalar(
+        "SELECT folder_path FROM seasons WHERE media_id = 'ep-1' AND season_number = 1",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(season_folder.as_deref(), Some("E:\\Archive\\Series\\Dark\\Season 01"));
+
+    let cast: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM media_cast c JOIN actors a ON a.id = c.actor_id WHERE c.media_id = 'movie-1' AND a.name = 'Actor One'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(cast, 1);
+
+    let job = sqlx::query("SELECT state, mode, destination_root FROM transfer_jobs WHERE id = 'job-1'")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(job.get::<String, _>("state"), "queued");
+    assert_eq!(job.get::<String, _>("mode"), "copy");
+    assert_eq!(job.get::<String, _>("destination_root"), "E:\\Archive\\Movies\\Movie Five");
+    let file: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM transfer_files WHERE job_id = 'job-1' AND relative_path = 'movie.mkv'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(file, 1);
+
+    let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(integrity, "ok");
+    let fk: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_foreign_key_check")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(fk, 0);
+}
+
+async fn downgrade_seeded_library(dir: &TempDir, version: i32) {
+    let pool = db::init(dir.path()).await.expect("init اولیه");
+    seed_library(&pool).await;
+    // A schema 4/5 library has no multi-episode or episode-date columns.
+    sqlx::raw_sql("ALTER TABLE media_items DROP COLUMN episode_numbers_json; ALTER TABLE media_items DROP COLUMN episode_date")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    sql_on(&dir.path().join(db::DB_FILE_NAME), &format!("PRAGMA user_version = {version}")).await;
+}
+
+#[tokio::test]
+async fn schema5_upgrade_to_v6_preserves_values_and_takes_backup() {
+    let dir = TempDir::new("v5-upgrade");
+    downgrade_seeded_library(&dir, 5).await;
+
+    let pool = db::init(dir.path()).await.expect("ارتقای 5 به 6");
+    let version: i32 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&pool).await.unwrap();
+    assert_eq!(version, db::SCHEMA_VERSION);
+    assert_eq!(version, 6);
+
+    let backups = db::backup::list_backups(dir.path());
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backups[0].from_schema_version, 5);
+    assert_eq!(backups[0].to_schema_version, 6);
+    assert!(backups[0].integrity_ok && backups[0].foreign_key_ok);
+
+    let cols = sqlx::query("PRAGMA table_info('media_items')")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(has_column(&cols, "episode_numbers_json"));
+    assert!(has_column(&cols, "episode_date"));
+
+    assert_seeded_library_is_preserved(&pool).await;
+    // Old rows keep null optional fields after the additive migration.
+    let ep = sqlx::query("SELECT episode_numbers_json, episode_date FROM media_items WHERE id = 'ep-1'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(ep.get::<Option<String>, _>("episode_numbers_json").is_none());
+    assert!(ep.get::<Option<String>, _>("episode_date").is_none());
+    pool.close().await;
+
+    // Repeated initialization never migrates or backs up again.
+    let again = db::init(dir.path()).await.expect("init دوم");
+    assert_eq!(db::backup::list_backups(dir.path()).len(), 1);
+    assert_seeded_library_is_preserved(&again).await;
+}
+
+#[tokio::test]
+async fn schema4_upgrade_to_v6_preserves_values() {
+    let dir = TempDir::new("v4-upgrade");
+    downgrade_seeded_library(&dir, 4).await;
+
+    let pool = db::init(dir.path()).await.expect("ارتقای 4 به 6");
+    let version: i32 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&pool).await.unwrap();
+    assert_eq!(version, 6);
+    let backups = db::backup::list_backups(dir.path());
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backups[0].from_schema_version, 4);
+    assert_eq!(backups[0].to_schema_version, 6);
+    assert_seeded_library_is_preserved(&pool).await;
+    let cols = sqlx::query("PRAGMA table_info('media_items')")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(has_column(&cols, "episode_numbers_json"));
+    assert!(has_column(&cols, "episode_date"));
+}
+
+#[tokio::test]
+async fn schema6_with_missing_optional_columns_is_repaired() {
+    let dir = TempDir::new("v6-repair");
+    let pool = db::init(dir.path()).await.unwrap();
+    seed_library(&pool).await;
+    sqlx::raw_sql("ALTER TABLE media_items DROP COLUMN episode_numbers_json; ALTER TABLE media_items DROP COLUMN episode_date")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let repaired = db::init(dir.path()).await.expect("ترمیم ستون‌های جاافتاده");
+    let cols = sqlx::query("PRAGMA table_info('media_items')")
+        .fetch_all(&repaired)
+        .await
+        .unwrap();
+    assert!(has_column(&cols, "episode_numbers_json"));
+    assert!(has_column(&cols, "episode_date"));
+    assert_seeded_library_is_preserved(&repaired).await;
+    assert!(db::backup::list_backups(dir.path()).is_empty(), "همان نسخه 6 بکاپ مهاجرت نمی‌گیرد");
+}
+
+#[tokio::test]
+async fn schema6_with_missing_required_column_is_rejected_without_change() {
+    let dir = TempDir::new("v6-broken");
+    let path = dir.path().join(db::DB_FILE_NAME);
+    sql_on(&path, "CREATE TABLE media_items(id TEXT PRIMARY KEY, source_path TEXT); PRAGMA user_version = 6;").await;
+    let before = std::fs::read(&path).unwrap();
+    let result = db::init(dir.path()).await;
+    assert!(result.is_err(), "ستون‌های اصلی ناقص باید رد شوند");
+    assert_eq!(std::fs::read(&path).unwrap(), before, "فایل نامعتبر نباید تغییر کند");
+    assert!(db::backup::list_backups(dir.path()).is_empty());
+}
+
+#[tokio::test]
+async fn legacy_scraper_only_database_is_upgraded_to_v6() {
+    let dir = TempDir::new("scraper-only");
+    let path = dir.path().join(db::DB_FILE_NAME);
+    sql_on(
+        &path,
+        "CREATE TABLE f2m_items (id TEXT PRIMARY KEY, title TEXT, source_url TEXT);\n         INSERT INTO f2m_items (id, title, source_url) VALUES ('f1', 'Catalog Title', 'https://example.invalid/a');",
+    )
+    .await;
+
+    let pool = db::init(dir.path()).await.expect("پایگاه‌داده قدیمی فقط اسکرپر باید ارتقا یابد");
+    let version: i32 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&pool).await.unwrap();
+    assert_eq!(version, 6);
+    let title: String = sqlx::query_scalar("SELECT title FROM f2m_items WHERE id = 'f1'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(title, "Catalog Title");
+    let cols = sqlx::query("PRAGMA table_info('f2m_items')")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    for column in ["site", "poster_url", "links_count", "is_iranian", "is_anime", "animation_type", "media_type"] {
+        assert!(has_column(&cols, column), "{column}");
+    }
+    let media_tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='media_items'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(media_tables, 1, "جدول کتابخانه باید ساخته شود");
+}
