@@ -244,8 +244,10 @@ pub fn build_relative_path(item: &MediaItem, template: &str) -> String {
     let series_like = matches!(item.media_type, MediaType::Series)
         || matches!((item.media_type, item.animation_format), (MediaType::Animation, Some(AnimationFormat::Series)));
     let season_folder = if series_like {
+        // Season 00 holds specials and must keep its folder. Negative and
+        // out-of-range seasons stay unplaced instead of inventing a folder.
         item.season_number
-            .filter(|value| *value > 0)
+            .filter(|value| (0..=99).contains(value))
             .map(|value| format!("Season {value:02}"))
             .unwrap_or_default()
     } else {

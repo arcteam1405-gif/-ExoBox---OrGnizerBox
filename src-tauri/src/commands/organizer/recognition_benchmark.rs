@@ -1,5 +1,7 @@
-//! Run directly with rustc --edition 2021 --test recognition_benchmark.rs
-//! or as part of the application tests. Labels do not use the parser.
+//! Standalone parser benchmark. It is not part of the application test suite
+//! (the Organizer module list does not include it), so run it directly:
+//! `rustc --edition 2021 --test recognition_benchmark.rs` and then run the
+//! produced test binary with `--nocapture`. Labels do not use the parser.
 #[path = "normalize.rs"]
 mod parser;
 use parser::parse_release_name;
@@ -150,4 +152,127 @@ fn holdout() {
         ("Cowboy Bebop - 026 [1080p].mkv","Cowboy Bebop",None,26),
     ] { set.push(Case{name:name.into(),title,season:s,episode:Some(e),year:None}); }
     score(&set);
+}
+
+// Cases added during the Astra handoff stabilization. They stay in the
+// standalone benchmark so the parser is checked without hardcoded titles.
+#[test]
+fn handoff_movies_series_persian_and_edges() {
+    let movies = [
+        ("1917.2019.1080p.BluRay.x265.mkv", "1917", 2019),
+        ("2012.2009.1080p.mkv", "2012", 2009),
+        ("1984.1984.BluRay.mkv", "1984", 1984),
+        ("2001.A.Space.Odyssey.1968.mkv", "2001 A Space Odyssey", 1968),
+        ("Blade.Runner.2049.2017.mkv", "Blade Runner 2049", 2017),
+        ("300.2006.mkv", "300", 2006),
+        ("9.2009.mkv", "9", 2009),
+        ("The.Number.23.2007.mkv", "The Number 23", 2007),
+        ("John.Wick.Chapter.4.2023.mkv", "John Wick Chapter 4", 2023),
+        ("Dune.Part.Two.2024.mkv", "Dune Part Two", 2024),
+    ];
+    for (name, title, year) in movies {
+        let p = parse_release_name(name);
+        assert_eq!(p.title, title, "{name}");
+        assert_eq!(p.year, Some(year), "{name}");
+        assert_eq!(p.season, None, "{name}");
+        assert_eq!(p.episode, None, "{name}");
+    }
+
+    let series = [
+        ("Dark.S01E01.mkv", "Dark", Some(1), 1, vec![1], None),
+        ("Dark.S00E01.mkv", "Dark", Some(0), 1, vec![1], None),
+        ("Dark.S01E01-E03.mkv", "Dark", Some(1), 1, vec![1, 2, 3], None),
+        ("Dark.Season.01.Episode.02.mkv", "Dark", Some(1), 2, vec![2], None),
+        ("Dark.1x02.mkv", "Dark", Some(1), 2, vec![2], None),
+        ("Dark.S02.E03.1080p.mkv", "Dark", Some(2), 3, vec![3], Some(1080)),
+    ];
+    for (name, title, season, episode, numbers, quality) in series {
+        let p = parse_release_name(name);
+        assert_eq!(p.title, title, "{name}");
+        assert_eq!(p.year, None, "{name}");
+        assert_eq!(p.season, season, "{name}");
+        assert_eq!(p.episode, Some(episode), "{name}");
+        assert_eq!(p.episodes, numbers, "{name}");
+        assert_eq!(p.quality, quality, "{name}");
+    }
+
+    let persian = [
+        ("سریال نمونه فصل دوم قسمت پنجم.mkv", "سریال نمونه", Some(2), 5),
+        ("سریال نمونه فصل ۲ قسمت ۱۲.mkv", "سریال نمونه", Some(2), 12),
+        ("قسمت دوازدهم.mkv", "", None, 12),
+    ];
+    for (name, title, season, episode) in persian {
+        let p = parse_release_name(name);
+        assert_eq!(p.title, title, "{name}");
+        assert_eq!(p.season, season, "{name}");
+        assert_eq!(p.episode, Some(episode), "{name}");
+    }
+
+    // Seasons identified only from directories.
+    for (folder, expected) in [("Season 02", 2), ("S01", 1), ("Season 00", 0)] {
+        let p = parser::parse_folder_name(folder);
+        assert_eq!(p.season, Some(expected), "{folder}");
+        assert_eq!(p.episode, None, "{folder}");
+    }
+
+    // Numeric series titles stay titles.
+    for (name, title) in [
+        ("The.100.S01E01.mkv", "The 100"),
+        ("24.S01E01.mkv", "24"),
+        ("1899.S01E01.mkv", "1899"),
+    ] {
+        let p = parse_release_name(name);
+        assert_eq!(p.title, title, "{name}");
+        assert_eq!(p.season, Some(1), "{name}");
+        assert_eq!(p.episode, Some(1), "{name}");
+    }
+
+    // Absolute anime numbering, including numbers above 999.
+    for (name, title, episode) in [
+        ("Cowboy.Bebop - 026 [1080p].mkv", "Cowboy Bebop", 26),
+        ("Anime.Name - 1026 [1080p].mkv", "Anime Name", 1026),
+    ] {
+        let p = parse_release_name(name);
+        assert_eq!(p.title, title, "{name}");
+        assert_eq!(p.season, None, "{name}");
+        assert_eq!(p.episode, Some(episode), "{name}");
+        assert_eq!(p.quality, Some(1080), "{name}");
+    }
+
+    // Explicit episode numbers above 999 are kept.
+    for (name, title, season, episode) in [
+        ("One.Piece.S01E1000.1080p.mkv", "One Piece", Some(1), 1000),
+        ("Show.Episode.1001.mkv", "Show", None, 1001),
+        ("Show.1x1000.mkv", "Show", Some(1), 1000),
+        ("Show - 1000 (1080p).mkv", "Show", None, 1000),
+    ] {
+        let p = parse_release_name(name);
+        assert_eq!(p.title, title, "{name}");
+        assert_eq!(p.season, season, "{name}");
+        assert_eq!(p.episode, Some(episode), "{name}");
+        assert_eq!(p.episodes, vec![episode], "{name}");
+    }
+
+    // Date-based TV program: the air date is not the release year.
+    let daily = parse_release_name("The.Daily.Show.2024.05.06.720p.mkv");
+    assert_eq!(daily.title, "The Daily Show");
+    assert_eq!(daily.year, None);
+    assert_eq!(daily.episode_date.as_deref(), Some("2024-05-06"));
+    assert_eq!(daily.quality, Some(720));
+
+    // Two adaptations of one title stay apart by year; multiple qualities share identity.
+    let dune_1984 = parse_release_name("Dune.1984.mkv");
+    let dune_2021 = parse_release_name("Dune.2021.720p.mkv");
+    assert_eq!((dune_1984.title.as_str(), dune_1984.year), ("Dune", Some(1984)));
+    assert_eq!((dune_2021.title.as_str(), dune_2021.year), ("Dune", Some(2021)));
+    let missing_year = parse_release_name("Dune.mkv");
+    assert_eq!((missing_year.title.as_str(), missing_year.year), ("Dune", None));
+
+    // Non-video and audio-only containers stay parseable; role checks use the container.
+    let cover = parse_release_name("Cover.jpg");
+    assert_eq!(cover.container.as_deref(), Some("JPG"));
+    assert_eq!((cover.title.as_str(), cover.episode), ("Cover", None));
+    let audio = parse_release_name("Album.flac");
+    assert_eq!(audio.container.as_deref(), Some("FLAC"));
+    assert_eq!((audio.title.as_str(), audio.episode), ("Album", None));
 }

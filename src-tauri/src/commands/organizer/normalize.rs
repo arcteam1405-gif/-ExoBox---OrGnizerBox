@@ -4,6 +4,11 @@
 //! `parse_release_name`) so a file name produces the same lookup key as the
 //! scraper database. This module uses only `std` so its tests can run alone.
 
+/// Upper bound for explicit episode numbers. Long-running shows and absolute
+/// anime numbering pass 999, so a 999 cap would drop valid episodes. Bare
+/// unlabelled numbers still use a much smaller bound (see `bare_episode_number`).
+const EPISODE_MAX: i64 = 9999;
+
 const RELEASE_TOKENS: &[&str] = &[
     "480p", "540p", "720p", "1080p", "2160p", "4k", "8k", "fullhd", "webdl", "webrip", "bluray",
     "bdrip", "brrip", "hdrip", "dvdrip", "hdtv", "hdcam", "remux", "hevc", "x264", "x265",
@@ -269,7 +274,7 @@ fn parse_sxxexx(token: &str) -> Option<(i64, i64)> {
     let (season_raw, tail) = rest.split_once('e')?;
     let mut parts = tail.split('e');
     let episode_raw = parts.next()?;
-    if parts.any(|p| !matches!(p.parse::<i64>(), Ok(1..=999))) {return None;}
+    if parts.any(|p| !matches!(p.parse::<i64>(), Ok(1..=EPISODE_MAX))) {return None;}
     if season_raw.is_empty() || episode_raw.is_empty() {
         return None;
     }
@@ -280,7 +285,7 @@ fn parse_sxxexx(token: &str) -> Option<(i64, i64)> {
     }
     let season = season_raw.parse::<i64>().ok()?;
     let episode = episode_raw.parse::<i64>().ok()?;
-    if (0..=99).contains(&season) && (1..=999).contains(&episode) {
+    if (0..=99).contains(&season) && (1..=EPISODE_MAX).contains(&episode) {
         Some((season, episode))
     } else {
         None
@@ -299,7 +304,7 @@ fn parse_nxnn(token: &str) -> Option<(i64, i64)> {
     }
     let season = left.parse::<i64>().ok()?;
     let episode = right.parse::<i64>().ok()?;
-    if (0..=99).contains(&season) && (1..=999).contains(&episode) {
+    if (0..=99).contains(&season) && (1..=EPISODE_MAX).contains(&episode) {
         Some((season, episode))
     } else {
         None
@@ -351,7 +356,7 @@ fn persian_ordinal(token: &str) -> Option<i64> {
         "twenty" | "twentieth" => 20,
         other => other.parse::<i64>().ok()?,
     };
-    (1..=999).contains(&value).then_some(value)
+    (1..=EPISODE_MAX).contains(&value).then_some(value)
 }
 
 fn parse_e_token(token: &str) -> Option<i64> {
@@ -360,7 +365,7 @@ fn parse_e_token(token: &str) -> Option<i64> {
         if let Some(rest) = lower.strip_prefix(prefix) {
             if !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()) {
                 let value = rest.parse::<i64>().ok()?;
-                if (1..=999).contains(&value) {
+                if (1..=EPISODE_MAX).contains(&value) {
                     return Some(value);
                 }
             }
@@ -530,13 +535,13 @@ fn episode_list(stem:&str,words:&[Word], first:i64) -> Vec<i64> {
         let Some((_,tail))=w.lower.strip_prefix('s').and_then(|t|t.split_once('e')) else {continue};
         if tail.split('e').next().and_then(|t|t.parse().ok())!=Some(first){continue;}
         for n in tail.split('e').skip(1).filter_map(|s|s.parse::<i64>().ok()).take(50){
-            if (1..=999).contains(&n) && !list.contains(&n) {list.push(n);}
+            if (1..=EPISODE_MAX).contains(&n) && !list.contains(&n) {list.push(n);}
         }
         if let Some(next)=words.get(i+1) {
             if stem[w.end..next.start].trim()=="-" {
                 let raw=next.lower.strip_prefix('e').unwrap_or(&next.lower);
                 if let Ok(end)=raw.parse::<i64>() {
-                    if end>first && end-first<=50 && end<=999 && list.len()==1 {
+                    if end>first && end-first<=50 && end<=EPISODE_MAX && list.len()==1 {
                         list.extend(first+1..=end);
                     }
                 }
@@ -577,10 +582,11 @@ fn parse_release_name_with(input: &str, strip_any_alpha: bool) -> ParsedRelease 
                 parsed.season_source=Some("special".into());
                 parsed.episode_source=Some("filename".into());
                 marker_start=Some(word.start);
-            } else if index>0 && lower.len()==3 && lower.starts_with('0') &&
+            } else if index>0 && lower.chars().all(|ch| ch.is_ascii_digit()) &&
                 stem[words[index-1].end..word.start].trim()=="-" &&
                 next.is_some_and(|t|is_release_token(t)) && !matches!(prev,Some("part"|"chapter"|"disc"|"cd")) &&
-                matches!(lower.parse::<i64>(),Ok(1..=99)) {
+                matches!(lower.parse::<i64>(), Ok(value)
+                    if (1..=EPISODE_MAX).contains(&value) && !(1888..=2035).contains(&value)) {
                 parsed.episode=lower.parse().ok();
                 parsed.episode_source=Some("absolute".into());
                 marker_start=Some(word.start);
@@ -645,7 +651,7 @@ fn parse_release_name_with(input: &str, strip_any_alpha: bool) -> ParsedRelease 
                     if let Some(next) = words.get(index + offset) {
                         if next.lower == "قسمت" {
                             if let Some(episode) = next_value(offset + 1) {
-                                if (1..=999).contains(&episode) {
+                                if (1..=EPISODE_MAX).contains(&episode) {
                                     parsed.episode = Some(episode);
                                     parsed.episode_source = Some("filename".to_string());
                                 }
@@ -661,7 +667,7 @@ fn parse_release_name_with(input: &str, strip_any_alpha: bool) -> ParsedRelease 
                 }
             } else if lower == "قسمت" {
                 if let Some(episode) = next_value(1) {
-                    if (1..=999).contains(&episode) {
+                    if (1..=EPISODE_MAX).contains(&episode) {
                         parsed.episode = Some(episode);
                         parsed.episode_source = Some("filename".to_string());
                         marker_start = Some(word.start);
@@ -669,7 +675,7 @@ fn parse_release_name_with(input: &str, strip_any_alpha: bool) -> ParsedRelease 
                 }
             } else if lower == "e" || lower == "ep" || lower == "episode" {
                 if let Some(episode) = next_value(1) {
-                    if (1..=999).contains(&episode) {
+                    if (1..=EPISODE_MAX).contains(&episode) {
                         parsed.episode = Some(episode);
                         parsed.episode_source = Some("filename".to_string());
                         marker_start = Some(word.start);

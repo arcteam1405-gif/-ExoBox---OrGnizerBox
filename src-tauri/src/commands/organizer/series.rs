@@ -605,11 +605,21 @@ pub fn organizer_series_block_reason(
             if role.is_empty() { "نامشخص" } else { role }
         ));
     }
-    if episode_number.is_none() {
-        return Some(
-            "شماره قسمت مشخص نیست؛ انتقال خودکار سریال بدون شماره قسمت انجام نمی‌شود."
-                .to_string(),
-        );
+    match episode_number {
+        None => {
+            return Some(
+                "شماره قسمت مشخص نیست؛ انتقال خودکار سریال بدون شماره قسمت انجام نمی‌شود."
+                    .to_string(),
+            );
+        }
+        // Only negative numbers are invalid. Long-running shows and absolute
+        // anime numbering can pass 999, so no small upper limit applies here.
+        Some(episode) if episode < 0 => {
+            return Some(format!(
+                "شماره قسمت نامعتبر است ({episode})؛ انتقال خودکار متوقف شد."
+            ));
+        }
+        Some(_) => {}
     }
     if let Some(season) = season_number {
         if !(0..=99).contains(&season) {
@@ -837,9 +847,15 @@ mod tests {
         // Missing series identity.
         assert!(organizer_series_block_reason(true, true, Some("episode"), None, Some(1), Some(1)).is_some());
         assert!(organizer_series_block_reason(true, true, Some("episode"), Some("  "), Some(1), Some(1)).is_some());
-        // S00 is the specials season. Negative seasons remain invalid.
+        // S00 is the specials season. Negative and out-of-range seasons remain invalid.
         assert!(organizer_series_block_reason(true, true, Some("episode"), Some("t-dark"), Some(0), Some(1)).is_none());
         assert!(organizer_series_block_reason(true, true, Some("episode"), Some("t-dark"), Some(-1), Some(1)).is_some());
+        assert!(organizer_series_block_reason(true, true, Some("episode"), Some("t-dark"), Some(100), Some(1)).is_some());
+        // Episode numbers above 999 stay valid for long-running shows and anime.
+        assert!(organizer_series_block_reason(true, true, Some("episode"), Some("t-one-piece"), Some(1), Some(1001)).is_none());
+        assert!(organizer_series_block_reason(true, true, Some("episode"), Some("t-dark"), Some(1), Some(0)).is_none());
+        let negative_episode = organizer_series_block_reason(true, true, Some("episode"), Some("t-dark"), Some(1), Some(-2));
+        assert!(negative_episode.as_deref().is_some_and(|message| message.contains("نامعتبر")));
         // Legacy non-organizer series items and movies are untouched by this gate.
         assert_eq!(
             organizer_series_block_reason(false, true, None, None, None, None),

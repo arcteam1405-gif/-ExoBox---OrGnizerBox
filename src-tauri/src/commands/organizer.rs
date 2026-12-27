@@ -3215,6 +3215,226 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    async fn handoff_series_catalog() -> (PathBuf, SqlitePool) {
+        let (dir, pool) = test_pool().await;
+        sqlx::raw_sql(
+            r#"
+            INSERT INTO titles (id, type, title_fa, title_en, title_en_norm, aka, year, countries, latest_season, latest_episode) VALUES
+                ('t-bb', 'series', 'بریکینگ بد', 'Breaking Bad', 'breaking bad', '[]', 2008, '["US"]', 2, 2);
+            INSERT INTO links (id, title_id, season, episode, quality, filename_norm) VALUES
+                ('lb1', 't-bb', 1, 1, 720, 'breaking.bad.s01e01'),
+                ('lb2', 't-bb', 1, 2, 1080, 'breaking.bad.s01e02'),
+                ('lb3', 't-bb', 2, 1, 1080, 'breaking.bad.s02e01');
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        (dir, pool)
+    }
+
+    fn handoff_item_id(path: &str) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        path.to_lowercase().hash(&mut hasher);
+        format!("org-handoff-{:016x}", hasher.finish())
+    }
+
+    fn handoff_batch(roots: &[String]) -> (OrganizerScanResult, Vec<OrganizerBatchFile>) {
+        let scan = scan_sources_blocking(roots, &[]);
+        let files = scan
+            .files
+            .iter()
+            .map(|file| OrganizerBatchFile {
+                path: file.path.clone(),
+                file_name: file.file_name.clone(),
+                root: file.root.clone(),
+                relative_path: file.relative_path.clone(),
+            })
+            .collect();
+        (scan, files)
+    }
+
+    async fn handoff_identify_and_store(
+        pool: &SqlitePool,
+        db_path: &Path,
+        catalog_dir: &Path,
+        files: &[OrganizerBatchFile],
+    ) -> Vec<String> {
+        use crate::models::{MediaFileMeta, MediaItem, MediaType, SeasonInfo};
+        let batch = identify_batch_at(db_path, catalog_dir, files).await;
+        assert!(batch.catalog_available, "{}", batch.message);
+        assert_eq!(batch.items.len(), files.len());
+        let mut ids = Vec::new();
+        for row in batch.items {
+            let result = row.result.expect("identify result");
+            assert_eq!(result.state, "matched", "{} -> {}", row.path, result.reason);
+            let title = result.title.clone().expect("identified title");
+            assert_eq!(title.id, "t-bb", "{}", row.path);
+            assert_eq!(result.media_role, "episode", "{}", row.path);
+            let id = handoff_item_id(&row.path);
+            let season = result.parsed_season.expect("season from folder or file");
+            let episode = result.parsed_episode.expect("episode number");
+            let item = MediaItem {
+                id: id.clone(),
+                media_type: MediaType::Series,
+                title: if title.title_fa.trim().is_empty() {
+                    title.title_en.clone()
+                } else {
+                    title.title_fa.clone()
+                },
+                original_title: Some(title.title_en.clone()),
+                year: title.year,
+                countries: title.countries.clone(),
+                source_path: Some(row.path.clone()),
+                media_files: Some(MediaFileMeta {
+                    primary_file_name: Some(row.file_name.clone()),
+                    total_size_bytes: Some(1),
+                    source_path_hint: Some(row.path.clone()),
+                    ..Default::default()
+                }),
+                organization_status: Some("ready".to_string()),
+                series_id: Some(title.id.clone()),
+                season_number: Some(season),
+                episode_number: Some(episode),
+                media_role: Some(result.media_role.clone()),
+                seasons: vec![SeasonInfo {
+                    season_number: season as u32,
+                    episode_count: 1,
+                    folder_name: None,
+                    episode_files: Some(vec![row.file_name.clone()]),
+                    folder_path: None,
+                }],
+                created_at: 1,
+                ..Default::default()
+            };
+            let stored = crate::commands::media::upsert_item(pool, &item).await.unwrap();
+            assert_eq!(stored, id, "record must keep its own identity");
+            ids.push(stored);
+        }
+        ids
+    }
+
+    #[tokio::test]
+    async fn handoff_two_drive_series_grouping_is_stable_across_rescans() {
+        let (catalog_dir, catalog) = handoff_series_catalog().await;
+        let db_path = catalog_dir.join("catalog.sqlite3");
+        catalog.close().await;
+
+        let base = std::env::temp_dir().join(format!("exo-handoff-{}", uuid::Uuid::new_v4()));
+        let drive_a = base.join("DriveA");
+        let drive_b = base.join("DriveB");
+        let app_dir = base.join("app");
+        let files: &[(&Path, &str)] = &[
+            (&drive_a, "Breaking Bad/Season 01/Breaking.Bad.S01E01.720p.mkv"),
+            (&drive_a, "Breaking Bad/Season 01/Breaking.Bad.S01E02.1080p.mkv"),
+            (&drive_b, "Breaking_Bad/S01/Breaking.Bad.1x02.720p.mkv"),
+            (&drive_b, "Breaking_Bad/S02/E01.mkv"),
+            (&drive_b, "Breaking_Bad/S02/E01.fa.srt"),
+        ];
+        for (root, relative) in files {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+        }
+        let roots = vec![
+            drive_a.to_string_lossy().to_string(),
+            drive_b.to_string_lossy().to_string(),
+        ];
+
+        // First scan: four videos, one subtitle associated with E01 only.
+        let (scan, batch) = handoff_batch(&roots);
+        assert!(scan.errors.is_empty(), "{:?}", scan.errors);
+        assert_eq!(batch.len(), 4);
+        assert!(batch.iter().all(|file| file.file_name != "E01.fa.srt"));
+        let subtitle_owner = scan
+            .files
+            .iter()
+            .find(|file| file.file_name == "E01.mkv")
+            .expect("E01 video");
+        assert_eq!(subtitle_owner.subtitles, vec!["E01.fa.srt".to_string()]);
+
+        let pool = crate::db::init(&app_dir).await.unwrap();
+        let first_ids = handoff_identify_and_store(&pool, &db_path, &catalog_dir, &batch).await;
+        assert_eq!(first_ids.len(), 4);
+
+        // Ten rescans, alternating input order, must keep the same identities.
+        for pass in 0..10 {
+            let (scan, mut files) = handoff_batch(&roots);
+            assert!(scan.errors.is_empty());
+            if pass % 2 == 1 {
+                files.reverse();
+            }
+            let ids = handoff_identify_and_store(&pool, &db_path, &catalog_dir, &files).await;
+            let mut before = first_ids.clone();
+            let mut after = ids;
+            before.sort();
+            after.sort();
+            assert_eq!(before, after, "pass {pass}");
+        }
+
+        let library = crate::commands::media::fetch_library(&pool).await.unwrap();
+        assert_eq!(library.len(), 4, "four physical variants, no duplicate rows");
+        assert!(library.iter().all(|item| item.series_id.as_deref() == Some("t-bb")));
+        let mut logical: Vec<(i64, i64)> = library
+            .iter()
+            .map(|item| (item.season_number.unwrap(), item.episode_number.unwrap()))
+            .collect();
+        logical.sort();
+        assert_eq!(logical, vec![(1, 1), (1, 2), (1, 2), (2, 1)], "one series, two seasons, three logical episodes");
+        let mut variants: Vec<&str> = library
+            .iter()
+            .filter(|item| item.season_number == Some(1) && item.episode_number == Some(2))
+            .filter_map(|item| item.source_path.as_deref())
+            .collect();
+        variants.sort();
+        variants.dedup();
+        assert_eq!(variants.len(), 2, "two distinct S01E02 files");
+        pool.close().await;
+
+        // Reopen the database: stored identities and episode data survive.
+        let reopened = crate::db::init(&app_dir).await.unwrap();
+        let reloaded = crate::commands::media::fetch_library(&reopened).await.unwrap();
+        let mut reloaded_ids: Vec<String> = reloaded.iter().map(|item| item.id.clone()).collect();
+        let mut expected_ids = first_ids.clone();
+        reloaded_ids.sort();
+        expected_ids.sort();
+        assert_eq!(reloaded_ids, expected_ids);
+        let s2 = reloaded
+            .iter()
+            .find(|item| item.season_number == Some(2))
+            .unwrap();
+        assert_eq!(s2.episode_number, Some(1));
+        assert_eq!(s2.media_role.as_deref(), Some("episode"));
+        assert_eq!(s2.series_id.as_deref(), Some("t-bb"));
+
+        // DriveB becomes unavailable: only DriveA is scanned, stored rows stay.
+        let offline = base.join("DriveB_offline");
+        std::fs::rename(&drive_b, &offline).unwrap();
+        let (partial, partial_files) = handoff_batch(&roots);
+        assert_eq!(partial_files.len(), 2);
+        assert_eq!(partial.files.len(), 2);
+        assert!(!partial.errors.is_empty(), "missing root must be reported");
+        let after_unplug = crate::commands::media::fetch_library(&reopened).await.unwrap();
+        assert_eq!(after_unplug.len(), 4, "a missing drive is never a false deletion");
+
+        // DriveB reconnects: the same four identities come back.
+        std::fs::rename(&offline, &drive_b).unwrap();
+        let (reconnected, batch) = handoff_batch(&roots);
+        assert!(reconnected.errors.is_empty());
+        assert_eq!(batch.len(), 4);
+        let ids_again = handoff_identify_and_store(&reopened, &db_path, &catalog_dir, &batch).await;
+        let mut sorted_again = ids_again;
+        sorted_again.sort();
+        expected_ids.sort();
+        assert_eq!(sorted_again, expected_ids);
+        let library = crate::commands::media::fetch_library(&reopened).await.unwrap();
+        assert_eq!(library.len(), 4);
+        reopened.close().await;
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&catalog_dir);
+    }
+
     async fn series_catalog() -> (PathBuf, SqlitePool) {
         let (dir, pool) = test_pool().await;
         sqlx::raw_sql(
@@ -4308,6 +4528,16 @@ mod tests {
         assert_eq!(
             crate::commands::drives::build_relative_path(&season_two, template),
             "سریال/Germany/Dark (2017)/Season 02"
+        );
+        let specials = make(MediaType::Series, "تاریک", Some("Dark"), Some(2017), &["Germany"], Some(0));
+        assert_eq!(
+            crate::commands::drives::build_relative_path(&specials, template),
+            "سریال/Germany/Dark (2017)/Season 00"
+        );
+        let negative_season = make(MediaType::Series, "تاریک", Some("Dark"), Some(2017), &["Germany"], Some(-1));
+        assert_eq!(
+            crate::commands::drives::build_relative_path(&negative_season, template),
+            "سریال/Germany/Dark (2017)"
         );
         let unknown_season = make(MediaType::Series, "تاریک", Some("Dark"), Some(2017), &["Germany"], None);
         let unknown_path = crate::commands::drives::build_relative_path(&unknown_season, template);
