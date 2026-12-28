@@ -4,7 +4,7 @@
 بتواند بدون دسترسی به گفت‌وگوهای قبلی، پروژه را بفهمد، آزمایش کند و کار را ادامه دهد.
 
 - تاریخ گردآوری اولیه: ۲۰۲۶-۱۲-۲۰؛ بازبینی نقشه: ۲۰۲۶-۱۲-۲۸ (نسخهٔ 1.2.1)
-- مخزن Git: `https://github.com/arcteam1405-gif/-ExoBox---OrGnizerBox`؛ شاخهٔ مرجع فعلی: `integration` (`823e351`)
+- مخزن Git: `https://github.com/arcteam1405-gif/-ExoBox---OrGnizerBox`؛ شاخهٔ مرجع فعلی: `integration` (`91825b3`)
 - شاخهٔ انتشار: `feature/storage-completion` (هر push روی آن prerelease منتشر می‌کند)
 - وضعیت فعلی: app DB schema 6، catalog scraper schema 5. بعضی اسناد این پوشه به نسخه‌های قبلی (مثلاً 1.1.7 یا schema 5) اشاره دارند؛ برای وضعیت فعلی به `AI/HANDOFF/` و `roadmap/` مراجعه کنید.
 - خط پایه شواهد: کد فعلی، گزارش‌های `docs/qa/EXOBOX_PHASE_01_REPORT.md` تا `EXOBOX_PHASE_03_REPORT.md`،
@@ -15,7 +15,8 @@
 - قوانین عامل و جدول «کجا برای چه کاری»: [AGENTS.md](../AGENTS.md)
 - پروتکل چندعاملی و handoff: [SKILL.md](../SKILL.md)
 - جدول مسیر کارها: [ROADMAP.md](../ROADMAP.md)
-- handoffهای Organizer: [AI/HANDOFF/ORGANIZER.md](../AI/HANDOFF/ORGANIZER.md) و [AI/HANDOFF/OFFLINE_ENRICHMENT.md](../AI/HANDOFF/OFFLINE_ENRICHMENT.md)
+- شروع سریع 1.2.1: [AI/START_HERE.md](../AI/START_HERE.md)
+- handoffهای Organizer: [AI/HANDOFF/ORGANIZER.md](../AI/HANDOFF/ORGANIZER.md)، [AI/HANDOFF/OFFLINE_ENRICHMENT.md](../AI/HANDOFF/OFFLINE_ENRICHMENT.md) و [AI/HANDOFF/CATALOG_RECOVERY.md](../AI/HANDOFF/CATALOG_RECOVERY.md)
 - نقشهٔ مالکیت داده‌ها: [AI/DATA_MAP.md](../AI/DATA_MAP.md)
 - فهرست کل مستندات و بایگانی: [MASTER_INDEX.md](../MASTER_INDEX.md)
 - بایگانی گزارش‌های قدیمی: [docs/archive/README.md](archive/README.md)

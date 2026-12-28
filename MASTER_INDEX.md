@@ -1,6 +1,6 @@
 # MASTER_INDEX — نقشهٔ مستندات EXOBOX
 
-آخرین به‌روزرسانی: 2026-12-28 (نسخهٔ 1.2.1؛ app DB schema 6؛ catalog schema 5)
+آخرین به‌روزرسانی: 2026-12-28 (نسخهٔ 1.2.1؛ app DB schema 6؛ catalog schema 5؛ `integration` = `91825b3`)
 
 این فایل فقط نقشه است. وضعیت فعلی را از `AI/HANDOFF/`، جدیدترین فایل `roadmap/` و Issueهای GitHub بخوانید. گزارش‌های قدیمی به `docs/archive/` منتقل شده‌اند و مرجع وضعیت فعلی نیستند.
 
@@ -12,7 +12,8 @@
 | پروتکل چندعاملی، claim کردن کار و قالب handoff | `SKILL.md` |
 | جدول مسیر کارهای جاری | `ROADMAP.md` |
 | handoffهای جاری هر نشست | `roadmap/` |
-| handoffهای پایدار Organizer و محدودیت‌ها | `AI/HANDOFF/ORGANIZER.md`، `AI/HANDOFF/OFFLINE_ENRICHMENT.md` |
+| شروع سریع 1.2.1 | `AI/START_HERE.md` |
+| handoffهای پایدار Organizer و محدودیت‌ها | `AI/HANDOFF/ORGANIZER.md`، `AI/HANDOFF/OFFLINE_ENRICHMENT.md`، `AI/HANDOFF/CATALOG_RECOVERY.md` |
 | مالکیت داده‌ها، مسیر DB و کاتالوگ | `AI/DATA_MAP.md` |
 | نقشهٔ مستندات دائمی | `docs/README.md` |
 | باگ‌ها و کارهای باز | GitHub Issues (برچسب‌های `p0`, `p1`, `p2`, `security`, `ci`, `data`, `organizer`, `verification`) |
