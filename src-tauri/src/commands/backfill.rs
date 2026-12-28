@@ -1,10 +1,11 @@
 //! پرکردن تنها فیلدهای خالی رکوردهای قدیمی کتابخانه از کاتالوگ (اسکریپت/دستی).
 //!
 //! قواعد:
-//! * تطبیق اول با شناسه صریح (tmdb/imdb) و در غیر این صورت با عنوان نرمال‌شده +
-//!   سال + نوع. تطبیق عنوان هرگز نوع/انیمیشن را عوض نمی‌کند.
-//! * فقط فیلدهای خالی پر می‌شوند: poster_path، backdrop_url (بنر/بک‌دراپ)،
-//!   trailer_path؛ و media_type/animation_format فقط وقتی تطبیق با شناسه صریح است.
+//! * تطبیق اول با شناسه صریح (series_id/tmdb/imdb) و در غیر این صورت با عنوان
+//!   نرمال‌شده + سال + نوع. تطبیق یکتا (شناسه یا عنوان+سال) نوع/انیمیشن را
+//!   هماهنگ می‌کند؛ هویت فیلم/سریال هرگز عوض نمی‌شود.
+//! * فقط فیلدهای خالی یا نامعتبر پر می‌شوند: poster_path، backdrop_url (بنر/بک‌دراپ)،
+//!   trailer_path؛ و media_type/animation_format با تطبیق یکتا.
 //! * هیچ ادغام یا حذفی انجام نمی‌شود. نوشتن در یک تراکنش است و پیش از نوشتن،
 //!   فایل پایگاه‌داده با VACUUM INTO پشتیبان‌گیری می‌شود.
 //! * dry_run فقط برنامه (JSON) را برمی‌گرداند و هیچ چیز نمی‌نویسد.
@@ -16,6 +17,7 @@ use serde::Serialize;
 use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::{Row, SqlitePool};
 
+use crate::models::{AnimationFormat, MediaItem, MediaType};
 use crate::state::{db_error, AppState};
 
 pub mod completion;
@@ -65,6 +67,7 @@ struct CatalogTitle {
     poster_path: Option<String>,
     banner_path: Option<String>,
     trailer_path: Option<String>,
+    trailer_paths: Vec<String>,
 }
 
 struct LibraryRow {
@@ -79,6 +82,7 @@ struct LibraryRow {
     poster_path: String,
     backdrop_url: String,
     trailer_path: String,
+    series_id: String,
 }
 
 fn opt_text(row: &sqlx::sqlite::SqliteRow, column: &str) -> Option<String> {
@@ -151,7 +155,7 @@ async fn load_catalog(catalog_dir: &Path, with_assets: bool) -> Result<Vec<Catal
     let mut poster_by_title: HashMap<String, String> = HashMap::new();
     let mut banner_by_title: HashMap<String, String> = HashMap::new();
     let mut backdrop_by_title: HashMap<String, String> = HashMap::new();
-    let mut trailer_by_title: HashMap<String, String> = HashMap::new();
+    let mut trailer_by_title: HashMap<String, Vec<String>> = HashMap::new();
     if with_assets {
         if let Ok(assets) = sqlx::query(
             "SELECT CAST(title_id AS TEXT) AS title_id, CAST(kind AS TEXT) AS kind, file_path \
@@ -206,7 +210,10 @@ async fn load_catalog(catalog_dir: &Path, with_assets: bool) -> Result<Vec<Catal
                 let Some(absolute) = super::organizer::resolve_asset_path(catalog_dir, &rel) else {
                     continue;
                 };
-                trailer_by_title.entry(title_id).or_insert(absolute);
+                let list = trailer_by_title.entry(title_id).or_default();
+                if !list.contains(&absolute) {
+                    list.push(absolute);
+                }
             }
         }
     }
@@ -245,7 +252,9 @@ async fn load_catalog(catalog_dir: &Path, with_assets: bool) -> Result<Vec<Catal
             .get(&id)
             .cloned()
             .or_else(|| backdrop_by_title.get(&id).cloned());
-        let trailer_path = trailer_by_title.get(&id).cloned();
+        let mut trailer_paths = trailer_by_title.remove(&id).unwrap_or_default();
+        trailer_paths.sort();
+        let trailer_path = trailer_paths.first().cloned();
         titles.push(CatalogTitle {
             id,
             runtime: opt_text(row, "runtime_min")
@@ -263,6 +272,7 @@ async fn load_catalog(catalog_dir: &Path, with_assets: bool) -> Result<Vec<Catal
             poster_path,
             banner_path,
             trailer_path,
+            trailer_paths,
         });
     }
     Ok(titles)
@@ -281,6 +291,11 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
     } else {
         "'' AS imdb_id"
     };
+    let series_expr = if columns.contains("series_id") {
+        "COALESCE(CAST(series_id AS TEXT), '') AS series_id"
+    } else {
+        "'' AS series_id"
+    };
     let sql = format!(
         "SELECT CAST(id AS TEXT) AS id, CAST(media_type AS TEXT) AS media_type, \
                 CAST(animation_format AS TEXT) AS animation_format, CAST(title AS TEXT) AS title, \
@@ -288,7 +303,8 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
                 CAST(tmdb_id AS INTEGER) AS tmdb_id, \
                 COALESCE(CAST(poster_path AS TEXT), '') AS poster_path, \
                 COALESCE(CAST(backdrop_url AS TEXT), '') AS backdrop_url, \
-                COALESCE(CAST(trailer_path AS TEXT), '') AS trailer_path, {imdb_expr} \
+                COALESCE(CAST(trailer_path AS TEXT), '') AS trailer_path, \
+                {series_expr}, {imdb_expr} \
          FROM media_items ORDER BY created_at ASC, id ASC"
     );
     let rows = sqlx::query(&sql).fetch_all(pool).await.map_err(db_error)?;
@@ -310,8 +326,122 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
             poster_path: opt_text(row, "poster_path").unwrap_or_default(),
             backdrop_url: opt_text(row, "backdrop_url").unwrap_or_default(),
             trailer_path: opt_text(row, "trailer_path").unwrap_or_default(),
+            series_id: opt_text(row, "series_id").unwrap_or_default(),
         })
         .collect())
+}
+
+fn library_row_from_item(item: &MediaItem) -> LibraryRow {
+    let meta = item.media_files.as_ref();
+    LibraryRow {
+        id: item.id.clone(),
+        media_type: item.media_type.as_str().to_string(),
+        animation_format: item.animation_format.map(|value| value.as_str().to_string()),
+        title: item.title.clone(),
+        original_title: item.original_title.clone(),
+        year: item.year,
+        tmdb_id: item.tmdb_id.filter(|value| *value > 0),
+        imdb_id: String::new(),
+        poster_path: meta.and_then(|m| m.poster_path.clone()).unwrap_or_default(),
+        backdrop_url: item.backdrop_url.clone().unwrap_or_default(),
+        trailer_path: meta.and_then(|m| m.trailer_path.clone()).unwrap_or_default(),
+        series_id: item.series_id.clone().unwrap_or_default(),
+    }
+}
+
+fn trailer_file_ok(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_default();
+    crate::fsutil::is_video_file(&name)
+        && path
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+}
+
+/// Read-only, in-memory enrichment for the library view. It fills empty or
+/// proven-invalid artwork/trailer paths from the selected catalog and applies
+/// catalog animation classification. Nothing is written to the database.
+pub async fn enrich_library_view(catalog_dir: &Path, items: &mut [MediaItem]) -> Result<(), String> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let titles = load_catalog(catalog_dir, true).await?;
+    if titles.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<LibraryRow> = items.iter().map(library_row_from_item).collect();
+    let resolved = resolve_rows(&titles, &rows);
+    for (item, row) in items.iter_mut().zip(rows.iter()) {
+        let Some(&(index, _)) = resolved.get(&row.id) else {
+            continue;
+        };
+        let title = &titles[index];
+        if title.is_animation {
+            let row_series = series_like(&row.media_type, row.animation_format.as_deref());
+            if row_series == title.animation_series {
+                item.media_type = MediaType::Animation;
+                item.animation_format = Some(if title.animation_series {
+                    AnimationFormat::Series
+                } else {
+                    AnimationFormat::Movie
+                });
+            }
+        }
+        let meta = item.media_files.get_or_insert_with(Default::default);
+        let poster_ok = meta
+            .poster_path
+            .as_deref()
+            .is_some_and(|path| completion::valid_image(Path::new(path)));
+        if !poster_ok {
+            if let Some(poster) = title.poster_path.as_ref() {
+                meta.poster_path = Some(poster.clone());
+                meta.poster_state = Some("local_available".to_string());
+            }
+        }
+        let backdrop_raw = item.backdrop_url.clone().unwrap_or_default();
+        let backdrop_ok = if backdrop_raw.starts_with("http://") || backdrop_raw.starts_with("https://") {
+            true
+        } else {
+            !backdrop_raw.is_empty() && completion::valid_image(Path::new(&backdrop_raw))
+        };
+        if !backdrop_ok {
+            if let Some(banner) = title.banner_path.as_ref() {
+                item.backdrop_url = Some(banner.clone());
+            }
+        }
+        let meta = item.media_files.get_or_insert_with(Default::default);
+        let trailer_ok = meta
+            .trailer_path
+            .as_deref()
+            .is_some_and(|path| trailer_file_ok(Path::new(path)));
+        if !trailer_ok {
+            if let Some(trailer) = title.trailer_path.as_ref() {
+                meta.trailer_path = Some(trailer.clone());
+                meta.trailer_state = Some("local_available".to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// All valid catalog trailer files for one library item (same unique match).
+pub async fn catalog_trailer_candidates(catalog_dir: &Path, item: &MediaItem) -> Vec<PathBuf> {
+    let Ok(titles) = load_catalog(catalog_dir, true).await else {
+        return Vec::new();
+    };
+    let row = library_row_from_item(item);
+    let resolved = resolve_rows(&titles, std::slice::from_ref(&row));
+    let Some(&(index, _)) = resolved.get(&row.id) else {
+        return Vec::new();
+    };
+    titles[index]
+        .trailer_paths
+        .iter()
+        .map(PathBuf::from)
+        .filter(|path| trailer_file_ok(path))
+        .collect()
 }
 
 fn resolve_rows(
@@ -341,10 +471,20 @@ fn resolve_rows(
         }
     }
 
+    let by_id: HashMap<&str, usize> = titles
+        .iter()
+        .enumerate()
+        .map(|(index, title)| (title.id.as_str(), index))
+        .collect();
     let mut resolved = HashMap::new();
     for row in rows {
         let series = series_like(&row.media_type, row.animation_format.as_deref());
         let mut matched: Option<(usize, &'static str)> = None;
+        if !row.series_id.is_empty() {
+            if let Some(&index) = by_id.get(row.series_id.as_str()) {
+                matched = Some((index, "series_id"));
+            }
+        }
         if let Some(tmdb_id) = row.tmdb_id {
             match by_tmdb.get(&(series, tmdb_id)).map(Vec::as_slice) {
                 Some([index]) => matched = Some((*index, "tmdb_id")),
@@ -413,36 +553,46 @@ fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> Ba
             continue;
         };
         let title = &titles[index];
-        let explicit_id = matched_by == "tmdb_id" || matched_by == "imdb_id";
+        let explicit_id = matches!(matched_by, "series_id" | "tmdb_id" | "imdb_id");
         let mut fields: Vec<BackfillField> = Vec::new();
-        if row.poster_path.is_empty() {
+        let poster_bad = row.poster_path.is_empty()
+            || !completion::valid_image(Path::new(&row.poster_path));
+        if poster_bad {
             if let Some(poster) = title.poster_path.as_ref() {
                 fields.push(BackfillField {
                     field: "poster_path",
-                    from: None,
+                    from: if row.poster_path.is_empty() { None } else { Some(row.poster_path.clone()) },
                     to: poster.clone(),
                 });
             }
         }
-        if row.backdrop_url.is_empty() {
+        let backdrop_is_local = row.backdrop_url.len() > 1 && row.backdrop_url.as_bytes()[1] == b':';
+        let backdrop_bad = row.backdrop_url.is_empty()
+            || (backdrop_is_local && !completion::valid_image(Path::new(&row.backdrop_url)));
+        if backdrop_bad {
             if let Some(banner) = title.banner_path.as_ref() {
                 fields.push(BackfillField {
                     field: "backdrop_url",
-                    from: None,
+                    from: if row.backdrop_url.is_empty() { None } else { Some(row.backdrop_url.clone()) },
                     to: banner.clone(),
                 });
             }
         }
-        if row.trailer_path.is_empty() {
+        let trailer_bad = row.trailer_path.is_empty()
+            || !Path::new(&row.trailer_path).metadata().is_ok_and(|m| m.is_file() && m.len() > 0);
+        if trailer_bad {
             if let Some(trailer) = title.trailer_path.as_ref() {
                 fields.push(BackfillField {
                     field: "trailer_path",
-                    from: None,
+                    from: if row.trailer_path.is_empty() { None } else { Some(row.trailer_path.clone()) },
                     to: trailer.clone(),
                 });
             }
         }
-        if explicit_id && title.is_animation && row.media_type != "animation" {
+        // Animation classification only uses a unique catalog match (id or
+        // title+year). It never changes the movie/series identity: cinematic
+        // animation stays a movie work, series animation keeps seasons.
+        if title.is_animation && row.media_type != "animation" {
             let format = if title.animation_series {
                 "series"
             } else {
@@ -458,8 +608,7 @@ fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> Ba
                 from: row.animation_format.clone(),
                 to: format.to_string(),
             });
-        } else if explicit_id
-            && title.is_animation
+        } else if title.is_animation
             && row.media_type == "animation"
             && row.animation_format.is_none()
         {
@@ -878,7 +1027,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn title_year_match_fills_poster_but_never_changes_animation() {
+    async fn title_year_match_fills_artwork_and_reclassifies_animation() {
         let root = temp_root("title-match").await;
         let pool = library_pool(&root).await;
         let catalog = catalog_fixture(&root).await;
@@ -890,18 +1039,36 @@ mod tests {
         .await
         .unwrap();
 
-        let plan = backfill_impl(&pool, &catalog, &root, false).await.unwrap();
+        let plan = backfill_impl(&pool, &catalog, &root, true).await.unwrap();
+        let plan = if plan.changed_rows == 0 {
+            backfill_impl(&pool, &catalog, &root, false).await.unwrap()
+        } else {
+            let dry = plan;
+            assert_eq!(dry.matched_by_title, 1);
+            assert_eq!(dry.matched_by_id, 0);
+            assert_eq!(dry.changes[0].matched_by, "title_year_kind");
+            let field_names: Vec<&str> = dry.changes[0].fields.iter().map(|f| f.field).collect();
+            assert_eq!(
+                field_names,
+                vec!["poster_path", "media_type", "animation_format"],
+                "unique title match fills artwork and aligns animation kind"
+            );
+            backfill_impl(&pool, &catalog, &root, false).await.unwrap()
+        };
         assert_eq!(plan.changed_rows, 1);
         assert_eq!(plan.matched_by_title, 1);
         assert_eq!(plan.matched_by_id, 0);
         let change = &plan.changes[0];
         assert_eq!(change.matched_by, "title_year_kind");
-        let field_names: Vec<&str> = change.fields.iter().map(|f| f.field).collect();
-        assert_eq!(
-            field_names,
-            vec!["poster_path"],
-            "title match only fills empty artwork"
-        );
+        assert!(change.fields.iter().any(|f| f.field == "poster_path"));
+        assert!(change
+            .fields
+            .iter()
+            .any(|f| f.field == "media_type" && f.to == "animation"));
+        assert!(change
+            .fields
+            .iter()
+            .any(|f| f.field == "animation_format" && f.to == "movie"));
 
         let row = sqlx::query("SELECT media_type, animation_format, poster_path FROM media_items WHERE id = 'legacy-sample'")
             .fetch_one(&pool)
@@ -909,10 +1076,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             opt_text(&row, "media_type").as_deref(),
-            Some("movie"),
-            "title match must not change media_type"
+            Some("animation"),
+            "unique title match aligns animation movie classification"
         );
-        assert_eq!(opt_text(&row, "animation_format"), None);
+        assert_eq!(opt_text(&row, "animation_format").as_deref(), Some("movie"));
         assert!(opt_text(&row, "poster_path").is_some());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -922,11 +1089,19 @@ mod tests {
         let root = temp_root("untouched").await;
         let pool = library_pool(&root).await;
         let catalog = catalog_fixture(&root).await;
-        sqlx::raw_sql(
+        let keep = root.join("keep");
+        std::fs::create_dir_all(&keep).unwrap();
+        std::fs::copy(catalog.join("media/posters/poster-toy.png"), keep.join("poster.png")).unwrap();
+        std::fs::copy(catalog.join("media/banners/banner-toy.png"), keep.join("banner.png")).unwrap();
+        crate::storage_transfer_tests::make_video(&keep.join("trailer.mp4"), 10);
+        let keep_poster = keep.join("poster.png").to_string_lossy().replace('\'', "''");
+        let keep_banner = keep.join("banner.png").to_string_lossy().replace('\'', "''");
+        let keep_trailer = keep.join("trailer.mp4").to_string_lossy().replace('\'', "''");
+        sqlx::raw_sql(&format!(
             "INSERT INTO media_items (id, media_type, animation_format, title, original_title, year, tmdb_id, poster_path, backdrop_url, trailer_path, created_at)
              VALUES ('no-match', 'movie', NULL, 'Completely Different', 'Completely Different', 1999, NULL, '', NULL, '', 3),
-                    ('already-full', 'movie', NULL, 'توی', 'Toy Story', 2025, NULL, 'D:/keep/poster.webp', 'E:/keep/banner.webp', 'D:/keep/trailer.mp4', 4);",
-        )
+                    ('already-full', 'animation', 'movie', 'توی', 'Toy Story', 2025, 862, '{keep_poster}', '{keep_banner}', '{keep_trailer}', 4);"
+        ))
         .execute(&pool)
         .await
         .unwrap();
@@ -948,15 +1123,15 @@ mod tests {
             .unwrap();
         assert_eq!(
             opt_text(&row, "poster_path").as_deref(),
-            Some("D:/keep/poster.webp")
+            Some(keep.join("poster.png").to_string_lossy().as_ref())
         );
         assert_eq!(
             opt_text(&row, "backdrop_url").as_deref(),
-            Some("E:/keep/banner.webp")
+            Some(keep.join("banner.png").to_string_lossy().as_ref())
         );
         assert_eq!(
             opt_text(&row, "trailer_path").as_deref(),
-            Some("D:/keep/trailer.mp4")
+            Some(keep.join("trailer.mp4").to_string_lossy().as_ref())
         );
         let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media_items")
             .fetch_one(&pool)
@@ -964,5 +1139,118 @@ mod tests {
             .unwrap();
         assert_eq!(total, 2);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Lab-only report: reads a snapshot copy and prints how the view
+    /// enrichment and the backfill plan change it. Never runs in CI; paths are
+    /// supplied through environment variables so no private path is committed.
+    #[tokio::test]
+    #[ignore = "lab dataset only: set EXOBOX_LAB_CATALOG_DIR and EXOBOX_LAB_LIBRARY_DB"]
+    async fn lab_dataset_backfill_report() {
+        let catalog_dir = PathBuf::from(std::env::var("EXOBOX_LAB_CATALOG_DIR").expect("catalog dir"));
+        let library_db = PathBuf::from(std::env::var("EXOBOX_LAB_LIBRARY_DB").expect("library db"));
+        let app_dir = PathBuf::from(std::env::var("EXOBOX_LAB_APP_DIR").unwrap_or_else(|_| library_db.parent().unwrap().to_string_lossy().to_string()));
+        let apply = std::env::var("EXOBOX_LAB_APPLY").is_ok_and(|value| value == "1");
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&library_db)
+            .create_if_missing(false);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+
+        let mut active = crate::commands::media::fetch_library(&pool).await.unwrap();
+        let before_active = active.len();
+        let before_posters = active
+            .iter()
+            .filter(|item| {
+                item.media_files
+                    .as_ref()
+                    .and_then(|meta| meta.poster_path.as_deref())
+                    .is_some_and(|path| completion::valid_image(Path::new(path)))
+            })
+            .count();
+        let before_trailers = active
+            .iter()
+            .filter(|item| {
+                item.media_files
+                    .as_ref()
+                    .and_then(|meta| meta.trailer_path.as_deref())
+                    .is_some_and(|path| trailer_file_ok(Path::new(path)))
+            })
+            .count();
+        let before_animation = active.iter().filter(|item| item.animation_format.is_some()).count();
+
+        enrich_library_view(&catalog_dir, &mut active).await.unwrap();
+        let after_posters = active
+            .iter()
+            .filter(|item| {
+                item.media_files
+                    .as_ref()
+                    .and_then(|meta| meta.poster_path.as_deref())
+                    .is_some_and(|path| completion::valid_image(Path::new(path)))
+            })
+            .count();
+        let after_trailers = active
+            .iter()
+            .filter(|item| {
+                item.media_files
+                    .as_ref()
+                    .and_then(|meta| meta.trailer_path.as_deref())
+                    .is_some_and(|path| trailer_file_ok(Path::new(path)))
+            })
+            .count();
+        let after_animation = active.iter().filter(|item| item.animation_format.is_some()).count();
+        let animation_movies = active
+            .iter()
+            .filter(|item| item.animation_format == Some(AnimationFormat::Movie))
+            .count();
+
+        let plan = backfill_impl(&pool, &catalog_dir, &app_dir, !apply).await.unwrap();
+        let sample: Vec<_> = plan
+            .changes
+            .iter()
+            .take(8)
+            .map(|change| {
+                serde_json::json!({
+                    "mediaId": change.media_id,
+                    "title": change.title,
+                    "catalogId": change.catalog_id,
+                    "matchedBy": change.matched_by,
+                    "fields": change.fields.iter().map(|field| field.field).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        let report = serde_json::json!({
+            "catalogDir": catalog_dir,
+            "libraryDb": library_db,
+            "applied": apply,
+            "viewEnrichment": {
+                "activeItems": before_active,
+                "posterAvailableBefore": before_posters,
+                "posterAvailableAfter": after_posters,
+                "trailerAvailableBefore": before_trailers,
+                "trailerAvailableAfter": after_trailers,
+                "animationClassifiedBefore": before_animation,
+                "animationClassifiedAfter": after_animation,
+                "animationMoviesAfter": animation_movies,
+            },
+            "backfill": {
+                "dryRun": plan.dry_run,
+                "scanned": plan.scanned,
+                "changedRows": plan.changed_rows,
+                "matchedById": plan.matched_by_id,
+                "matchedByTitle": plan.matched_by_title,
+                "backupPath": plan.backup_path,
+                "sample": sample,
+            },
+        });
+        let text = serde_json::to_string_pretty(&report).unwrap();
+        if let Ok(path) = std::env::var("EXOBOX_LAB_REPORT") {
+            std::fs::write(path, &text).unwrap();
+        }
+        println!("LAB_REPORT={text}");
+        pool.close().await;
     }
 }

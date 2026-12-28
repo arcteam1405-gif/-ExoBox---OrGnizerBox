@@ -568,8 +568,37 @@ async fn load_trailer_path(pool: &SqlitePool, catalog_dir: &Path, title_id: &str
     .fetch_all(pool)
     .await
     .ok()?;
-    rows.iter()
-        .find_map(|row| resolve_asset_path(catalog_dir, &opt_text_of(row, "file_path")?))
+    let video_ok = |path: &str| {
+        crate::fsutil::is_video_file(path)
+            && Path::new(path)
+                .metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    };
+    if let Some(found) = rows.iter().find_map(|row| {
+        let path = resolve_asset_path(catalog_dir, &opt_text_of(row, "file_path")?)?;
+        video_ok(&path).then_some(path)
+    }) {
+        return Some(found);
+    }
+    // Filename based on title_id (including non-English names and other sites).
+    let trailers_dir = catalog_dir.join("media").join("trailers");
+    let mut matches: Vec<PathBuf> = std::fs::read_dir(&trailers_dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_name()?.to_string_lossy().to_string();
+            let stem = path.file_stem()?.to_string_lossy().to_string();
+            (stem == title_id || stem.starts_with(&format!("{title_id}.")))
+                .then_some(path)
+        })
+        .filter(|path| path.is_file())
+        .collect();
+    matches.sort();
+    matches
+        .into_iter()
+        .find_map(|path| resolve_asset_path(catalog_dir, &path.to_string_lossy()))
+        .filter(|path| video_ok(path))
 }
 
 async fn load_cast(pool: &SqlitePool, title_id: &str) -> Vec<String> {

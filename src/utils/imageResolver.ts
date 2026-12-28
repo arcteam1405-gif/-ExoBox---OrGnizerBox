@@ -74,3 +74,22 @@ export function resolveArtworkSource(
 export function artworkSource(path?: string | null): string | undefined {
   return localArtworkSource(path);
 }
+
+/** Renderable URL for a validated local video/trailer path. */
+export function localVideoSource(
+  path?: string | null,
+  state?: string | null,
+  options: ArtworkResolveOptions = {}
+): string | undefined {
+  const trimmed = path?.trim();
+  if (!trimmed) return undefined;
+  if (state && state !== 'local_available') return undefined;
+  if (isLocalArtworkPath(trimmed)) {
+    const desktop = options.desktop ?? isDesktop();
+    if (!desktop) return undefined;
+    const convert = options.convert ?? convertFileSrc;
+    return convert(trimmed);
+  }
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return undefined;
+}

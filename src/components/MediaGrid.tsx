@@ -18,7 +18,12 @@ import {
 import type { MediaItem, SortField, ViewMode } from '../types/media';
 import { isItemIncomplete } from '../utils/completeness';
 import { PosterImage } from './PosterImage';
-import { groupLibraryVersions } from '../utils/libraryVersions';
+import {
+  groupLibraryVersions,
+  preferredVersion,
+  uniquePhysicalVersions,
+} from '../utils/libraryVersions';
+import { trailerInfo } from '../utils/mediaState';
 
 interface MediaGridProps {
   items: MediaItem[];
@@ -122,7 +127,7 @@ export function MediaGrid({
         <Play className="h-3.5 w-3.5" />
         <span>باز کردن / پخش</span>
       </button>
-      {menu.item.trailerUrl ? (
+      {trailerInfo(menu.item).usable ? (
         <button
           type="button"
           role="menuitem"
@@ -362,8 +367,8 @@ export function MediaGrid({
         }`}
       >
         {groupedItems.map((group, idx) => {
-          const item = group.primary;
-          const versionCount = group.items.length;
+          const item = preferredVersion(group.items);
+          const versionCount = uniquePhysicalVersions(group.items).length;
           const isSelected = group.items.some((entry) => entry.id === selectedId);
           const isFavorite = favoriteIds?.has(item.id) ?? false;
           return (
@@ -431,7 +436,7 @@ export function MediaGrid({
 
                 {/* Hover Quick Actions */}
                 <div className="absolute inset-x-2 bottom-2 flex items-center justify-between opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-                  {item.trailerUrl ? (
+                  {trailerInfo(item).usable ? (
                     <button
                       type="button"
                       onClick={(e) => {

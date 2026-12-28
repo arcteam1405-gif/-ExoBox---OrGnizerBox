@@ -37,7 +37,11 @@ export interface MediaFileMeta {
   /** مسیر مطلق فایل ویدیویی اصلی پس از انتقال. */
   primaryFilePath?: string;
   posterPath?: string;
+  /** Backend file state measured on disk for the local poster path. */
+  posterState?: string;
   trailerPath?: string;
+  /** Backend file state measured on disk for the local trailer path. */
+  trailerState?: string;
   metadataPath?: string;
 }
 

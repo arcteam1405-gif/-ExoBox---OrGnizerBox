@@ -1,6 +1,11 @@
 import { useEffect } from 'react';
 import { X } from 'lucide-react';
 import type { MediaItem, StorageDrive } from '../types/media';
+import {
+  uniquePhysicalVersions,
+  versionDisplayName,
+  versionPathLabel,
+} from '../utils/libraryVersions';
 import { PreviewInspector } from './PreviewInspector';
 
 interface MovieDetailsDrawerProps {
@@ -43,6 +48,7 @@ export function MovieDetailsDrawer({
   }, [item, onClose]);
 
   if (!item) return null;
+  const physicalVersions = versions ? uniquePhysicalVersions(versions) : [];
 
   return (
     <div
@@ -58,26 +64,25 @@ export function MovieDetailsDrawer({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex h-full min-h-0 flex-1 flex-col">
-          {versions && versions.length > 1 ? (
+          {physicalVersions.length > 1 ? (
             <div dir="rtl" className="border-b px-5 py-3" style={{ borderColor: 'var(--border-strong)' }}>
               <p className="mb-2 text-[12px] font-semibold text-white/80">
-                {versions.length} نسخه فیزیکی این اثر
+                {physicalVersions.length} نسخه فیزیکی این اثر
               </p>
               <div className="flex flex-col gap-1.5">
-                {versions.map((version) => (
+                {physicalVersions.map((version) => (
                   <button
                     key={version.id}
                     type="button"
                     onClick={() => onSelectVersion?.(version)}
+                    title={versionPathLabel(version)}
                     className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-right text-[12px] ${
                       version.id === item.id
                         ? 'border-[#2997d5] bg-[#2997d5]/15 text-white'
                         : 'border-white/[0.08] bg-white/[0.03] text-white/75 hover:bg-white/[0.07]'
                     }`}
                   >
-                    <span className="truncate">
-                      {version.mediaFiles?.primaryFileName || version.folderName || version.title}
-                    </span>
+                    <span className="truncate">{versionDisplayName(version)}</span>
                     <span className="shrink-0 font-mono-num text-[11px] text-white/50">
                       {version.year ?? ''}
                       {version.mediaFiles?.format ? ` · ${version.mediaFiles.format}` : ''}

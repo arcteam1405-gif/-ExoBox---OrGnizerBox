@@ -10,3 +10,4 @@
 | 2026-12-28 | web | TESTED | web | roadmap/2026-12-28-web-03-gaps.md | 7f694e6284658647848d83dbb678de86f1f63218 | catalog trailer gate, artwork scope, backfill dry_run, version grouping; CI run 6 green; web-build-6 SHA verified |
 | 2026-12-28 | astra | IN-PROGRESS | astra | roadmap/2026-12-28-astra-01-offline.md | — | protect identities and automate offline-first enrichment |
 | 2026-12-28 | astra | TESTED | astra | roadmap/2026-12-28-astra-01-offline.md | 394cce1db7d18dbad26f02ba1831e32ae7c15466 | offline-first repair, typed identities, two Windows bundles and local checks |
+| 2026-12-28 | windows | TESTED | windows | roadmap/2026-12-28-windows-01-catalog-recovery.md | — | integration branch, real catalog recovery, local media states, duplicate lab merge, read-only CI |

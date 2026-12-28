@@ -37,6 +37,9 @@ import {
   getDisplaySeasonsCount,
 } from '../utils/seasons';
 import { parseTrailerUrl } from '../utils/trailer';
+import { posterInfo, stateLabel, trailerInfo } from '../utils/mediaState';
+import { localVideoSource } from '../utils/imageResolver';
+import { downloadTrailerForMedia } from '../lib/desktop/api';
 import { PosterImage } from './PosterImage';
 import { yearWarning } from './organizer/model';
 import { SeasonEpisodesEditor } from './SeasonEpisodesEditor';
@@ -83,6 +86,8 @@ export function PreviewInspector({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [assetSaving, setAssetSaving] = useState(false);
   const [assetNotice, setAssetNotice] = useState<string | null>(null);
+  const [trailerDownloading, setTrailerDownloading] = useState(false);
+  const [trailerNotice, setTrailerNotice] = useState<string | null>(null);
   const posterInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -91,6 +96,7 @@ export function PreviewInspector({
     setShowInlineTrailer(false);
     setCopiedFolder(false);
     setAssetNotice(null);
+    setTrailerNotice(null);
     if (item) {
       setDraft({
         ...item,
@@ -143,8 +149,41 @@ export function PreviewInspector({
   }
 
   const parsedTrailer = parseTrailerUrl(item.trailerUrl);
+  const trailer = trailerInfo(item);
+  const localTrailerSrc =
+    trailer.state === 'local_available'
+      ? localVideoSource(trailer.localPath, item.mediaFiles?.trailerState)
+      : undefined;
+  const hasTrailerPlayback = Boolean(localTrailerSrc || parsedTrailer);
   const missingFields = getMissingFields(item);
   const completionPct = getCompletionPercent(item);
+  const poster = posterInfo(item);
+
+  const handleDownloadTrailer = async () => {
+    if (!isDesktop() || trailerDownloading) return;
+    setTrailerDownloading(true);
+    setTrailerNotice(null);
+    try {
+      const result = await downloadTrailerForMedia(item.id);
+      setTrailerNotice(result.message || 'تریلر دانلود شد.');
+      if (result.trailerPath) {
+        onUpdate({
+          ...item,
+          mediaFiles: {
+            ...item.mediaFiles,
+            trailerPath: result.trailerPath,
+            trailerState: 'local_available',
+          },
+        });
+      }
+    } catch (error) {
+      setTrailerNotice(
+        error instanceof Error ? error.message : 'دانلود تریلر ناموفق بود.'
+      );
+    } finally {
+      setTrailerDownloading(false);
+    }
+  };
 
   const suggestedFolderName = [
     item.originalTitle || item.title,
@@ -959,8 +998,17 @@ export function PreviewInspector({
               {/* Trailer Preview & Manual URL Entry */}
               <div className="border-t border-white/[0.07] pt-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-[12px] font-medium text-white/45">تریلر</h3>
-                  {parsedTrailer ? (
+                  <div className="min-w-0">
+                    <h3 className="text-[12px] font-medium text-white/45">تریلر</h3>
+                    <p className="mt-0.5 text-[10.5px] text-white/35">
+                      {trailer.state === 'local_available'
+                        ? 'تریلر محلی آماده پخش است (بدون اینترنت)'
+                        : trailer.state === 'remote_available'
+                        ? 'فقط لینک آنلاین ثبت شده و تریلر دانلود نشده است'
+                        : stateLabel(trailer.state)}
+                    </p>
+                  </div>
+                  {hasTrailerPlayback ? (
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -1006,15 +1054,22 @@ export function PreviewInspector({
                   </button>
                 </div>
 
-                {parsedTrailer && showInlineTrailer ? (
+                {hasTrailerPlayback && showInlineTrailer ? (
                   <div className="overflow-hidden rounded-xl border border-white/[0.1] bg-black aspect-video">
-                    {parsedTrailer.kind === 'video' ? (
+                    {localTrailerSrc ? (
+                      <video
+                        src={localTrailerSrc}
+                        controls
+                        playsInline
+                        className="h-full w-full object-contain"
+                      />
+                    ) : parsedTrailer && parsedTrailer.kind === 'video' ? (
                       <video
                         src={parsedTrailer.embedUrl}
                         controls
                         className="h-full w-full object-contain"
                       />
-                    ) : parsedTrailer.kind === 'external' ? (
+                    ) : parsedTrailer && parsedTrailer.kind === 'external' ? (
                       <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center">
                         <p className="text-[12px] text-white/65">
                           این لینک در پنجره جدید باز می‌شود.
@@ -1029,7 +1084,7 @@ export function PreviewInspector({
                           <span>باز کردن تریلر</span>
                         </a>
                       </div>
-                    ) : (
+                    ) : parsedTrailer ? (
                       <iframe
                         src={parsedTrailer.embedUrl}
                         title={`تریلر ${item.title}`}
@@ -1037,9 +1092,9 @@ export function PreviewInspector({
                         allowFullScreen
                         className="h-full w-full border-0"
                       />
-                    )}
+                    ) : null}
                   </div>
-                ) : parsedTrailer ? (
+                ) : hasTrailerPlayback ? (
                   <button
                     type="button"
                     onClick={() => setShowInlineTrailer(true)}
@@ -1050,13 +1105,51 @@ export function PreviewInspector({
                         <Play className="h-4 w-4 fill-current" />
                       </span>
                       <div className="min-w-0">
-                        <p className="text-[12.5px] font-medium text-white">پیش‌نمایش تریلر</p>
+                        <p className="text-[12.5px] font-medium text-white">
+                          {localTrailerSrc ? 'تریلر محلی' : 'پیش‌نمایش آنلاین تریلر'}
+                        </p>
                         <p className="font-latin truncate text-[11px] text-white/40" dir="ltr">
-                          {parsedTrailer.originalUrl}
+                          {localTrailerSrc || parsedTrailer?.originalUrl || item.trailerUrl}
                         </p>
                       </div>
                     </div>
                   </button>
+                ) : (
+                  <div className="space-y-2">
+                    {trailer.state !== 'missing' && item.mediaFiles?.trailerPath ? (
+                      <p className="text-[11.5px] leading-relaxed text-amber-300/85">
+                        {stateLabel(trailer.state)}: مسیر ثبت‌شده تریلر معتبر نیست و پخش نمی‌شود.
+                      </p>
+                    ) : null}
+                    {item.trailerUrl.trim() ? (
+                      <button
+                        type="button"
+                        disabled={!isDesktop() || trailerDownloading}
+                        onClick={() => void handleDownloadTrailer()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#2997d5]/40 bg-[#2997d5]/15 px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-[#2997d5]/25 disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>{trailerDownloading ? 'در حال دانلود تریلر...' : 'دانلود تریلر با yt-dlp'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onSyncTmdb(item)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[11.5px] font-medium text-white/85 hover:bg-white/[0.1]"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>جستجوی تریلر در TMDb</span>
+                      </button>
+                    )}
+                    {trailerNotice ? (
+                      <p className="text-[11.5px] text-[#60b0ff]">{trailerNotice}</p>
+                    ) : null}
+                  </div>
+                )}
+                {poster.state !== 'local_available' && poster.state !== 'remote_available' && item.mediaFiles?.posterPath ? (
+                  <p className="text-[11px] text-amber-300/80">
+                    پوستر: {stateLabel(poster.state)}
+                  </p>
                 ) : null}
               </div>
 

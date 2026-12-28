@@ -1,0 +1,154 @@
+name: Integration Checks (read-only)
+
+# Read-only test gate for the `integration` branch and pull requests into it.
+# It never creates releases, never pushes commits and never needs write scopes.
+on:
+  push:
+    branches:
+      - integration
+  pull_request:
+    branches:
+      - integration
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TARGET: x86_64-pc-windows-gnu
+
+jobs:
+  checks:
+    name: Read-only build and test checks
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Rust GNU host toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { throw 'GNU host toolchain installation failed' }
+          rustup default stable-x86_64-pc-windows-gnu
+          if ($LASTEXITCODE -ne 0) { throw 'Setting GNU host toolchain as default failed' }
+          rustup target add x86_64-pc-windows-gnu --toolchain stable-x86_64-pc-windows-gnu
+          if ($LASTEXITCODE -ne 0) { throw 'Adding GNU target failed' }
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+
+      - name: Install MinGW-w64 toolchain
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          release: true
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+
+      - name: Configure MinGW linker
+        shell: pwsh
+        run: |
+          $mingw = Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'mingw64\bin'
+          if (-not (Test-Path (Join-Path $mingw 'gcc.exe'))) { throw "MinGW not found at $mingw" }
+          "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$mingw\gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CC_x86_64_pc_windows_gnu=$mingw\gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CXX_x86_64_pc_windows_gnu=$mingw\g++.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "AR_x86_64_pc_windows_gnu=$mingw\ar.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $mingw | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install ffmpeg (needed by media probe tests)
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'ffmpeg installation failed' }
+
+      - name: Install npm dependencies
+        shell: pwsh
+        run: |
+          npm ci --legacy-peer-deps --include=optional --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+
+      - name: TypeScript check
+        shell: pwsh
+        run: |
+          npm run lint
+          if ($LASTEXITCODE -ne 0) { throw 'npm run lint failed' }
+
+      - name: Frontend, organizer, local media UI and completion tests
+        shell: pwsh
+        run: |
+          $scripts = @(
+            'scripts/organizer-animation-kind-test.ts',
+            'scripts/organizer-artwork-offline-test.ts',
+            'scripts/organizer-path-integrity-test.ts',
+            'scripts/organizer-series-architecture-test.ts',
+            'scripts/organizer-session03-test.ts',
+            'scripts/organizer-trailer-priority-test.ts',
+            'scripts/library-health-ui-test.ts',
+            'scripts/local-media-ui-test.ts',
+            'scripts/astra-identity-test.ts'
+          )
+          foreach ($script in $scripts) {
+            if (-not (Test-Path $script)) { throw "Missing test script: $script" }
+            Write-Host "::group::$script"
+            npx tsx $script
+            $code = $LASTEXITCODE
+            Write-Host "::endgroup::"
+            if ($code -ne 0) { throw "$script failed with exit code $code" }
+          }
+
+      - name: Validator / helper script checks (when present)
+        shell: pwsh
+        run: |
+          $scripts = Get-ChildItem -Path scripts -Filter '*.mjs' -ErrorAction SilentlyContinue
+          foreach ($script in $scripts) {
+            if ($script.Name -like '*test*' -or $script.Name -like '*check*') {
+              node $script.FullName
+              if ($LASTEXITCODE -ne 0) { throw "$($script.Name) failed with exit code $LASTEXITCODE" }
+            }
+          }
+
+      - name: Transfer engine tests
+        shell: pwsh
+        run: |
+          cargo test --manifest-path src-tauri/transfer_engine/Cargo.toml --locked --target x86_64-pc-windows-gnu
+          if ($LASTEXITCODE -ne 0) { throw "transfer_engine tests failed with exit code $LASTEXITCODE" }
+
+      - name: Rust library tests (playback, backfill, completion, media, organizer, isolation)
+        shell: pwsh
+        run: |
+          $filters = @(
+            'commands::playback::',
+            'commands::backfill::',
+            'commands::media::',
+            'commands::organizer::',
+            'debug_isolation::'
+          )
+          foreach ($filter in $filters) {
+            $safe = $filter.Replace(':', '')
+            $log = Join-Path $env:RUNNER_TEMP "cargo-test-$safe.log"
+            Write-Host "::group::$filter"
+            cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --target x86_64-pc-windows-gnu $filter 2>&1 | Tee-Object -FilePath $log
+            $code = $LASTEXITCODE
+            Write-Host "::endgroup::"
+            if ($code -ne 0) {
+              $tail = (Get-Content $log | Select-Object -Last 40) -join "`n"
+              throw "$filter failed with exit code $code`n$tail"
+            }
+          }
