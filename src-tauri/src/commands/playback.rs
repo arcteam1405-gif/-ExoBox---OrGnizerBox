@@ -5,9 +5,11 @@
 //! می‌شود و «تریلر موجود نیست / نیازمند بررسی» گزارش می‌گردد. هیچ fallback از
 //! تریلر به قسمت اول یا فیلم اصلی وجود ندارد.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use sqlx::SqlitePool;
 use tauri::{Manager, State};
 
 use crate::commands::video_role::{has_sample_marker, has_trailer_marker};
@@ -244,6 +246,15 @@ fn protected_content_paths(item: &MediaItem, folder: Option<&Path>, movie: Optio
 }
 
 pub(crate) fn collect_sources(item: &MediaItem, catalog_dir: Option<&Path>) -> PlaybackSources {
+    collect_sources_excluding(item, catalog_dir, &[], &HashSet::new())
+}
+
+pub(crate) fn collect_sources_excluding(
+    item: &MediaItem,
+    catalog_dir: Option<&Path>,
+    catalog_trailers: &[PathBuf],
+    excluded: &HashSet<PathBuf>,
+) -> PlaybackSources {
     let target = item.target_folder_path.as_deref().map(PathBuf::from);
     let source = item.source_path.as_deref().map(PathBuf::from);
     let media_files = item.media_files.as_ref();
@@ -276,17 +287,36 @@ pub(crate) fn collect_sources(item: &MediaItem, catalog_dir: Option<&Path>) -> P
     // کنار فایل اصلی. (مسیر، ثبت‌شده است؟) هیچ نامزدی بدون اعتبارسنجی نقش پذیرفته
     // نمی‌شود؛ فقط مسیر ثبت‌شده داخل media/trailers کاتالوگ از منبع تأیید شده است.
     let mut trailer_candidates: Vec<(PathBuf, bool)> = Vec::new();
+    let mut push_candidate = |path: PathBuf, registered: bool| {
+        let key = normalize_path(&path);
+        if excluded.iter().any(|item| normalize_path(item) == key) {
+            return;
+        }
+        if trailer_candidates
+            .iter()
+            .any(|(existing, _)| normalize_path(existing) == key)
+        {
+            return;
+        }
+        trailer_candidates.push((path, registered));
+    };
     if let Some(path) = existing_file(media_files.and_then(|meta| meta.trailer_path.as_deref())) {
-        trailer_candidates.push((path, true));
+        push_candidate(path, true);
+    }
+    // Every valid trailer of the matched catalog title, not only the first.
+    for path in catalog_trailers {
+        if path.is_file() {
+            push_candidate(path.clone(), true);
+        }
     }
     if let Some(dir) = folder.as_deref() {
         if let Some(path) = trailer_in_folder(dir) {
-            trailer_candidates.push((path, false));
+            push_candidate(path, false);
         }
     }
     if let Some(dir) = movie.as_deref().and_then(|path| path.parent()) {
         if let Some(path) = trailer_in_folder(dir) {
-            trailer_candidates.push((path, false));
+            push_candidate(path, false);
         }
     }
 
@@ -363,6 +393,25 @@ pub(crate) fn collect_sources(item: &MediaItem, catalog_dir: Option<&Path>) -> P
     }
 }
 
+/// Validate a trailer with the shared FFprobe cache (size + mtime key).
+async fn verify_trailer_clip_cached(pool: &SqlitePool, path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if crate::commands::video_role::has_sample_marker(&name)
+        || !crate::fsutil::is_video_file(&name)
+        || crate::commands::organizer::normalize::parse_release_name(&name)
+            .episode
+            .is_some()
+    {
+        return false;
+    }
+    let Ok((info, _)) = crate::commands::probe_cache::probe_cached(pool, path).await else {
+        return false;
+    };
+    !info.failed
+        && info.has_video_stream
+        && info.duration_secs.is_some_and(|seconds| seconds > 0.0 && seconds <= 300.0)
+}
+
 /// مسیرهای واقعی فیلم و تریلر یک اثر را برمی‌گرداند (بررسی دیسک روی ترد مسدودکننده).
 #[tauri::command]
 pub async fn resolve_playback_sources(
@@ -370,26 +419,59 @@ pub async fn resolve_playback_sources(
     state: State<'_, AppState>,
     media_id: String,
 ) -> Result<PlaybackSources, String> {
-    let item = crate::commands::media::load_item(&state.pool, &media_id).await?;
-    // پوستر/بنر/تریلر محلی همین اثر هم برای asset:// مجاز می‌شود (اعتبارسنجی مسیر).
-    crate::commands::media::allow_library_artwork(&app, &state, std::slice::from_ref(&item)).await;
+    let mut item = crate::commands::media::load_item(&state.pool, &media_id).await?;
     let settings = super::settings::load_settings(&state.app_dir);
     let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
-    let remote = item.trailer_url.clone();
-    let mut sources = tauri::async_runtime::spawn_blocking(move || {
-        collect_sources(&item, catalog_dir.as_deref().ok())
-    })
+    // Read-only view enrichment: fill missing artwork/trailer from catalog.
+    if let Ok(dir) = catalog_dir.as_deref() {
+        let _ = super::backfill::enrich_library_view(dir, std::slice::from_mut(&mut item)).await;
+    }
+    // پوستر/بنر/تریلر محلی همین اثر هم برای asset:// مجاز می‌شود (اعتبارسنجی مسیر).
+    crate::commands::media::allow_library_artwork(&app, &state, std::slice::from_mut(&mut item)).await;
+    let catalog_trailers = match catalog_dir.as_deref() {
+        Ok(dir) => super::backfill::catalog_trailer_candidates(dir, &item).await,
+        Err(_) => Vec::new(),
+    };
+    let item_for_sources = item.clone();
+    let dir_for_sources = catalog_dir.as_deref().ok().map(|dir| dir.to_path_buf());
+    let mut excluded: HashSet<PathBuf> = HashSet::new();
+    let mut clip_error: Option<String> = None;
+    let mut sources = loop {
+        let current = item_for_sources.clone();
+        let trailers = catalog_trailers.clone();
+        let skipped = excluded.clone();
+        let dir = dir_for_sources.clone();
+        let candidate = tauri::async_runtime::spawn_blocking(move || {
+            collect_sources_excluding(&current, dir.as_deref(), &trailers, &skipped)
+        })
         .await
         .map_err(|error| format!("بررسی فایل‌های قابل پخش ناموفق بود: {error}"))?;
-
-    if let Some(path)=sources.trailer_path.as_deref() {
-        if !super::backfill::completion::verify_clip(Path::new(path)).await {
-            let reason="ویدیو یا مدت تریلر تأیید نشد. بررسی دستی لازم است.".to_string();
-            sources.trailer_path=None;
-            sources.trailer_blocked=true;
-            sources.trailer_block_reason=Some(reason.clone());
-            sources.warnings.push(reason);
-            if remote.starts_with("https://") { sources.remote_trailer_url=Some(remote); }
+        if let Some(path) = candidate.trailer_path.as_deref() {
+            if verify_trailer_clip_cached(&state.pool, Path::new(path)).await {
+                break candidate;
+            }
+            let name = Path::new(path)
+                .file_name()
+                .map(|value| value.to_string_lossy().to_string())
+                .unwrap_or_default();
+            clip_error = Some(format!(
+                "ویدیو یا مدت تریلر «{name}» تأیید نشد؛ فایل بعدی بررسی می‌شود."
+            ));
+            excluded.insert(PathBuf::from(path));
+        } else {
+            break candidate;
+        }
+    };
+    if sources.trailer_path.is_none() && clip_error.is_some() {
+        let reason = clip_error.unwrap();
+        sources.trailer_blocked = true;
+        sources.trailer_block_reason = Some(reason.clone());
+        sources.warnings.push(reason);
+        if sources.remote_trailer_url.is_none() {
+            let remote = item.trailer_url.trim();
+            if remote.starts_with("https://") || remote.starts_with("http://") {
+                sources.remote_trailer_url = Some(remote.to_string());
+            }
         }
     }
 

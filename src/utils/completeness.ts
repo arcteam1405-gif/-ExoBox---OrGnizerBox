@@ -1,4 +1,5 @@
 import type { MediaItem } from '../types/media';
+import { posterInfo, trailerInfo } from './mediaState';
 
 export interface MissingFieldInfo {
   key: 'poster' | 'director' | 'cast' | 'genres' | 'countries' | 'trailer' | 'overview' | 'year';
@@ -7,7 +8,9 @@ export interface MissingFieldInfo {
 
 export function getMissingFields(item: MediaItem): MissingFieldInfo[] {
   const missing: MissingFieldInfo[] = [];
-  if (!item.posterUrl.trim()) {
+  // A local catalog poster/trailer that is available on disk is complete even
+  // when no remote URL exists. A broken/offline path is not complete.
+  if (!posterInfo(item).usable) {
     missing.push({ key: 'poster', label: 'پوستر' });
   }
   if (!item.director.trim()) {
@@ -22,7 +25,7 @@ export function getMissingFields(item: MediaItem): MissingFieldInfo[] {
   if (!item.countries || item.countries.length === 0) {
     missing.push({ key: 'countries', label: 'کشور' });
   }
-  if (!item.trailerUrl.trim()) {
+  if (!trailerInfo(item).usable) {
     missing.push({ key: 'trailer', label: 'تریلر' });
   }
   if (!item.overview.trim()) {

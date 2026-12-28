@@ -116,7 +116,13 @@ pub struct MediaFileMeta {
     /// مسیر مطلق فایل ویدیویی اصلی پس از انتقال (برای پیدا کردن سریع و قطعی).
     pub primary_file_path: Option<String>,
     pub poster_path: Option<String>,
+    /// Disk state for `poster_path` (local_available, missing, offline_volume, ...).
+    #[serde(default)]
+    pub poster_state: Option<String>,
     pub trailer_path: Option<String>,
+    /// Disk state for `trailer_path`.
+    #[serde(default)]
+    pub trailer_state: Option<String>,
     pub metadata_path: Option<String>,
 }
 

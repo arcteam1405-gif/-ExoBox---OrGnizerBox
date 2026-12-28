@@ -521,7 +521,9 @@ pub fn row_to_media(row: &SqliteRow) -> MediaItem {
                 imported_at: Some(i(row, "created_at")),
                 primary_file_path,
                 poster_path,
+                poster_state: None,
                 trailer_path,
+                trailer_state: None,
                 metadata_path,
             })
         }
@@ -1529,19 +1531,59 @@ fn item_artwork_paths(item: &MediaItem) -> Vec<PathBuf> {
             }
         }
     }
-    if let Some(raw) = item
-        .backdrop_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
+    for raw in [item.poster_url.as_str(), item.backdrop_url.as_deref().unwrap_or("")] {
+        let raw = raw.trim();
         let path = PathBuf::from(raw);
-        // backdrop_url may be a remote URL; only local absolute paths qualify.
-        if path.is_absolute() {
+        // poster_url/backdrop_url may be local absolute paths; only those qualify.
+        if !raw.is_empty() && path.is_absolute() {
             paths.push(path);
         }
     }
     paths
+}
+
+/// True when the drive letter of an absolute Windows path is currently absent.
+pub(crate) fn drive_is_offline(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        let root = format!("{}:\\", (bytes[0] as char).to_ascii_uppercase());
+        return !Path::new(&root).exists();
+    }
+    false
+}
+
+/// One shared local-file state contract used by artwork, trailers and
+/// completeness. A path string is never treated as proof of a healthy file.
+pub(crate) fn local_asset_state(path: Option<&str>, roots: &[PathBuf]) -> &'static str {
+    let Some(raw) = path.map(str::trim).filter(|value| !value.is_empty()) else {
+        return "missing";
+    };
+    let path = Path::new(raw);
+    if !path.is_absolute() {
+        return "invalid_path";
+    }
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            if meta.len() == 0 {
+                return "invalid_file";
+            }
+            if !artwork_path_allowed(path, roots) {
+                return "invalid_path";
+            }
+            "local_available"
+        }
+        Ok(_) => "invalid_file",
+        Err(error) => match error.kind() {
+            std::io::ErrorKind::NotFound => {
+                if drive_is_offline(path) { "offline_volume" } else { "missing" }
+            }
+            std::io::ErrorKind::PermissionDenied => "permission_denied",
+            _ => {
+                if drive_is_offline(path) { "offline_volume" } else { "unknown" }
+            }
+        },
+    }
 }
 
 /// Grant the asset protocol access to each item's EXISTING local poster,
@@ -1551,7 +1593,7 @@ fn item_artwork_paths(item: &MediaItem) -> Vec<PathBuf> {
 pub(crate) async fn allow_library_artwork(
     app: &tauri::AppHandle,
     state: &AppState,
-    items: &[MediaItem],
+    items: &mut [MediaItem],
 ) {
     use tauri::Manager;
 
@@ -1569,11 +1611,19 @@ pub(crate) async fn allow_library_artwork(
         }
     }
     let scope = app.asset_protocol_scope();
-    for item in items {
+    for item in items.iter_mut() {
         for path in item_artwork_paths(item) {
             if artwork_path_allowed(&path, &roots) {
                 let _ = scope.allow_file(&path);
             }
+        }
+        if let Some(meta) = item.media_files.as_mut() {
+            meta.poster_state = Some(
+                local_asset_state(meta.poster_path.as_deref(), &roots).to_string(),
+            );
+            meta.trailer_state = Some(
+                local_asset_state(meta.trailer_path.as_deref(), &roots).to_string(),
+            );
         }
     }
 }
@@ -1587,8 +1637,8 @@ pub async fn load_library(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<MediaItem>, String> {
-    let items = fetch_library(&state.pool).await?;
-    allow_library_artwork(&app, &state, &items).await;
+    let mut items = fetch_library(&state.pool).await?;
+    allow_library_artwork(&app, &state, &mut items).await;
     Ok(items)
 }
 
@@ -1636,8 +1686,8 @@ pub async fn search_media(
     state: tauri::State<'_, AppState>,
     filter: MediaFilter,
 ) -> Result<Vec<MediaItem>, String> {
-    let items = search(&state.pool, &filter).await?;
-    allow_library_artwork(&app, &state, &items).await;
+    let mut items = search(&state.pool, &filter).await?;
+    allow_library_artwork(&app, &state, &mut items).await;
     Ok(items)
 }
 

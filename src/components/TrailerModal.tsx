@@ -1,6 +1,8 @@
 import { ExternalLink, X } from 'lucide-react';
 import type { MediaItem } from '../types/media';
 import { parseTrailerUrl } from '../utils/trailer';
+import { trailerInfo } from '../utils/mediaState';
+import { localVideoSource } from '../utils/imageResolver';
 
 interface TrailerModalProps {
   item: MediaItem | null;
@@ -9,8 +11,13 @@ interface TrailerModalProps {
 
 export function TrailerModal({ item, onClose }: TrailerModalProps) {
   if (!item) return null;
-  const parsed = parseTrailerUrl(item.trailerUrl);
-  if (!parsed) return null;
+  const trailer = trailerInfo(item);
+  const localSrc =
+    trailer.state === 'local_available'
+      ? localVideoSource(trailer.localPath, item.mediaFiles?.trailerState)
+      : undefined;
+  const parsed = typeSafeParse(item.trailerUrl);
+  if (!localSrc && !parsed) return null;
 
   return (
     <div
@@ -33,15 +40,17 @@ export function TrailerModal({ item, onClose }: TrailerModalProps) {
             ) : null}
           </div>
           <div className="flex items-center gap-2">
-            <a
-              href={parsed.originalUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1.5 text-[12px] text-white/80 hover:bg-white/[0.1]"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>لینک اصلی</span>
-            </a>
+            {parsed ? (
+              <a
+                href={parsed.originalUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1.5 text-[12px] text-white/80 hover:bg-white/[0.1]"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>لینک اصلی</span>
+              </a>
+            ) : null}
             <button
               type="button"
               onClick={onClose}
@@ -54,9 +63,17 @@ export function TrailerModal({ item, onClose }: TrailerModalProps) {
         </div>
 
         <div className="aspect-video w-full bg-black">
-          {parsed.kind === 'video' ? (
+          {localSrc ? (
+            <video
+              src={localSrc}
+              controls
+              autoPlay
+              playsInline
+              className="h-full w-full object-contain"
+            />
+          ) : parsed && parsed.kind === 'video' ? (
             <video src={parsed.embedUrl} controls autoPlay className="h-full w-full" />
-          ) : parsed.kind === 'external' ? (
+          ) : parsed && parsed.kind === 'external' ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
               <p className="text-sm text-white/70">
                 امکان پخش درون‌برنامه‌ای این آدرس وجود ندارد. از دکمه زیر استفاده کنید:
@@ -71,7 +88,7 @@ export function TrailerModal({ item, onClose }: TrailerModalProps) {
                 <span>مشاهده تریلر در پنجره جدید</span>
               </a>
             </div>
-          ) : (
+          ) : parsed ? (
             <div className="flex h-full flex-col">
               <div className="min-h-0 flex-1">
                 <iframe
@@ -100,9 +117,13 @@ export function TrailerModal({ item, onClose }: TrailerModalProps) {
                 </a>
               </div>
             </div>
-          )}
+          ) : null}
         </div>
       </div>
     </div>
   );
+}
+
+function typeSafeParse(raw: string) {
+  return raw.trim() ? parseTrailerUrl(raw) : null;
 }

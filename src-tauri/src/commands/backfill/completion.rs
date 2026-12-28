@@ -87,6 +87,17 @@ fn snapshot(item: &MediaItem) -> Value {
 fn has(p: &Proposal, v: &Value, k: &str) -> bool {
     !missing(&v[k]) || p.changes.iter().any(|d| d.field == k)
 }
+fn local_file_ok(value: Option<&Value>) -> bool {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+        .and_then(|raw| std::fs::metadata(raw).ok())
+        .is_some_and(|meta| meta.is_file() && meta.len() > 0)
+}
+fn local_available(p: &Proposal, v: &Value, key: &str) -> bool {
+    p.changes.iter().any(|d| d.field == key) || local_file_ok(v.get(key))
+}
 fn needs_provider(p: &Proposal, v: &Value) -> bool {
     [
         "overview",
@@ -101,8 +112,8 @@ fn needs_provider(p: &Proposal, v: &Value) -> bool {
     ]
     .iter()
     .any(|k| !has(p, v, k))
-        || (!has(p, v, "posterPath") && !has(p, v, "posterUrl"))
-        || (!has(p, v, "trailerPath") && !has(p, v, "trailerUrl"))
+        || (!local_available(p, v, "posterPath") && !has(p, v, "posterUrl"))
+        || (!local_available(p, v, "trailerPath") && !has(p, v, "trailerUrl"))
 }
 async fn selected(
     conn: &mut sqlx::SqliteConnection,
@@ -136,6 +147,7 @@ fn row(item: &MediaItem) -> LibraryRow {
         poster_path: String::new(),
         backdrop_url: String::new(),
         trailer_path: String::new(),
+        series_id: item.series_id.clone().unwrap_or_default(),
     }
 }
 fn names_match(item: &MediaItem, names: &[&str]) -> bool {
@@ -280,7 +292,7 @@ fn provider_fields(p: &mut Proposal, v: &Value, details: &Value, source: &str) {
         "seasonsCount",
         "episodesCount",
     ] {
-        if k == "trailerUrl" && has(p, v, "trailerPath") {
+        if k == "trailerUrl" && local_available(p, v, "trailerPath") {
             continue;
         }
         add(p, v, k, details[k].clone(), source);
@@ -820,9 +832,16 @@ mod tests {
 
     #[test]
     fn offline_complete_needs_no_provider_and_fills_only_missing() {
+        let dir = std::env::temp_dir().join(format!("cinematec-offline-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let poster = dir.join("poster.jpg");
+        let trailer = dir.join("trailer.mp4");
+        std::fs::write(&poster, b"poster-bytes").unwrap();
+        std::fs::write(&trailer, b"trailer-bytes").unwrap();
         let mut p = proposal();
         let v = json!({"title":"Dark","originalTitle":"Dark","director":"manual","runtime":46,"year":2017,
-        "genres":["Mystery"],"countries":["DE"],"cast":[{"name":"A"}],"posterPath":"local","backdropUrl":"banner","trailerPath":"trailer"});
+        "genres":["Mystery"],"countries":["DE"],"cast":[{"name":"A"}],
+        "posterPath": poster.to_string_lossy(), "backdropUrl":"banner", "trailerPath": trailer.to_string_lossy()});
         let t = organizer::IdentifiedTitle {
             directors: vec!["other".into()],
             synopsis_short: "plot".into(),
@@ -840,6 +859,7 @@ mod tests {
             "TMDb",
         );
         assert_eq!(p.changes.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn indexed_work_benchmark() {
@@ -858,6 +878,7 @@ mod tests {
                     poster_path: None,
                     banner_path: None,
                     trailer_path: None,
+                    trailer_paths: Vec::new(),
                 })
                 .collect();
             let rows: Vec<_> = (0..10000)

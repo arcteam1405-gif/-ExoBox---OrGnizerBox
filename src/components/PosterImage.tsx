@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Film, Shapes, Tv } from 'lucide-react';
 import type { MediaType } from '../types/media';
 import { resolveArtworkSource } from '../utils/imageResolver';
@@ -30,6 +30,25 @@ export function PosterImage({
     ? preferred
     : resolveArtworkSource(localPath, remote, failed);
   const showFallback = !src;
+
+  // A temporary failure (unplugged drive, file replaced, path fixed) must be
+  // retryable without restarting the whole app: clear failed URLs when the
+  // inputs change and when the window becomes active/online again.
+  useEffect(() => {
+    setFailed(new Set());
+  }, [localPath, remote]);
+
+  useEffect(() => {
+    const retry = () => setFailed(new Set());
+    window.addEventListener('focus', retry);
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.removeEventListener('focus', retry);
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
+  }, []);
 
   if (showFallback) {
     return (
