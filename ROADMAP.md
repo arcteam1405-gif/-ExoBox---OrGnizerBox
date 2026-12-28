@@ -7,3 +7,4 @@
 | 2026-12-28 | web | IN-PROGRESS | web | roadmap/2026-12-28-web-02-ci-build-release.md | — | session 02: CI build + pre-release + update path on agent/web branch |
 | 2026-12-28 | web | TESTED | web | roadmap/2026-12-28-web-02-ci-build-release.md | 3e1e3cc0a7256d736bc8b5a04b9dea29bcdf3266 | CI build + prerelease web-build-3; Rust/TS tests green on windows-latest; SHA256 verified |
 | 2026-12-28 | web | IN-PROGRESS | web | roadmap/2026-12-28-web-03-gaps.md | — | session 03: trailer gate, artwork scope, catalog backfill, version grouping |
+| 2026-12-28 | web | TESTED | web | roadmap/2026-12-28-web-03-gaps.md | 7f694e6284658647848d83dbb678de86f1f63218 | catalog trailer gate, artwork scope, backfill dry_run, version grouping; CI run 6 green; web-build-6 SHA verified |
