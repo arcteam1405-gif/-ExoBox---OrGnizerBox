@@ -1,13 +1,26 @@
 # مستندات دائمی EXOBOX (سینماتک مک)
 
 این پوشه مرجع دائمی و مبتنی بر شواهد پروژه EXOBOX است. هدف آن است که یک توسعه‌دهنده یا عامل هوش مصنوعی
-بتواند بدون دسترسی به گفت‌گوهای قبلی، پروژه را بفهمد، آزمایش کند و کار را ادامه دهد.
+بتواند بدون دسترسی به گفت‌وگوهای قبلی، پروژه را بفهمد، آزمایش کند و کار را ادامه دهد.
 
-- تاریخ گردآوری: ۲۰۲۶-۱۲-۲۰
-- مسیر پروژه روی رایانه اصلی: `G:\ExoBox\exobox apps 2\orgnizerbox`
-- مخزن Git: وجود ندارد (`fatal: not a git repository`)؛ تاریخچه از گزارش‌های موجود و فایل‌های واقعی بازسازی شده است.
+- تاریخ گردآوری اولیه: ۲۰۲۶-۱۲-۲۰؛ بازبینی نقشه: ۲۰۲۶-۱۲-۲۸ (نسخهٔ 1.2.1)
+- مخزن Git: `https://github.com/arcteam1405-gif/-ExoBox---OrGnizerBox`؛ شاخهٔ مرجع فعلی: `integration` (`91825b3`)
+- شاخهٔ انتشار: `feature/storage-completion` (هر push روی آن prerelease منتشر می‌کند)
+- وضعیت فعلی: app DB schema 6، catalog scraper schema 5. بعضی اسناد این پوشه به نسخه‌های قبلی (مثلاً 1.1.7 یا schema 5) اشاره دارند؛ برای وضعیت فعلی به `AI/HANDOFF/` و `roadmap/` مراجعه کنید.
 - خط پایه شواهد: کد فعلی، گزارش‌های `docs/qa/EXOBOX_PHASE_01_REPORT.md` تا `EXOBOX_PHASE_03_REPORT.md`،
   دیتابیس‌های فقط‌خواندنی، تست‌های اجراشده و خروجی‌های ترمینال.
+
+## نقطه شروع فعلی (2026-12-28)
+
+- قوانین عامل و جدول «کجا برای چه کاری»: [AGENTS.md](../AGENTS.md)
+- پروتکل چندعاملی و handoff: [SKILL.md](../SKILL.md)
+- جدول مسیر کارها: [ROADMAP.md](../ROADMAP.md)
+- شروع سریع 1.2.1: [AI/START_HERE.md](../AI/START_HERE.md)
+- handoffهای Organizer: [AI/HANDOFF/ORGANIZER.md](../AI/HANDOFF/ORGANIZER.md)، [AI/HANDOFF/OFFLINE_ENRICHMENT.md](../AI/HANDOFF/OFFLINE_ENRICHMENT.md) و [AI/HANDOFF/CATALOG_RECOVERY.md](../AI/HANDOFF/CATALOG_RECOVERY.md)
+- نقشهٔ مالکیت داده‌ها: [AI/DATA_MAP.md](../AI/DATA_MAP.md)
+- فهرست کل مستندات و بایگانی: [MASTER_INDEX.md](../MASTER_INDEX.md)
+- بایگانی گزارش‌های قدیمی: [docs/archive/README.md](archive/README.md)
+- باگ‌ها و کارهای باز: GitHub Issues مخزن
 
 ## برچسب‌های شواهد
 
@@ -27,6 +40,7 @@
 ## نقشه مستندات
 
 - [فهرست مادر همه فایل‌های Markdown](../MASTER_INDEX.md) — محل همه فایل‌های `.md`، وضعیت جدید/قدیمی و بستهٔ ارسال به هوش مصنوعی
+- [بایگانی گزارش‌های قدیمی](archive/README.md) — گزارش‌ها و handoffهای منتقل‌شده از ریشه
 
 ### پروژه
 - [نمای کلی پروژه](project/PROJECT_OVERVIEW.md)
@@ -82,6 +96,7 @@
 - [محیط ویندوز](development/WINDOWS_ENVIRONMENT.md)
 - [پیکربندی](development/CONFIGURATION.md)
 - [عیب‌یابی](development/TROUBLESHOOTING.md)
+- [خط لولهٔ انتشار](development/RELEASE_PIPELINE.md)
 
 ### کنترل کیفیت (QA)
 - [بازبینی نامزدهای ادغام](qa/DUPLICATE_REVIEW.md)
@@ -109,7 +124,7 @@
 - [تغییرات](history/CHANGELOG.md)
 - [تاریخچه فایل‌ها](history/FILE_CHANGE_HISTORY.md)
 - [تصمیم‌های مهندسی](history/ENGINEERING_DECISIONS.md)
-- [تاریخچه نشست‌ها](history/SESSION_HISTORY.md)
+- تاریخچه نشست‌ها (فقط محلی؛ در Git نیست و با `.gitignore` حذف می‌شود)
 
 ### تحویل
 - [تحویل به عامل هوش مصنوعی](handover/AI_HANDOVER.md) — **از این فایل شروع کنید**
