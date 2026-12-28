@@ -363,6 +363,7 @@ pub fn run() {
             commands::media::search_media,
             commands::media::reorder_media,
             commands::backfill::backfill_library_from_catalog,
+            commands::backfill::completion::complete_metadata,
             // مدیریت داده مرکزی (Phase 1): مسیر معتبر کاتالوگ، هویت درایو، سلامت، پشتیبان
             commands::data_manager::data_manager_status,
             commands::data_manager::data_manager_check_integrity,

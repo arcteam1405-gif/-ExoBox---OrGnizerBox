@@ -716,6 +716,34 @@ export function registerLibraryItem(
   return { list: next, item };
 }
 
+/** Resolve an import batch in linear time, keeping incoming order for new rows. */
+export function registerBatch(library: MediaItem[], incoming: MediaItem[]) {
+  const list = library.slice();
+  const byId = new Map<string, number>();
+  const bySource = new Map<string, number>();
+  const source = (v: MediaItem) => normalizePath(
+    v.sourcePath || v.mediaFiles?.primaryFilePath || v.mediaFiles?.sourcePathHint || ''
+  );
+  function index(item: MediaItem, i: number) {
+    byId.set(item.id, i);
+    const path = source(item);
+    if (path && !bySource.has(path)) bySource.set(path, i);
+  }
+  list.forEach(index);
+  const touched = new Set<number>();
+  for (const item of incoming) {
+    const position = byId.get(item.id) ?? bySource.get(source(item)) ?? list.length;
+    const existing = list[position];
+    list[position] = existing ? registerLibraryItem([existing], item).item : item;
+    index(list[position], position);
+    touched.add(position);
+  }
+  return {
+    items: Array.from(touched, i => list[i]),
+    list: [...list.slice(library.length), ...list.slice(0, library.length)],
+  };
+}
+
 export function buildMediaItem(
   entry: Entry,
   driveId: string | null,

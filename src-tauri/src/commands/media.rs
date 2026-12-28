@@ -472,7 +472,13 @@ fn dedupe_items(items: &[MediaItem], existing: &[MediaItem]) -> Vec<MediaItem> {
             buckets.get(&key).into_iter().flatten().chain(pathless.get(&title_key).into_iter().flatten()).copied().find(|&i|identity_matches(&result[i],&next))
         });
         if let Some(i)=index {
+            // The latest explicit synopsis wins only inside a fresh import batch.
+            // An existing stored manual synopsis always has priority.
+            let fresh = !ids.contains(result[i].id.as_str());
             result[i]=merge_media(&result[i],&next);
+            if fresh && !next.overview.trim().is_empty() {
+                result[i].overview = next.overview.clone();
+            }
         } else {
             if source_key(&next).is_none() {
                 pathless.entry(title_key).or_default().push(result.len());
@@ -573,12 +579,13 @@ pub(crate) async fn attach_relations(pool: &SqlitePool, items: &mut [MediaItem])
     attach_relations_on(&mut conn,items).await
 }
 
-async fn attach_relations_on(conn:&mut sqlx::SqliteConnection,items:&mut [MediaItem])-> Result<(),String>{
-    let id = (items.len()==1).then(|| items[0].id.as_str());
+pub(super) async fn attach_relations_on(conn:&mut sqlx::SqliteConnection,items:&mut [MediaItem])-> Result<(),String>{
+    if items.is_empty() {return Ok(());}
+    let ids = serde_json::to_string(&items.iter().map(|m|&m.id).collect::<Vec<_>>()).map_err(|e|e.to_string())?;
     let mut seasons_by_media: HashMap<String, Vec<SeasonInfo>> = HashMap::new();
     let mut query = QueryBuilder::<Sqlite>::new(
         "SELECT media_id, season_number, episode_count, folder_name, episode_files_json, folder_path FROM seasons");
-    if let Some(id)=id {query.push(" WHERE media_id = ").push_bind(id);}
+    query.push(" WHERE media_id IN (SELECT value FROM json_each(").push_bind(&ids).push("))");
     query.push(" ORDER BY media_id ASC, season_number ASC");
     let season_rows=query.build().fetch_all(&mut *conn).await.map_err(db_error)?;
     for row in season_rows.iter() {
@@ -600,7 +607,7 @@ async fn attach_relations_on(conn:&mut sqlx::SqliteConnection,items:&mut [MediaI
     let mut query = QueryBuilder::<Sqlite>::new(
         "SELECT mc.media_id AS media_id, a.name AS name, mc.character_name AS character_name
          FROM media_cast mc JOIN actors a ON a.id = mc.actor_id");
-    if let Some(id)=id {query.push(" WHERE mc.media_id = ").push_bind(id);}
+    query.push(" WHERE mc.media_id IN (SELECT value FROM json_each(").push_bind(&ids).push("))");
     query.push(" ORDER BY mc.media_id ASC, mc.cast_order ASC");
     let cast_rows=query.build().fetch_all(&mut *conn).await.map_err(db_error)?;
     for row in cast_rows.iter() {
@@ -789,7 +796,7 @@ async fn load_stored_paths(
 }
 
 /// ساخت/به‌روزرسانی بازیگران یک اثر (مشترک بین ذخیره آرشیو و داده افزونه).
-async fn sync_cast(
+pub(super) async fn sync_cast(
     tx: &mut sqlx::Transaction<'_, Sqlite>,
     media_id: &str,
     cast: &[CastMember],

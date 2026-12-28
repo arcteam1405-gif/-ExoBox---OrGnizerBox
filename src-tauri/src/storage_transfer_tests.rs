@@ -30,7 +30,7 @@ impl Drop for TempDir {
     }
 }
 
-fn make_video(path: &Path, secs: u32) {
+pub(crate) fn make_video(path: &Path, secs: u32) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).expect("پوشه ویدئو");
     }

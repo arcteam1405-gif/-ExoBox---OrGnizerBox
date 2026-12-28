@@ -2030,8 +2030,7 @@ async fn set_storage_dir_impl(
     dir: String,
 ) -> Result<CatalogStorageReport, String> {
     let trimmed = dir.trim();
-    let mut settings = super::settings::load_settings(&state.app_dir);
-    let previous_settings = settings.clone();
+    let settings = super::settings::load_settings(&state.app_dir);
     let default_dir = default_catalog_dir(state);
     let location = super::data_manager::resolve_catalog(&state.app_dir, &settings);
     if location.state != "ok" && (location.configured || location.state != "missing") {
@@ -2148,7 +2147,6 @@ async fn set_storage_dir_impl(
     )
     .await
     {
-        let _ = super::settings::save_settings(&state.app_dir, &previous_settings);
         return Err(format!(
             "کاتالوگ مقصد اعتبارسنجی نشد؛ مسیر قبلی حفظ شد: {error}"
         ));

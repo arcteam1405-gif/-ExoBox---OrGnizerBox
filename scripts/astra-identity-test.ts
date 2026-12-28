@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {registerLibraryItem} from '../src/components/organizer/model';
+import {registerBatch, registerLibraryItem} from '../src/components/organizer/model';
 import {workIdentityKey} from '../src/utils/libraryVersions';
 import type {MediaItem} from '../src/types/media';
 const film = {id:'old', mediaType:'movie', title:'Saved', notes:'mine', sourcePath:'G:/x.mkv', mediaFiles:{posterPath:'local'}, organizationStatus:'moved',year:null} as MediaItem;
@@ -16,4 +16,7 @@ const checks = [
  workIdentityKey(tv)!==workIdentityKey({...tv,seasonNumber:null})
 ];
 assert.deepEqual(checks,checks.map(()=>true));
-console.log('11 Astra identity checks passed');
+const batch=registerBatch([film],Array.from({length:100},(_,i)=>({...incoming,id:'fresh'+i})));
+assert.equal(batch.list.length,1);
+assert.deepEqual(batch.items.map(x=>[x.id,x.notes]),[['old','mine']]);
+console.log('13 Astra identity checks passed');

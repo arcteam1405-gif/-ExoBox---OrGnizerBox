@@ -108,69 +108,17 @@ fn pick_match<'a>(
     title: &str,
     year: Option<i64>,
 ) -> Option<&'a serde_json::Value> {
-    results
-        .iter()
-        .filter(|entry| {
-            entry
-                .get("id")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or(0)
-                > 0
-        })
-        .max_by_key(|entry| {
-            let name = entry
-                .get("title")
-                .or_else(|| entry.get("name"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let original = entry
-                .get("original_title")
-                .or_else(|| entry.get("original_name"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let release = entry
-                .get("release_date")
-                .or_else(|| entry.get("first_air_date"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let entry_year = release.get(0..4).and_then(|part| part.parse::<i64>().ok());
-            // عنوان بومی/فارسی ممکن است کاملاً متفاوت باشد؛ عنوان اصلی هم
-            // بررسی می‌شود تا «Inception» با عنوان فارسی «تلقین» پیدا شود.
-            let mut score = title_score(title, name).max(title_score(title, original));
-            if let (Some(expected), Some(actual)) = (year, entry_year) {
-                if expected == actual {
-                    score += 30;
-                } else if (expected - actual).abs() <= 1 {
-                    score += 10;
-                } else {
-                    score -= 15;
-                }
-            }
-            // محبوبیت و تعداد رأی، تکراری‌های کم‌بازدید را عقب می‌اندازد.
-            let popularity = entry
-                .get("popularity")
-                .and_then(serde_json::Value::as_f64)
-                .unwrap_or(0.0);
-            let votes = entry
-                .get("vote_count")
-                .and_then(serde_json::Value::as_f64)
-                .unwrap_or(0.0);
-            score += popularity.ln_1p() as i32 + votes.ln_1p() as i32;
-            score
-        })
-        .filter(|entry| {
-            let name = entry
-                .get("title")
-                .or_else(|| entry.get("name"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let original = entry
-                .get("original_title")
-                .or_else(|| entry.get("original_name"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            title_score(title, name).max(title_score(title, original)) > 0
-        })
+    let key=normalize(title);
+    if key.is_empty(){return None;}
+    let mut exact=results.iter().filter(|entry|{
+        let actual=["release_date","first_air_date"].iter().find_map(|k|entry[*k].as_str()?.get(..4)?.parse::<i64>().ok());
+        entry["id"].as_i64().is_some_and(|id|id>0)
+            && (year.is_none() || year==actual)
+            && ["title","name","original_title","original_name"].iter().any(|k|
+                entry[*k].as_str().is_some_and(|v|normalize(v)==key))
+    });
+    let best=exact.next()?;
+    exact.next().is_none().then_some(best)
 }
 
 fn string_list(value: &serde_json::Value, key: &str) -> Vec<String> {
@@ -508,6 +456,9 @@ pub async fn enrich_for(
         };
     }
 
+    if cleaned.contains(['/', '\\', ':']) || cleaned.len()>300 {
+        return MediaEnrichment {error:Some("عنوان نیازمند بررسی است".into()),..Default::default()};
+    }
     let key = cache_key(cleaned, year, kind);
     if let Ok(cache) = state.enrich_cache.read() {
         if let Some(hit) = cache.get(&key) {
@@ -516,6 +467,7 @@ pub async fn enrich_for(
     }
 
     let result = enrich_inner(state, cleaned, year, kind).await;
+    if result.error.is_some() {return result;}
     if let Ok(mut cache) = state.enrich_cache.write() {
         cache.insert(key, result.clone());
         if cache.len() > 150 {
@@ -589,6 +541,16 @@ mod tests {
     fn scores_exact_title_highest() {
         assert!(title_score("Dune", "Dune") > title_score("Dune", "Dune Part Two"));
         assert!(title_score("dune part two", "Dune: Part Two") > 0);
+    }
+
+    #[test]
+    fn declines_wrong_first_result_and_ambiguous_remakes() {
+        let results=vec![json!({"id":1,"title":"Wrong","release_date":"2021-01-01","popularity":9999}),
+            json!({"id":2,"title":"Dune","release_date":"2021-01-01"}),
+            json!({"id":3,"title":"Dune","release_date":"1984-01-01"})];
+        assert_eq!(pick_match(&results,"Dune",Some(2021)).unwrap()["id"],2);
+        assert!(pick_match(&results,"Dune",None).is_none());
+        assert!(pick_match(&results,"Dune",Some(1999)).is_none());
     }
 
     #[test]

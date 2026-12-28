@@ -78,15 +78,22 @@ async function persistSnapshot(snapshot: DesktopSnapshot): Promise<void> {
   await persistLibrary(snapshot.library);
 }
 
-export async function persistLibrary(items: MediaItem[]): Promise<void> {
-  if (!isDesktop()) return;
+let libraryWrite = Promise.resolve(false);
+export function persistLibrary(items: MediaItem[]): Promise<boolean> {
+  libraryWrite = libraryWrite.then(() => writeLibrary(items));
+  return libraryWrite;
+}
+async function writeLibrary(items: MediaItem[]): Promise<boolean> {
+  if (!isDesktop()) return false;
   try {
     await invokeCommand<number>('save_library', { items });
+    return true;
   } catch (error) {
     console.error(
       '[desktop] ذخیره آرشیو در SQLite ناموفق بود:',
       toDisplayError(error, 'خطای نامشخص')
     );
+    return false;
   }
 }
 

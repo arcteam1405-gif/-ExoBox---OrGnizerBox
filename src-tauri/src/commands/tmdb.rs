@@ -183,13 +183,12 @@ fn trailer_of(fa: &Value, en: &Value) -> String {
         .iter()
         .find(|video| is_youtube(video) && kind(video) == "Trailer" && video.get("official").and_then(Value::as_bool) == Some(true))
         .or_else(|| videos.iter().find(|video| is_youtube(video) && kind(video) == "Trailer"))
-        .or_else(|| videos.iter().find(|video| is_youtube(video) && kind(video) == "Teaser"))
-        .or_else(|| videos.iter().find(|video| is_youtube(video)));
+        ;
 
     match chosen {
         Some(video) => {
             let key = text(video, "key");
-            if key.is_empty() {
+            if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'-'|b'_')) {
                 String::new()
             } else {
                 format!("https://www.youtube.com/watch?v={key}")
@@ -311,23 +310,76 @@ pub(crate) async fn get_json(
         request = request.bearer_auth(&api_key);
     }
 
-    let response = request
-        .send()
-        .await
-        .map_err(|error| format!("TMDB_CONNECTION_FAILED: {error}"))?;
+    send_json(request).await
+}
+
+async fn send_json(request:reqwest::RequestBuilder)->Result<Value,String>{
+    let retry = request.try_clone();
+    let first = request.send().await;
+    let delay = match &first {
+        Err(err) if err.is_timeout() || err.is_connect() => Some(1),
+        Ok(r) if r.status().as_u16()==429 => r.headers().get("retry-after")
+            .and_then(|v|v.to_str().ok()).and_then(|s|s.parse::<u64>().ok()).filter(|s|*s<=15),
+        Ok(r) if matches!(r.status().as_u16(),502..=504) => Some(2),
+        _=>None,
+    };
+    let response = if let (Some(delay),Some(retry))=(delay,retry) {
+        tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+        retry.send().await
+    } else {first}.map_err(|_|"TMDB_CONNECTION_FAILED".to_string())?;
     let status = response.status();
     let body = response
         .text()
         .await
-        .map_err(|error| format!("TMDB_RESPONSE_READ_FAILED: {error}"))?;
+        .map_err(|_| "TMDB_RESPONSE_READ_FAILED".to_string())?;
 
     if !status.is_success() {
-        let short: String = body.chars().take(240).collect();
-        return Err(format!("TMDB_HTTP_{}: {short}", status.as_u16()));
+        return Err(format!("TMDB_HTTP_{}", status.as_u16()));
     }
 
     serde_json::from_str::<Value>(&body)
         .map_err(|error| format!("TMDB_RESPONSE_PARSE_FAILED: {error}"))
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+    use std::io::{Read,Write};
+
+    async fn fixture(status:u16,body:&'static str)->Result<Value,String>{
+        let socket=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr=socket.local_addr().unwrap();
+        let service=std::thread::spawn(move || {
+            for n in 0..if status==429 || status==503 {2} else {1} {
+                let (mut stream,_)=socket.accept().unwrap();
+                let mut buf=[0;4096];
+                let _=stream.read(&mut buf).unwrap();
+                let code=if n==0{status}else{200};
+                write!(stream,"HTTP/1.1 {code} Test\r\nConnection: close\r\nRetry-After: 0\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let result=send_json(reqwest::Client::builder().no_proxy().build().unwrap()
+            .get(format!("http://{addr}/fixture"))).await;
+        service.join().unwrap();
+        result
+    }
+    #[tokio::test]
+    async fn http_status_handling_and_temporary_failures(){
+        for n in [401,404,500] {
+            assert_eq!(fixture(n,"private details").await.unwrap_err(),format!("TMDB_HTTP_{n}"));
+        }
+        for n in [429,503] {
+            assert_eq!(fixture(n,"{\"id\":11}").await.unwrap()["id"],11);
+        }
+        assert!(fixture(200,"invalid json").await.unwrap_err().starts_with("TMDB_RESPONSE_PARSE_FAILED"));
+    }
+
+    #[test]
+    fn unrelated_video_is_not_a_trailer(){
+        let video=|kind:&str|json!({"videos":{"results":[{"site":"YouTube","key":"fixture","type":kind}]}});
+        assert!(trailer_of(&video("Teaser"),&video("Featurette")).is_empty());
+        assert!(trailer_of(&video("Interview"),&video("Trailer")).ends_with("fixture"));
+    }
 }
 
 fn search_endpoint(media_type: &str) -> (&'static str, Option<&'static str>) {
@@ -421,6 +473,9 @@ pub(crate) async fn details_value(
     );
     let (fa_result, en_result) = tokio::join!(fa_future, en_future);
 
+    if matches!((&fa_result,&en_result),(Err(a),Err(b)) if (a=="TMDB_HTTP_404") != (b=="TMDB_HTTP_404")) {
+        return Err("TMDB_PARTIAL_FAILURE".into());
+    }
     if fa_result.is_err() && en_result.is_err() {
         return Err(fa_result
             .err()
@@ -431,6 +486,12 @@ pub(crate) async fn details_value(
     let fa = fa_result.unwrap_or(Value::Null);
     let en = en_result.unwrap_or(Value::Null);
 
+    for response in [&fa,&en].into_iter().filter(|v| !v.is_null()) {
+        if response.get("id").and_then(Value::as_i64)!=Some(tmdb_id) ||
+            !response.get(if raw_type=="tv" {"name"} else {"title"}).is_some_and(Value::is_string) {
+            return Err("TMDB_INVALID_DETAILS".into());
+        }
+    }
     let title = first_non_empty(&[
         text(&fa, "title"),
         text(&fa, "name"),
@@ -514,6 +575,7 @@ pub(crate) async fn details_value(
 
     Ok(json!({
         "tmdbId": tmdb_id,
+        "partial": fa.is_null() || en.is_null(),
         "mediaType": if raw_type == "tv" { "series" } else { "movie" },
         "title": title,
         "originalTitle": original_title,

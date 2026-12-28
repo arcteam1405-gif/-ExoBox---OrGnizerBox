@@ -401,7 +401,7 @@ fn parse_text_list(raw: Option<String>) -> Vec<String> {
     out
 }
 
-async fn load_title_columns(pool: &SqlitePool) -> Result<HashSet<String>, String> {
+pub(super) async fn load_title_columns(pool: &SqlitePool) -> Result<HashSet<String>, String> {
     let rows = sqlx::query("PRAGMA table_info(titles)")
         .fetch_all(pool)
         .await
@@ -548,7 +548,10 @@ async fn load_asset_path(
     .fetch_all(pool)
     .await
     .ok()?;
-    rows.iter().find_map(|row|resolve_asset_path(catalog_dir,&opt_text_of(row, "file_path")?))
+    rows.iter().find_map(|row| {
+        let path=resolve_asset_path(catalog_dir,&opt_text_of(row, "file_path")?)?;
+        super::backfill::completion::valid_image(Path::new(&path)).then_some(path)
+    })
 }
 
 async fn load_poster_path(pool: &SqlitePool, catalog_dir: &Path, title_id: &str) -> Option<String> {
@@ -591,6 +594,17 @@ async fn load_cast(pool: &SqlitePool, title_id: &str) -> Vec<String> {
         }
     }
     names
+}
+
+pub(super) async fn completion_title(pool:&SqlitePool, cols:&HashSet<String>, root:&Path, id:&str)->Result<Option<IdentifiedTitle>,String>{
+    let Some(t)=load_title(pool,cols,root,id).await? else {return Ok(None)};
+    Ok(Some(IdentifiedTitle{
+        id:t.id, kind:t.kind,title_fa:t.title_fa,title_en:t.title_en,year:t.year,tmdb_id:t.tmdb_id,imdb_id:t.imdb_id,
+        genres:t.genres,countries:t.countries,imdb_rating:t.imdb_rating,synopsis_short:t.synopsis_short,
+        synopsis_full:t.synopsis_full,directors:t.directors,cast:load_cast(pool,id).await,
+        poster_path:t.poster_path,banner_path:t.banner_path,trailer_path:t.trailer_path,
+        ..Default::default()
+    }))
 }
 
 async fn load_versions(pool: &SqlitePool, title_id: &str) -> Vec<CatalogVersionInfo> {
