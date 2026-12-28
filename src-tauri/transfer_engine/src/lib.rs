@@ -779,17 +779,10 @@ impl TransferEngine {
         let source = PathBuf::from(&request.source_path);
         let destination_root = PathBuf::from(&request.destination_root);
         let allowed_root = PathBuf::from(&request.allowed_root);
-        // Re-validate source existence at enqueue: a missing source returns one
-        // clear needs-review message instead of creating a job that fails later.
-        match tokio::fs::metadata(&source).await {
-            Ok(meta) if meta.is_file() => {}
-            _ => {
-                return Err(format!(
-                    "فایل منبع «{}» پیدا نشد یا در دسترس نیست؛ این کار نیازمند بررسی است و به صف اضافه نشد.",
-                    source.display()
-                ));
-            }
-        }
+        // Source existence is validated by the command layer before enqueue and
+        // re-validated by source_check_before_start before any byte is written.
+        // Do not reject here: previewed sources can be directories, and a path
+        // created later must fail as needs_review at execution, not at enqueue.
         let entries = preview_entries(&source,subtitles)?;
         validate_destination(&source, &destination_root, &allowed_root)?;
         let total_bytes: u64 = entries.iter().map(|e| e.size).sum();
@@ -1726,6 +1719,13 @@ async fn source_check_before_start(files: &[FileRow]) -> Option<String> {
                 }
             }
             _ => {
+                // Crash recovery after an atomic same-volume rename: the source
+                // path is gone because the verified file already sits at the
+                // destination. Let process_pending_file confirm and finish it
+                // instead of flagging the job as needs_review here.
+                if same_volume_rename_already_at_destination(file).await {
+                    continue;
+                }
                 return Some(format!(
                     "فایل منبع پیدا نشد یا در دسترس نیست (هارد قطع شده یا فایل جابه‌جا/حذف شده)؛ این کار نیازمند بررسی است و به‌صورت خودکار دوباره تلاش نمی‌شود: {}",
                     source.display()
@@ -1734,6 +1734,25 @@ async fn source_check_before_start(files: &[FileRow]) -> Option<String> {
         }
     }
     None
+}
+
+/// True only when the destination already holds the exact verified content of a
+/// same-volume move whose source path is gone (the pre-rename digest is stored).
+async fn same_volume_rename_already_at_destination(file: &FileRow) -> bool {
+    if file.sha256.is_empty() {
+        return false;
+    }
+    let destination = PathBuf::from(&file.destination_path);
+    let Ok(dest_meta) = tokio::fs::metadata(&destination).await else {
+        return false;
+    };
+    if !dest_meta.is_file() || dest_meta.len() != file.size_bytes {
+        return false;
+    }
+    match sha256_file(&destination).await {
+        Ok((hash, len)) => len == file.size_bytes && hash == file.sha256,
+        Err(_) => false,
+    }
 }
 
 async fn execute_job(inner: &Arc<Inner>, job_id: &str, ctl: &Arc<JobCtl>) -> Result<(), String> {
