@@ -116,6 +116,18 @@ jobs:
           $stillMissing = @($required | Where-Object { -not (Test-Path (Join-Path $env:GITHUB_WORKSPACE $_)) })
           if ($stillMissing.Count -gt 0) { throw "Native Windows packages are missing: $($stillMissing -join ', ')" }
 
+      # Three real-video library tests generate a clip with ffmpeg/ffprobe.
+      # The runner image does not ship ffmpeg, so install it from Chocolatey.
+      - name: Install ffmpeg for real-video Rust tests
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'ffmpeg installation failed' }
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { throw 'ffmpeg is not in PATH after installation' }
+          ffprobe -version
+          if ($LASTEXITCODE -ne 0) { throw 'ffprobe is not in PATH after installation' }
+
       - name: TransferEngine tests
         shell: pwsh
         run: |
