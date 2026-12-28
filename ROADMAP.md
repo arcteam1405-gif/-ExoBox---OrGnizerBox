@@ -4,3 +4,4 @@
 |---|---|---|---|---|---|---|
 | 2026-12-28 | web | IN-PROGRESS | web | roadmap/2026-12-28-web-01-organizer-media-fixes.md | — | fix animation/series recognition, offline artwork, local trailers, duplicates, stale sources, year guard |
 | 2026-12-28 | web | TESTED | web | roadmap/2026-12-28-web-01-organizer-media-fixes.md | 2284315b6331909d146d73926181d764704a5bf7 | N1-N4 + BUG-05/06 fixed; TS tests pass; Rust/GUI BLOCKED on web VM |
+| 2026-12-28 | web | IN-PROGRESS | web | roadmap/2026-12-28-web-02-ci-build-release.md | — | session 02: CI build + pre-release + update path on agent/web branch |
