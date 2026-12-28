@@ -1061,6 +1061,7 @@ export function IncompleteOrganizer({
                       <div className="aspect-[3/4] w-32 sm:w-36 shrink-0 overflow-hidden rounded-xl border border-white/[0.1] bg-[#181b22] shadow-lg shadow-black/40 mx-auto sm:mx-0">
                         <PosterImage
                           src={activeItem.posterUrl}
+                          localPath={activeItem.mediaFiles?.posterPath}
                           title={activeItem.title || 'عنوان اثر'}
                           originalTitle={activeItem.originalTitle}
                           year={activeItem.year}

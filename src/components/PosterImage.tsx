@@ -1,14 +1,9 @@
 import { useState } from 'react';
-import { convertFileSrc } from '@tauri-apps/api/core';
-import { isDesktop } from '../lib/desktop/tauri';
-
-export function artworkSource(path?: string | null) {
-  if (!path) return undefined;
-  if (/^(?:[a-z]:[\\/]|\\\\)/i.test(path)) return isDesktop() ? convertFileSrc(path) : undefined;
-  return path;
-}
 import { Film, Shapes, Tv } from 'lucide-react';
 import type { MediaType } from '../types/media';
+import { resolveArtworkSource } from '../utils/imageResolver';
+
+export { artworkSource } from '../utils/imageResolver';
 
 interface PosterImageProps {
   src?: string;
@@ -30,8 +25,10 @@ export function PosterImage({
   className = '',
 }: PosterImageProps) {
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
-  const src = [remote?.startsWith('data:') ? remote : undefined, artworkSource(localPath), artworkSource(remote)]
-    .find(url => url && !failed.has(url));
+  const preferred = remote?.startsWith('data:') ? remote : undefined;
+  const src = preferred && !failed.has(preferred)
+    ? preferred
+    : resolveArtworkSource(localPath, remote, failed);
   const showFallback = !src;
 
   if (showFallback) {

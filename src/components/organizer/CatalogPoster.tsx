@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import { convertFileSrc } from '@tauri-apps/api/core';
 import { Film, Tv } from 'lucide-react';
-import { isDesktop } from '../../lib/desktop/tauri';
+import { localArtworkSource } from '../../utils/imageResolver';
 
 interface CatalogPosterProps {
   path?: string | null;
@@ -14,7 +13,7 @@ interface CatalogPosterProps {
 export function CatalogPoster({ path, title, kind, className = '' }: CatalogPosterProps) {
   const [failed, setFailed] = useState<string | null>(null);
   const trimmed = path?.trim() || '';
-  const src = trimmed && isDesktop() ? convertFileSrc(trimmed) : '';
+  const src = localArtworkSource(trimmed) ?? '';
   const showFallback = !src || failed === src;
   if (showFallback) {
     return (
