@@ -147,6 +147,11 @@ pub struct IdentifiedTitle {
     pub has_dub: bool,
     pub has_hardsub: bool,
     pub has_sub: bool,
+    /// Catalog animation flag (existing catalog column or genres; no schema change).
+    #[serde(default)]
+    pub is_animation: bool,
+    #[serde(default)]
+    pub animation_type: Option<String>,
     pub latest_season: Option<i64>,
     pub latest_episode: Option<i64>,
     pub seasons: Vec<CatalogSeasonInfo>,
@@ -286,6 +291,8 @@ struct TitleRecord {
     has_dub: bool,
     has_hardsub: bool,
     has_sub: bool,
+    is_animation: bool,
+    animation_type: Option<String>,
     latest_season: Option<i64>,
     latest_episode: Option<i64>,
     directors: Vec<String>,
@@ -433,7 +440,8 @@ async fn load_title(
         "SELECT id, type, {} AS title_fa, {} AS title_en, {} AS title_en_norm, {} AS aka, \
                 {} AS year, {} AS imdb_id, {} AS tmdb_id, {} AS genres, {} AS countries, \
                 {} AS imdb_rating, {} AS synopsis_short, {} AS has_dub, {} AS has_hardsub, \
-                {} AS has_sub, {} AS latest_season, {} AS latest_episode, \
+                {} AS has_sub, {} AS is_animation, {} AS animation_type, \
+                {} AS latest_season, {} AS latest_episode, \
                 {} AS directors, {} AS synopsis_full \
          FROM titles WHERE id = ? LIMIT 1",
         col_expr(columns, "title_fa"),
@@ -450,6 +458,8 @@ async fn load_title(
         col_expr(columns, "has_dub"),
         col_expr(columns, "has_hardsub"),
         col_expr(columns, "has_sub"),
+        col_expr(columns, "is_animation"),
+        col_expr(columns, "animation_type"),
         col_expr(columns, "latest_season"),
         col_expr(columns, "latest_episode"),
         col_expr(columns, "directors"),
@@ -486,6 +496,8 @@ async fn load_title(
         has_dub: flag_of(&row, "has_dub"),
         has_hardsub: flag_of(&row, "has_hardsub"),
         has_sub: flag_of(&row, "has_sub"),
+        is_animation: flag_of(&row, "is_animation"),
+        animation_type: opt_text_of(&row, "animation_type"),
         latest_season: int_of(&row, "latest_season"),
         latest_episode: int_of(&row, "latest_episode"),
         directors: parse_text_list(opt_text_of(&row, "directors")),
@@ -614,6 +626,20 @@ async fn build_identified_title(pool: &SqlitePool, record: &TitleRecord) -> Iden
     let versions = load_versions(pool, &record.id).await;
     let qualities = load_qualities(pool, &record.id).await;
     let cast = load_cast(pool, &record.id).await;
+    let genres = record.genres.clone();
+    let is_animation = record.is_animation
+        || record
+            .animation_type
+            .as_deref()
+            .map(|value| value.to_lowercase().contains("animation"))
+            .unwrap_or(false)
+        || genres.iter().any(|genre| {
+            let lower = genre.to_lowercase();
+            lower.contains("انیمیشن")
+                || lower.contains("انیمه")
+                || lower.contains("animation")
+                || lower.contains("anime")
+        });
     IdentifiedTitle {
         id: record.id.clone(),
         kind: record.kind.clone(),
@@ -623,7 +649,7 @@ async fn build_identified_title(pool: &SqlitePool, record: &TitleRecord) -> Iden
         year: record.year,
         imdb_id: record.imdb_id.clone(),
         tmdb_id: record.tmdb_id.clone(),
-        genres: record.genres.clone(),
+        genres,
         countries: record.countries.clone(),
         imdb_rating: record.imdb_rating,
         synopsis_short: record.synopsis_short.clone(),
@@ -631,6 +657,8 @@ async fn build_identified_title(pool: &SqlitePool, record: &TitleRecord) -> Iden
         has_dub: record.has_dub,
         has_hardsub: record.has_hardsub,
         has_sub: record.has_sub,
+        is_animation,
+        animation_type: record.animation_type.clone(),
         latest_season: record.latest_season,
         latest_episode: record.latest_episode,
         seasons,

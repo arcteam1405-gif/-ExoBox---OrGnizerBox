@@ -276,3 +276,35 @@ fn handoff_movies_series_persian_and_edges() {
     assert_eq!(audio.container.as_deref(), Some("FLAC"));
     assert_eq!((audio.title.as_str(), audio.episode), ("Album", None));
 }
+
+// Handoff acceptance fixtures for the organizer web session (N1).
+// Run with the standalone binary; catalog animation flags are covered by the
+// TS model test `scripts/organizer-animation-kind-test.ts`.
+#[test]
+fn web_session_animation_fixtures() {
+    for (name, title, season, episode) in [
+        ("Go.Away.Unicorn.S01E01.1080p.mkv", "Go Away Unicorn", Some(1), Some(1)),
+        ("Wednesday.S02E01.1080p.mkv", "Wednesday", Some(2), Some(1)),
+        ("Al.Hashasheen.S01E01.1080p.mkv", "Al Hashasheen", Some(1), Some(1)),
+    ] {
+        let p = parse_release_name(name);
+        assert_eq!(p.title, title, "{name}");
+        assert_eq!(p.season, season, "{name}");
+        assert_eq!(p.episode, episode, "{name}");
+    }
+    let unicorn_year = parse_release_name("Go Away Unicorn (2018) S01E01.mkv");
+    assert!(
+        unicorn_year.title.to_lowercase().contains("go away unicorn"),
+        "unexpected title: {}",
+        unicorn_year.title
+    );
+    assert_eq!(unicorn_year.season, Some(1));
+    assert_eq!(unicorn_year.episode, Some(1));
+
+    let hoppers = parse_release_name("Hoppers.2026.1080p.BluRay.mkv");
+    assert_eq!(hoppers.title, "Hoppers");
+    assert_eq!(hoppers.year, Some(2026));
+    assert_eq!(hoppers.season, None);
+    assert_eq!(hoppers.episode, None);
+}
+

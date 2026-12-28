@@ -633,6 +633,21 @@ export function recognitionBand(entry: Entry) {
   return 'نامشخص';
 }
 
+const ANIMATION_GENRE_PATTERN = /انیمیشن|انیمه|animation|anime/i;
+
+/** True when the catalog (or already-persisted genres) marks this title as animation. */
+export function isAnimationTitle(
+  title: Pick<OrganizerIdentifiedTitle, 'isAnimation' | 'animationType' | 'genres'> | null | undefined
+): boolean {
+  if (!title) return false;
+  if (title.isAnimation === true) return true;
+  const animationType = (title.animationType ?? '').trim().toLowerCase();
+  if (animationType === 'animation_movie' || animationType === 'animation_series' || animationType === 'animation') {
+    return true;
+  }
+  return (title.genres ?? []).some((genre) => ANIMATION_GENRE_PATTERN.test(genre));
+}
+
 export function buildMediaItem(
   entry: Entry,
   driveId: string | null,
@@ -641,6 +656,8 @@ export function buildMediaItem(
   const title = entry.chosen;
   if (!title) return null;
   const isSeries = title.kind === 'series';
+  const animation = isAnimationTitle(title);
+  const mediaType: MediaItem['mediaType'] = animation ? 'animation' : isSeries ? 'series' : 'movie';
   const tech = parseTech(
     entry.file.fileName,
     entry.result,
@@ -649,7 +666,8 @@ export function buildMediaItem(
   );
   return {
     id: mediaIdForPath(entry.file.path),
-    mediaType: isSeries ? 'series' : 'movie',
+    mediaType,
+    animationFormat: animation ? (isSeries ? 'series' : 'movie') : undefined,
     title: title.titleFa || title.titleEn || entry.file.fileName,
     originalTitle: title.titleEn || title.titleFa || undefined,
     year: title.year ?? null,

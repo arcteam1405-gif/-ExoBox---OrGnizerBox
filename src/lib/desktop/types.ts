@@ -721,6 +721,9 @@ export interface OrganizerCatalogSeason {
 export interface OrganizerIdentifiedTitle {
   id: string;
   kind: string;
+  /** Catalog animation flag (when the catalog exposes it). */
+  isAnimation?: boolean;
+  animationType?: string | null;
   titleFa: string;
   titleEn: string;
   aka: string[];
