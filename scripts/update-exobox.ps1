@@ -17,10 +17,16 @@ Do not start EXOBOX after a successful update.
 
 .PARAMETER InfoOnly
 Only show the latest release version/commit and exit without installing.
+
+.PARAMETER Tag
+Optional exact release tag to install (for example `web-build-12` or
+`windows-latest`). When omitted, the newest non-draft prerelease that carries
+release-metadata.json is used (agent web builds and the rolling channel).
 #>
 param(
     [switch]$NoLaunch,
-    [switch]$InfoOnly
+    [switch]$InfoOnly,
+    [string]$Tag = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,8 +42,6 @@ $Channel = 'windows-latest'
 $ExpectedProduct = 'Cinematec Mac'
 $ExpectedIdentifier = 'com.cinematec.organizer'
 $ExpectedInstallerName = 'EXOBOX-Setup-windows-x64.exe'
-$ReleaseApiUrl = "https://api.github.com/repos/$Repo/releases/tags/$Channel"
-$ReleaseDownloadBase = "https://github.com/$Repo/releases/download/$Channel"
 $DataDir = Join-Path $env:APPDATA $ExpectedIdentifier
 $workDir = Join-Path $env:TEMP ("exobox-update-" + [Guid]::NewGuid().ToString('N'))
 $exitCode = 0
@@ -121,18 +125,37 @@ try {
     New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
     Write-Host 'EXOBOX updater - channel windows-latest'
-    Write-Host "Checking release: https://github.com/$Repo/releases/tag/$Channel"
+    Write-Host "Repository: https://github.com/$Repo/releases"
 
-    Assert-HttpsUrl -Url $ReleaseApiUrl -ExpectedPrefix 'https://api.github.com/'
     $headers = @{
         'User-Agent' = 'EXOBOX-Updater'
         'Accept' = 'application/vnd.github+json'
     }
-    $release = Invoke-RestMethod -Uri $ReleaseApiUrl -Headers $headers -UseBasicParsing -TimeoutSec 60
-    if (-not $release) { throw 'No release found for the windows-latest channel.' }
-    if ([string]$release.tag_name -ne $Channel) { throw "Unexpected release tag: $($release.tag_name)" }
-    if (-not [bool]$release.prerelease) { throw 'The windows-latest release is not marked as a prerelease.' }
-    if ([bool]$release.draft) { throw 'The windows-latest release is still a draft.' }
+    if ($Tag) {
+        $selectedTag = $Tag
+        $ReleaseApiUrl = "https://api.github.com/repos/$Repo/releases/tags/$selectedTag"
+        Assert-HttpsUrl -Url $ReleaseApiUrl -ExpectedPrefix 'https://api.github.com/'
+        $release = Invoke-RestMethod -Uri $ReleaseApiUrl -Headers $headers -UseBasicParsing -TimeoutSec 60
+    } else {
+        # The releases list is newest first and includes prereleases.
+        $listUrl = "https://api.github.com/repos/$Repo/releases?per_page=30"
+        Assert-HttpsUrl -Url $listUrl -ExpectedPrefix 'https://api.github.com/'
+        $releases = @(Invoke-RestMethod -Uri $listUrl -Headers $headers -UseBasicParsing -TimeoutSec 60)
+        $candidate = @($releases | Where-Object {
+            $_ -and -not [bool]$_.draft -and [bool]$_.prerelease -and
+            @($_.assets | Where-Object { $_.name -eq 'release-metadata.json' }).Count -gt 0
+        }) | Select-Object -First 1
+        if (-not $candidate) { throw 'No prerelease with release-metadata.json was found.' }
+        $release = $candidate
+        $selectedTag = [string]$release.tag_name
+    }
+    if (-not $release) { throw 'No release found for the requested channel.' }
+    if ($selectedTag -notmatch '^(windows-latest|web-build-\d+)$') { throw "Unexpected release tag: $selectedTag" }
+    if ([string]$release.tag_name -ne $selectedTag) { throw "Unexpected release tag: $($release.tag_name)" }
+    if (-not [bool]$release.prerelease) { throw 'The selected release is not marked as a prerelease.' }
+    if ([bool]$release.draft) { throw 'The selected release is still a draft.' }
+    $ReleaseDownloadBase = "https://github.com/$Repo/releases/download/$selectedTag"
+    Write-Host "Selected release tag: $selectedTag"
 
     $metadataAsset = @($release.assets | Where-Object { $_.name -eq 'release-metadata.json' }) | Select-Object -First 1
     if (-not $metadataAsset) { throw 'release-metadata.json is missing from the release.' }

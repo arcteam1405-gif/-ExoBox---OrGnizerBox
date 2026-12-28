@@ -4,7 +4,8 @@ rem EXOBOX one-command updater for Windows.
 rem Fetches the latest updater script from the official repository over HTTPS,
 rem then runs it. The installer itself is SHA-256 verified before execution.
 set "REPO=arcteam1405-gif/-ExoBox---OrGnizerBox"
-set "BRANCH=feature/storage-completion"
+rem The updater script on this branch knows the agent web build tags (web-build-*).
+set "BRANCH=agent/web/organizer-media-fixes"
 set "UPDATER_URL=https://raw.githubusercontent.com/%REPO%/%BRANCH%/scripts/update-exobox.ps1"
 set "DOWNLOADED_PS1=%TEMP%\exobox-update-exobox.ps1"
 set "LOCAL_PS1=%~dp0scripts\update-exobox.ps1"

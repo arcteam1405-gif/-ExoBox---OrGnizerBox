@@ -1,0 +1,355 @@
+name: Windows Agent Web Build
+
+# Builds, tests and publishes a PRE-RELEASE for every push to an agent/web/**
+# branch. It never touches the rolling `windows-latest` prerelease. The release
+# step is disabled for doc-only handoff commits that carry [skip ci].
+on:
+  push:
+    branches:
+      - 'agent/web/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: web-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_CHANNEL: windows-latest
+  RUST_TARGET: x86_64-pc-windows-gnu
+  EXOBOX_BUILD_SHA: ${{ github.sha }}
+  EXOBOX_BUILD_NUMBER: ${{ github.run_number }}
+  EXOBOX_RELEASE_CHANNEL: windows-latest
+
+jobs:
+  build:
+    name: Build, test and publish agent web prerelease
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout exact pushed commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 20
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Rust with GNU Windows target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      # Build scripts (tauri-build/embed-resource) must run on the GNU host too.
+      # An MSVC host produces resource.lib in MSVC format, which GNU ld rejects.
+      - name: Use GNU Windows host toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { throw 'GNU host toolchain installation failed' }
+          rustup default stable-x86_64-pc-windows-gnu
+          if ($LASTEXITCODE -ne 0) { throw 'Setting GNU host toolchain as default failed' }
+          rustup target add x86_64-pc-windows-gnu --toolchain stable-x86_64-pc-windows-gnu
+          if ($LASTEXITCODE -ne 0) { throw 'Adding GNU target to GNU host toolchain failed' }
+          rustc --version --verbose
+          cargo --version
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+
+      - name: Install MinGW-w64 toolchain (MSYS2)
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          release: true
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+
+      - name: Add MinGW to PATH and verify linker
+        shell: pwsh
+        run: |
+          $msys2 = '${{ steps.msys2.outputs.msys2-location }}'
+          if (-not $msys2 -or -not (Test-Path $msys2)) {
+            throw "MSYS2 installation directory was not reported by setup-msys2: '$msys2'"
+          }
+          $mingw = Join-Path $msys2 'mingw64\bin'
+          foreach ($tool in @('gcc.exe', 'g++.exe', 'ar.exe', 'ld.exe', 'x86_64-w64-mingw32-gcc.exe')) {
+            $toolPath = Join-Path $mingw $tool
+            if (-not (Test-Path $toolPath)) {
+              throw "MinGW tool $tool was not found in $mingw"
+            }
+          }
+          Write-Host "Using MinGW-w64 from $mingw"
+          "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$mingw\gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CC_x86_64_pc_windows_gnu=$mingw\gcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CXX_x86_64_pc_windows_gnu=$mingw\g++.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "AR_x86_64_pc_windows_gnu=$mingw\ar.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $mingw | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $mingw 'gcc.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw 'gcc.exe --version failed' }
+
+      - name: Install npm dependencies from lockfile
+        shell: pwsh
+        run: |
+          npm ci --legacy-peer-deps --include=optional --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          # Guard against npm optional-dependency bugs: verify the native Windows bindings exist.
+          $required = @(
+            'node_modules/@rolldown/binding-win32-x64-msvc',
+            'node_modules/@tailwindcss/oxide-win32-x64-msvc',
+            'node_modules/lightningcss-win32-x64-msvc'
+          )
+          $missing = @($required | Where-Object { -not (Test-Path (Join-Path $env:GITHUB_WORKSPACE $_)) })
+          if ($missing.Count -gt 0) {
+            Write-Host 'Native Windows packages missing after npm ci; repairing with npm install --no-save.'
+            npm install --legacy-peer-deps --include=optional --no-save --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw 'npm dependency repair failed' }
+          }
+          $stillMissing = @($required | Where-Object { -not (Test-Path (Join-Path $env:GITHUB_WORKSPACE $_)) })
+          if ($stillMissing.Count -gt 0) { throw "Native Windows packages are missing: $($stillMissing -join ', ')" }
+
+      - name: TransferEngine tests
+        shell: pwsh
+        run: |
+          cargo test --manifest-path src-tauri/transfer_engine/Cargo.toml --locked --target x86_64-pc-windows-gnu
+          if ($LASTEXITCODE -ne 0) { throw "transfer_engine tests failed with exit code $LASTEXITCODE" }
+
+      - name: Main Tauri Rust library tests (single thread)
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test-main.log'
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --target x86_64-pc-windows-gnu -- --test-threads=1 2>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $lines = @(Get-Content $log)
+            $chunk = ($lines | Select-Object -Last 60) -join "`n"
+            if ($chunk.Length -gt 3800) { $chunk = $chunk.Substring($chunk.Length - 3800) }
+            $msg = ($chunk -replace '%','%25' -replace "`r",'' -replace "`n",'%0A')
+            Write-Host "::error title=Main Rust library tests::$msg"
+            throw "Main Rust library tests failed with exit code $code"
+          }
+
+      - name: TypeScript check and web production build
+        shell: pwsh
+        run: |
+          npm run lint
+          if ($LASTEXITCODE -ne 0) { throw 'npm run lint failed' }
+          npm run build:web
+          if ($LASTEXITCODE -ne 0) { throw 'npm run build:web failed' }
+
+      - name: Existing organizer and library-health checks (7 scripts)
+        shell: pwsh
+        run: |
+          $scripts = @(
+            'scripts/organizer-path-integrity-test.ts',
+            'scripts/organizer-series-architecture-test.ts',
+            'scripts/organizer-stage-b-identification-test.ts',
+            'scripts/organizer-stage-b-organizer-test.ts',
+            'scripts/organizer-debug-regression-test.ts',
+            'scripts/organizer-stage-c-identity-test.ts',
+            'scripts/library-health-ui-test.ts'
+          )
+          foreach ($script in $scripts) {
+            Write-Host "=== $script ==="
+            npx tsx $script
+            if ($LASTEXITCODE -ne 0) { throw "Check failed: $script (exit $LASTEXITCODE)" }
+          }
+
+      - name: Web session organizer checks (6 scripts)
+        shell: pwsh
+        run: |
+          $scripts = @(
+            'scripts/organizer-animation-kind-test.ts',
+            'scripts/organizer-artwork-offline-test.ts',
+            'scripts/organizer-trailer-priority-test.ts',
+            'scripts/library-duplicate-registration-test.ts',
+            'scripts/transfer-stale-source-test.ts',
+            'scripts/organizer-year-guard-test.ts'
+          )
+          foreach ($script in $scripts) {
+            Write-Host "=== $script ==="
+            npx tsx $script
+            if ($LASTEXITCODE -ne 0) { throw "Check failed: $script (exit $LASTEXITCODE)" }
+          }
+
+      # Build from a drive without spaces: windres fails on paths with spaces.
+      - name: Build Windows NSIS installer
+        shell: pwsh
+        run: |
+          subst X: "$env:GITHUB_WORKSPACE"
+          if ($LASTEXITCODE -ne 0) { throw 'subst X: failed' }
+          $log = Join-Path $env:RUNNER_TEMP 'tauri-nsis-build.log'
+          $code = 1
+          try {
+            Set-Location X:\
+            npx tauri build --target x86_64-pc-windows-gnu --bundles nsis 2>&1 | Tee-Object -FilePath $log
+            $code = $LASTEXITCODE
+          } finally {
+            Set-Location $env:GITHUB_WORKSPACE
+            subst X: /D | Out-Null
+          }
+          if ($code -ne 0) {
+            $lines = @(Get-Content $log)
+            $start = [Math]::Max(0, $lines.Count - 120)
+            for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+              if ($lines[$i] -match 'error: linking with|error: could not compile') {
+                $start = [Math]::Max(0, $i - 5)
+                break
+              }
+            }
+            $chunk = ($lines[$start..($lines.Count - 1)] -join "`n")
+            if ($chunk.Length -gt 30000) { $chunk = $chunk.Substring($chunk.Length - 30000) }
+            $msg = ($chunk -replace '%','%25' -replace "`r",'' -replace "`n",'%0A')
+            Write-Host "::error title=NSIS build failure::$msg"
+            throw "NSIS build failed with exit code $code"
+          }
+
+      # MSI can fail to generate under GNU WiX; the same optional rule as the
+      # proven release workflow applies. The metadata records when it is absent.
+      - name: Build Windows MSI installer (optional)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          subst X: "$env:GITHUB_WORKSPACE"
+          if ($LASTEXITCODE -ne 0) { throw 'subst X: failed' }
+          try {
+            Set-Location X:\
+            npx tauri build --target x86_64-pc-windows-gnu --bundles msi
+            if ($LASTEXITCODE -ne 0) { throw 'MSI build failed' }
+          } finally {
+            Set-Location $env:GITHUB_WORKSPACE
+            subst X: /D | Out-Null
+          }
+
+      - name: Collect installers and write release metadata
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:GITHUB_WORKSPACE
+          $conf = Get-Content (Join-Path $root 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json
+          $version = [string]$conf.version
+          $productName = [string]$conf.productName
+          $identifier = [string]$conf.identifier
+          $bundleRoot = Join-Path $root 'src-tauri/target/x86_64-pc-windows-gnu/release/bundle'
+          $nsis = Get-ChildItem (Join-Path $bundleRoot 'nsis') -Filter '*_x64-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $nsis) { throw 'NSIS installer was not produced.' }
+          $releaseDir = Join-Path $root 'release'
+          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+          $installerName = 'EXOBOX-Setup-windows-x64.exe'
+          $installerPath = Join-Path $releaseDir $installerName
+          Copy-Item $nsis.FullName $installerPath -Force
+          $installerHash = (Get-FileHash $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $installerSize = (Get-Item $installerPath).Length
+          $msiName = $null
+          $msiHash = $null
+          $msiSize = $null
+          $msi = Get-ChildItem (Join-Path $bundleRoot 'msi') -Filter '*.msi' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) {
+            $msiName = 'EXOBOX-Setup-windows-x64.msi'
+            $msiPath = Join-Path $releaseDir $msiName
+            Copy-Item $msi.FullName $msiPath -Force
+            $msiHash = (Get-FileHash $msiPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $msiSize = (Get-Item $msiPath).Length
+          }
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          $sums = @("$installerHash  $installerName")
+          if ($msi) { $sums += "$msiHash  $msiName" }
+          [IO.File]::WriteAllText((Join-Path $releaseDir 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"), $utf8)
+          $buildDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          $metadata = [ordered]@{
+            schemaVersion = 1
+            channel = $env:RELEASE_CHANNEL
+            repository = 'arcteam1405-gif/-ExoBox---OrGnizerBox'
+            productName = $productName
+            identifier = $identifier
+            version = $version
+            buildNumber = [string]$env:EXOBOX_BUILD_NUMBER
+            commitSha = $env:GITHUB_SHA.ToLowerInvariant()
+            buildDate = $buildDate
+            prerelease = $true
+            installerName = $installerName
+            installerSha256 = $installerHash
+            installerSize = $installerSize
+            msiName = $msiName
+            msiSha256 = $msiHash
+            msiSize = $msiSize
+            workflowRunUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          }
+          $json = $metadata | ConvertTo-Json -Depth 5
+          [IO.File]::WriteAllText((Join-Path $releaseDir 'release-metadata.json'), $json, $utf8)
+          Get-Content (Join-Path $releaseDir 'release-metadata.json')
+          Get-Content (Join-Path $releaseDir 'SHA256SUMS.txt')
+
+      - name: Upload release files as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-build-${{ github.run_number }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish agent web prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $metadata = Get-Content (Join-Path $env:GITHUB_WORKSPACE 'release/release-metadata.json') -Raw | ConvertFrom-Json
+          $tag = "web-build-$($metadata.buildNumber)"
+          $title = "EXOBOX web agent build $($metadata.buildNumber) ($($metadata.version))"
+          $log = ((git log -8 --pretty=format:"- %h %s") -join "`n")
+          $notes = @"
+          ## EXOBOX — web agent build (pre-release)
+
+          - **Application version:** $($metadata.version)
+          - **Build number:** $($metadata.buildNumber)
+          - **Commit:** ``$($metadata.commitSha)``
+          - **Build date (UTC):** $($metadata.buildDate)
+          - **Workflow run:** $($metadata.workflowRunUrl)
+
+          ### Changes (latest commits)
+
+          $log
+
+          ### Downloads
+
+          - NSIS installer: ``$($metadata.installerName)``
+          - SHA-256: ``$($metadata.installerSha256)``
+          - MSI (when produced): ``$($metadata.msiName)``
+          - Checksums: ``SHA256SUMS.txt``
+          - Release metadata: ``release-metadata.json``
+
+          ### Notes
+
+          - Pre-release build from ``agent/web/organizer-media-fixes``. Not a production release.
+          - This tag is separate from the rolling ``windows-latest`` prerelease.
+          - The installer is unsigned; Windows SmartScreen may show a warning.
+          - App data in ``%APPDATA%\com.cinematec.organizer`` and the archive are preserved.
+          "@
+          $notesPath = Join-Path $env:RUNNER_TEMP 'exobox-web-release-notes.md'
+          [IO.File]::WriteAllText($notesPath, $notes, (New-Object System.Text.UTF8Encoding($false)))
+          $files = @(Get-ChildItem (Join-Path $env:GITHUB_WORKSPACE 'release') -File | ForEach-Object { $_.FullName })
+          $existing = $null
+          try {
+            $existing = gh release view $tag --json isDraft,tagName 2>$null | ConvertFrom-Json
+          } catch {
+            $existing = $null
+          }
+          if ($existing) {
+            gh release edit $tag --prerelease --latest=false --target $metadata.commitSha --title $title --notes-file $notesPath
+            if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed' }
+            gh release upload $tag $files --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+          } else {
+            gh release create $tag --prerelease --latest=false --target $metadata.commitSha --title $title --notes-file $notesPath $files
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          }
+          gh release view $tag --json url,isPrerelease,isDraft,tagName,targetCommitish,assets
