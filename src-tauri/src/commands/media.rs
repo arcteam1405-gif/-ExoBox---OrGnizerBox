@@ -4,6 +4,7 @@
 //! با `save_library` در یک تراکنش اتمیک ذخیره می‌کند.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool};
@@ -1462,12 +1463,96 @@ pub async fn search(pool: &SqlitePool, filter: &MediaFilter) -> Result<Vec<Media
 }
 
 // ---------------------------------------------------------------------------
+// Local artwork scope (posters / banners / trailers via asset://)
+// ---------------------------------------------------------------------------
+
+/// A local artwork file may be granted to the webview only when it exists and
+/// resolves (after junctions/symlinks) under the resolved catalog dir or a
+/// registered library root (storage drive). Anything else is rejected.
+pub(crate) fn artwork_path_allowed(path: &Path, roots: &[PathBuf]) -> bool {
+    if !path.is_absolute() || !path.is_file() {
+        return false;
+    }
+    let Ok(actual) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    roots.iter().any(|root| {
+        std::fs::canonicalize(root)
+            .map(|canonical| actual.starts_with(&canonical))
+            .unwrap_or(false)
+    })
+}
+
+fn item_artwork_paths(item: &MediaItem) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if let Some(meta) = item.media_files.as_ref() {
+        for raw in [meta.poster_path.as_deref(), meta.trailer_path.as_deref()] {
+            if let Some(raw) = raw.map(str::trim).filter(|value| !value.is_empty()) {
+                paths.push(PathBuf::from(raw));
+            }
+        }
+    }
+    if let Some(raw) = item
+        .backdrop_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let path = PathBuf::from(raw);
+        // backdrop_url may be a remote URL; only local absolute paths qualify.
+        if path.is_absolute() {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// Grant the asset protocol access to each item's EXISTING local poster,
+/// banner/backdrop and trailer file, after validating it stays inside the
+/// resolved catalog dir or a registered library root. Best-effort: a rejected
+/// path is skipped, never granted.
+pub(crate) async fn allow_library_artwork(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    items: &[MediaItem],
+) {
+    use tauri::Manager;
+
+    let settings = super::settings::load_settings(&state.app_dir);
+    let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
+    let mut roots: Vec<PathBuf> = vec![catalog_dir];
+    let drive_roots: Vec<String> = sqlx::query_scalar("SELECT root_path FROM storage_drives")
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    for root in drive_roots {
+        let trimmed = root.trim();
+        if !trimmed.is_empty() {
+            roots.push(PathBuf::from(trimmed));
+        }
+    }
+    let scope = app.asset_protocol_scope();
+    for item in items {
+        for path in item_artwork_paths(item) {
+            if artwork_path_allowed(&path, &roots) {
+                let _ = scope.allow_file(&path);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tauri Commands
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn load_library(state: tauri::State<'_, AppState>) -> Result<Vec<MediaItem>, String> {
-    fetch_library(&state.pool).await
+pub async fn load_library(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<MediaItem>, String> {
+    let items = fetch_library(&state.pool).await?;
+    allow_library_artwork(&app, &state, &items).await;
+    Ok(items)
 }
 
 /// Export/backup helper: returns every catalog record, including records
@@ -1510,10 +1595,13 @@ pub async fn delete_media_item(
 
 #[tauri::command]
 pub async fn search_media(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     filter: MediaFilter,
 ) -> Result<Vec<MediaItem>, String> {
-    search(&state.pool, &filter).await
+    let items = search(&state.pool, &filter).await?;
+    allow_library_artwork(&app, &state, &items).await;
+    Ok(items)
 }
 
 #[tauri::command]
@@ -1532,4 +1620,58 @@ pub async fn reorder_media(
     }
     tx.commit().await.map_err(db_error)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod artwork_scope_tests {
+    use super::artwork_path_allowed;
+    use std::path::{Path, PathBuf};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cinematec-artwork-{tag}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn artwork_under_catalog_or_registered_root_is_allowed() {
+        let catalog = temp_dir("catalog");
+        let drive = temp_dir("drive");
+        let poster = catalog.join("media").join("posters").join("p.webp");
+        std::fs::create_dir_all(poster.parent().unwrap()).unwrap();
+        std::fs::write(&poster, b"img").unwrap();
+        let banner = drive.join("Movies").join("banner.webp");
+        std::fs::create_dir_all(banner.parent().unwrap()).unwrap();
+        std::fs::write(&banner, b"img").unwrap();
+        let roots = vec![catalog.clone(), drive.clone()];
+        assert!(artwork_path_allowed(&poster, &roots));
+        assert!(artwork_path_allowed(&banner, &roots));
+        let _ = std::fs::remove_dir_all(&catalog);
+        let _ = std::fs::remove_dir_all(&drive);
+    }
+
+    #[test]
+    fn artwork_outside_allowed_roots_or_missing_is_rejected() {
+        let catalog = temp_dir("catalog-out");
+        let other = temp_dir("other");
+        let outside = other.join("secret.webp");
+        std::fs::write(&outside, b"img").unwrap();
+        let missing = catalog.join("media").join("missing.webp");
+        let roots = vec![catalog.clone()];
+        assert!(!artwork_path_allowed(&outside, &roots), "outside root is rejected");
+        assert!(!artwork_path_allowed(&missing, &roots), "missing file is rejected");
+        // A sibling folder that only shares a name prefix must not pass.
+        let prefix_sibling = PathBuf::from(format!("{}-evil", catalog.display())).join("x.webp");
+        std::fs::create_dir_all(prefix_sibling.parent().unwrap()).unwrap();
+        std::fs::write(&prefix_sibling, b"img").unwrap();
+        assert!(!artwork_path_allowed(&prefix_sibling, &roots));
+        let relative = Path::new("media/posters/p.webp");
+        assert!(!artwork_path_allowed(relative, &roots), "relative path is rejected");
+        let _ = std::fs::remove_dir_all(&catalog);
+        let _ = std::fs::remove_dir_all(&other);
+        let _ = std::fs::remove_dir_all(prefix_sibling.parent().unwrap());
+    }
 }

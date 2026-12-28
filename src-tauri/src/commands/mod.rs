@@ -1,4 +1,5 @@
 pub mod actors;
+pub mod backfill;
 pub mod background;
 pub mod build_info;
 pub mod catalog;

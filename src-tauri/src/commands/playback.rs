@@ -112,19 +112,54 @@ fn video_in_folder(folder: &Path, preferred: Option<&str>) -> Option<PathBuf> {
     best.map(|(_, path)| path)
 }
 
+/// هر فایل ویدیویی مستقیم پوشه که نام صریح تریلر دارد (trailer.mp4 یا
+/// Movie.Trailer.1080p.mp4). نام‌های دیگر با validate_trailer_candidate سنجیده
+/// می‌شوند و نمونه/فایل محافظت‌شده هرگز پذیرفته نمی‌شود.
 fn trailer_in_folder(folder: &Path) -> Option<PathBuf> {
-    const NAMES: [&str; 4] = ["trailer.mp4", "trailer.m4v", "trailer.webm", "trailer.mov"];
-    NAMES
-        .iter()
-        .map(|name| folder.join(name))
-        .find(|path| path.is_file())
+    if !folder.is_dir() {
+        return None;
+    }
+    let mut found: Vec<PathBuf> = Vec::new();
+    for entry in std::fs::read_dir(folder).ok()?.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if crate::fsutil::is_video_file(&name) && has_trailer_marker(&name) {
+            found.push(path);
+        }
+    }
+    found.sort();
+    found.into_iter().next()
+}
+
+/// مسیر ثبت‌شده تریلر فقط وقتی «تأییدشده از منبع» است که داخل
+/// `<catalog dir>/media/trailers/` باشد (محل ذخیره تریلر کاتالوگ در media.py).
+fn is_catalog_trailer_path(catalog_dir: Option<&Path>, candidate: &Path) -> bool {
+    let Some(dir) = catalog_dir else {
+        return false;
+    };
+    let trailers_dir = dir.join("media").join("trailers");
+    let (Ok(canon_dir), Ok(canon_candidate)) = (trailers_dir.canonicalize(), candidate.canonicalize())
+    else {
+        return false;
+    };
+    let same_parent = canon_candidate
+        .parent()
+        .map(|parent| normalize_path(parent) == normalize_path(&canon_dir))
+        .unwrap_or(false);
+    same_parent && canon_candidate.starts_with(&canon_dir)
 }
 
 /// فایل نامزد تریلر فقط وقتی «تریلاِر قابل پخش» است که نام آن صریحاً تریلر باشد
 /// (نه قسمت، نه نمونه) و با هیچ فایل اصلی/قسمت همان اثر یکی نباشد.
-fn validate_trailer_candidate(
+/// `source_confirmed` فقط برای ارجاع ثبت‌شده داخل پوشه تریلر کاتالوگ true است؛
+/// قید نام تریلر را برمی‌دارد ولی قید نمونه و فایل محافظت‌شده همیشه می‌ماند.
+fn validate_trailer_candidate_with(
     candidate: &Path,
     protected: &[PathBuf],
+    source_confirmed: bool,
 ) -> Result<(), String> {
     if !candidate.is_file() {
         return Err("فایل تریلر روی دیسک پیدا نشد".to_string());
@@ -136,7 +171,7 @@ fn validate_trailer_candidate(
     if has_sample_marker(&name) {
         return Err("فایل نامزد تریلر، نمونه/پشت‌صحنه است".to_string());
     }
-    if !has_trailer_marker(&name) {
+    if !source_confirmed && !has_trailer_marker(&name) {
         return Err(format!(
             "ارجاع تریلر به فایل «{}» است که نام تریلر ندارد؛ پخش مسدود شد",
             name
@@ -152,6 +187,17 @@ fn validate_trailer_candidate(
         ));
     }
     Ok(())
+}
+
+fn validate_trailer_candidate(candidate: &Path, protected: &[PathBuf]) -> Result<(), String> {
+    validate_trailer_candidate_with(candidate, protected, false)
+}
+
+fn validate_source_confirmed_trailer(
+    candidate: &Path,
+    protected: &[PathBuf],
+) -> Result<(), String> {
+    validate_trailer_candidate_with(candidate, protected, true)
 }
 
 /// همه مسیرهای فایل‌های اصلی و قسمت‌ها که هرگز نباید به‌عنوان تریلر پخش شوند.
@@ -196,7 +242,7 @@ fn protected_content_paths(item: &MediaItem, folder: Option<&Path>, movie: Optio
     protected
 }
 
-pub(crate) fn collect_sources(item: &MediaItem) -> PlaybackSources {
+pub(crate) fn collect_sources(item: &MediaItem, catalog_dir: Option<&Path>) -> PlaybackSources {
     let target = item.target_folder_path.as_deref().map(PathBuf::from);
     let source = item.source_path.as_deref().map(PathBuf::from);
     let media_files = item.media_files.as_ref();
@@ -225,28 +271,34 @@ pub(crate) fn collect_sources(item: &MediaItem) -> PlaybackSources {
 
     let protected = protected_content_paths(item, folder.as_deref(), movie.as_deref());
 
-    // نامزدها به ترتیب اولویت: مسیر ثبت‌شده، trailer.mp4 پوشه اثر، trailer.mp4 کنار
-    // فایل اصلی. هیچ نامزدی بدون اعتبارسنجی نقش پذیرفته نمی‌شود.
-    let mut trailer_candidates: Vec<PathBuf> = Vec::new();
+    // نامزدها به ترتیب اولویت: مسیر ثبت‌شده، تریلر نام‌دار پوشه اثر، تریلر نام‌دار
+    // کنار فایل اصلی. (مسیر، ثبت‌شده است؟) هیچ نامزدی بدون اعتبارسنجی نقش پذیرفته
+    // نمی‌شود؛ فقط مسیر ثبت‌شده داخل media/trailers کاتالوگ از منبع تأیید شده است.
+    let mut trailer_candidates: Vec<(PathBuf, bool)> = Vec::new();
     if let Some(path) = existing_file(media_files.and_then(|meta| meta.trailer_path.as_deref())) {
-        trailer_candidates.push(path);
+        trailer_candidates.push((path, true));
     }
     if let Some(dir) = folder.as_deref() {
         if let Some(path) = trailer_in_folder(dir) {
-            trailer_candidates.push(path);
+            trailer_candidates.push((path, false));
         }
     }
     if let Some(dir) = movie.as_deref().and_then(|path| path.parent()) {
         if let Some(path) = trailer_in_folder(dir) {
-            trailer_candidates.push(path);
+            trailer_candidates.push((path, false));
         }
     }
 
     let mut warnings = Vec::new();
     let mut trailer: Option<PathBuf> = None;
     let mut trailer_block_reason: Option<String> = None;
-    for candidate in trailer_candidates.iter() {
-        match validate_trailer_candidate(candidate, &protected) {
+    for (candidate, registered) in trailer_candidates.iter() {
+        let verdict = if *registered && is_catalog_trailer_path(catalog_dir, candidate) {
+            validate_source_confirmed_trailer(candidate, &protected)
+        } else {
+            validate_trailer_candidate(candidate, &protected)
+        };
+        match verdict {
             Ok(()) => {
                 if trailer.is_none() {
                     trailer = Some(candidate.clone());
@@ -318,7 +370,13 @@ pub async fn resolve_playback_sources(
     media_id: String,
 ) -> Result<PlaybackSources, String> {
     let item = crate::commands::media::load_item(&state.pool, &media_id).await?;
-    let sources = tauri::async_runtime::spawn_blocking(move || collect_sources(&item))
+    // پوستر/بنر/تریلر محلی همین اثر هم برای asset:// مجاز می‌شود (اعتبارسنجی مسیر).
+    crate::commands::media::allow_library_artwork(&app, &state, std::slice::from_ref(&item)).await;
+    let settings = super::settings::load_settings(&state.app_dir);
+    let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
+    let sources = tauri::async_runtime::spawn_blocking(move || {
+        collect_sources(&item, Some(&catalog_dir))
+    })
         .await
         .map_err(|error| format!("بررسی فایل‌های قابل پخش ناموفق بود: {error}"))?;
 
@@ -383,7 +441,7 @@ mod tests {
             trailer_path: Some(season.join("01.mp4").to_string_lossy().to_string()),
             ..Default::default()
         });
-        let sources = collect_sources(&item);
+        let sources = collect_sources(&item, None);
         assert!(sources.trailer_path.is_none(), "episode must not play as trailer");
         assert!(sources.trailer_blocked);
         assert!(sources.warnings.iter().any(|w| w.contains("مسدود")));
@@ -398,7 +456,7 @@ mod tests {
         std::fs::write(season.join("01.mp4"), b"episode-one").unwrap();
         std::fs::write(season.join("02.mp4"), b"episode-two").unwrap();
         let item = series_item(&dir);
-        let sources = collect_sources(&item);
+        let sources = collect_sources(&item, None);
         assert!(sources.trailer_path.is_none());
         assert!(!sources.trailer_blocked);
         assert!(sources.movie_path.is_some());
@@ -415,7 +473,7 @@ mod tests {
         item.id = "m2".to_string();
         item.media_type = MediaType::Movie;
         item.target_folder_path = Some(dir.to_string_lossy().to_string());
-        let sources = collect_sources(&item);
+        let sources = collect_sources(&item, None);
         assert_eq!(
             sources.trailer_path.as_deref(),
             Some(dir.join("trailer.mp4").to_string_lossy().as_ref())
@@ -424,13 +482,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn catalog_title_fixture(tag: &str, title_id: &str) -> (PathBuf, PathBuf) {
+        let catalog = temp_dir(tag);
+        let trailers = catalog.join("media").join("trailers");
+        std::fs::create_dir_all(&trailers).unwrap();
+        // media.py saves catalog trailers as media/trailers/<title_id>.mp4, with
+        // no "trailer" word in the file name.
+        let trailer = trailers.join(format!("{title_id}.mp4"));
+        std::fs::write(&trailer, b"catalog-trailer").unwrap();
+        (catalog, trailer)
+    }
+
     #[test]
-    fn catalog_trailer_is_preferred_and_suppresses_remote_url() {
-        let dir = temp_dir("catalog-trailer");
+    fn catalog_named_trailer_inside_catalog_trailers_plays_and_suppresses_youtube() {
+        let (catalog, catalog_trailer) = catalog_title_fixture("catalog-trailer", "f2m-123");
+        let dir = temp_dir("catalog-movie");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("movie.mkv"), b"movie").unwrap();
-        let catalog_trailer = dir.join("movie_trailer.mp4");
-        std::fs::write(&catalog_trailer, b"catalog-trailer").unwrap();
         let mut item = MediaItem::default();
         item.id = "m3".to_string();
         item.media_type = MediaType::Movie;
@@ -440,14 +508,86 @@ mod tests {
             trailer_path: Some(catalog_trailer.to_string_lossy().to_string()),
             ..Default::default()
         });
-        let sources = collect_sources(&item);
+        let sources = collect_sources(&item, Some(&catalog));
         assert_eq!(
             sources.trailer_path.as_deref(),
             Some(catalog_trailer.to_string_lossy().as_ref())
         );
+        assert!(!sources.trailer_blocked);
         assert!(
             sources.remote_trailer_url.is_none(),
-            "a local/catalog trailer must suppress the YouTube URL"
+            "a catalog trailer must suppress the YouTube URL"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&catalog);
+    }
+
+    #[test]
+    fn catalog_style_name_outside_catalog_trailers_is_still_blocked() {
+        let (catalog, catalog_trailer) = catalog_title_fixture("catalog-outside", "f2m-124");
+        let other = temp_dir("outside-trailers");
+        let outside = other.join("f2m-124.mp4");
+        std::fs::write(&outside, b"not-a-catalog-trailer").unwrap();
+        let dir = temp_dir("outside-movie");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("movie.mkv"), b"movie").unwrap();
+        let mut item = MediaItem::default();
+        item.id = "m4".to_string();
+        item.media_type = MediaType::Movie;
+        item.target_folder_path = Some(dir.to_string_lossy().to_string());
+        item.media_files = Some(MediaFileMeta {
+            trailer_path: Some(outside.to_string_lossy().to_string()),
+            ..Default::default()
+        });
+        let sources = collect_sources(&item, Some(&catalog));
+        assert!(sources.trailer_path.is_none(), "name without trailer marker outside catalog is blocked");
+        assert!(sources.trailer_blocked);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&other);
+        let _ = std::fs::remove_dir_all(&catalog);
+        let _ = catalog_trailer;
+    }
+
+    #[test]
+    fn catalog_named_file_equal_to_an_episode_path_is_still_blocked() {
+        let (catalog, trailer) = catalog_title_fixture("catalog-episode", "f2m-200");
+        let _ = trailer;
+        let mut item = MediaItem::default();
+        item.id = "m5".to_string();
+        item.media_type = MediaType::Series;
+        item.target_folder_path = Some(catalog.to_string_lossy().to_string());
+        item.seasons = vec![SeasonInfo {
+            season_number: 1,
+            episode_count: 1,
+            folder_name: Some("Season 01".to_string()),
+            episode_files: Some(vec!["media/trailers/f2m-200.mp4".to_string()]),
+            folder_path: Some(catalog.to_string_lossy().to_string()),
+        }];
+        item.media_files = Some(MediaFileMeta {
+            trailer_path: Some(trailer.to_string_lossy().to_string()),
+            ..Default::default()
+        });
+        let sources = collect_sources(&item, Some(&catalog));
+        assert!(sources.trailer_path.is_none(), "episode path must never play as trailer");
+        assert!(sources.trailer_blocked);
+        let _ = std::fs::remove_dir_all(&catalog);
+    }
+
+    #[test]
+    fn archive_named_trailer_file_is_discovered_in_folder() {
+        let dir = temp_dir("archive-trailer");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("movie.mkv"), b"movie").unwrap();
+        let archive_trailer = dir.join("Movie.Trailer.1080p.mp4");
+        std::fs::write(&archive_trailer, b"trailer").unwrap();
+        let mut item = MediaItem::default();
+        item.id = "m6".to_string();
+        item.media_type = MediaType::Movie;
+        item.target_folder_path = Some(dir.to_string_lossy().to_string());
+        let sources = collect_sources(&item, None);
+        assert_eq!(
+            sources.trailer_path.as_deref(),
+            Some(archive_trailer.to_string_lossy().as_ref())
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

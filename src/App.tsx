@@ -48,6 +48,7 @@ import { WorkspaceErrorBoundary } from './components/WorkspaceErrorBoundary';
 import { TransferQueuePanel } from './components/TransferQueuePanel';
 import { STARTER_LIBRARY } from './data/starterLibrary';
 import { registerLibraryItem } from './components/organizer/model';
+import { versionsOfWork } from './utils/libraryVersions';
 import type {
   ActorProfile,
   MediaItem,
@@ -608,6 +609,11 @@ export default function App() {
   const selectedItem = useMemo(
     () => library.find((item) => item.id === selectedId) ?? null,
     [library, selectedId]
+  );
+
+  const selectedVersions = useMemo(
+    () => (selectedItem ? versionsOfWork(library, selectedItem) : []),
+    [library, selectedItem]
   );
 
   const theaterItem = useMemo(
@@ -1431,6 +1437,8 @@ export default function App() {
             setSelectedId(item.id);
             setWorkspaceMode('incomplete');
           }}
+          versions={selectedVersions}
+          onSelectVersion={(version) => setSelectedId(version.id)}
           onClose={() => setDetailsOpen(false)}
         />
       ) : null}

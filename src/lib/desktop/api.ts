@@ -1121,6 +1121,42 @@ export async function loadActiveLibrary(): Promise<MediaItem[]> {
   return invokeCommand<MediaItem[]>('load_library');
 }
 
+export interface BackfillField {
+  field: string;
+  from: string | null;
+  to: string;
+}
+
+export interface BackfillChange {
+  mediaId: string;
+  title: string;
+  catalogId: string;
+  matchedBy: string;
+  fields: BackfillField[];
+}
+
+export interface BackfillPlan {
+  dryRun: boolean;
+  scanned: number;
+  matchedById: number;
+  matchedByTitle: number;
+  changedRows: number;
+  backupPath: string | null;
+  changes: BackfillChange[];
+}
+
+/**
+ * Fill empty artwork/trailer fields of existing library rows from the catalog.
+ * Run with dryRun=true first and review the plan; dryRun=false backs up the DB
+ * file and applies only empty fields in one transaction. Never merges rows.
+ */
+export async function backfillLibraryFromCatalog(dryRun: boolean): Promise<BackfillPlan> {
+  if (!isDesktop()) {
+    throw new Error('پرکردن اطلاعات کتابخانه از کاتالوگ فقط در نسخه دسکتاپ در دسترس است.');
+  }
+  return invokeCommand<BackfillPlan>('backfill_library_from_catalog', { dryRun });
+}
+
 /** Full archive for export: includes inactive records hidden from the active library. */
 export async function loadLibraryArchive(): Promise<MediaItem[]> {
   if (!isDesktop()) return [];

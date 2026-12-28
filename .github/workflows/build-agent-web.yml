@@ -184,7 +184,8 @@ jobs:
             'scripts/organizer-trailer-priority-test.ts',
             'scripts/library-duplicate-registration-test.ts',
             'scripts/transfer-stale-source-test.ts',
-            'scripts/organizer-year-guard-test.ts'
+            'scripts/organizer-year-guard-test.ts',
+            'scripts/organizer-session03-test.ts'
           )
           foreach ($script in $scripts) {
             Write-Host "=== $script ==="

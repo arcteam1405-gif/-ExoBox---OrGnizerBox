@@ -13,6 +13,9 @@ interface MovieDetailsDrawerProps {
   onFilterByGenre: (genre: string) => void;
   onSelectActor: (name: string) => void;
   onOpenInOrganizer: (item: MediaItem) => void;
+  /** All physical versions of the same work (empty or single = no list). */
+  versions?: MediaItem[];
+  onSelectVersion?: (item: MediaItem) => void;
   onClose: () => void;
 }
 
@@ -26,6 +29,8 @@ export function MovieDetailsDrawer({
   onFilterByGenre,
   onSelectActor,
   onOpenInOrganizer,
+  versions,
+  onSelectVersion,
   onClose,
 }: MovieDetailsDrawerProps) {
   useEffect(() => {
@@ -53,6 +58,35 @@ export function MovieDetailsDrawer({
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex h-full min-h-0 flex-1 flex-col">
+          {versions && versions.length > 1 ? (
+            <div dir="rtl" className="border-b px-5 py-3" style={{ borderColor: 'var(--border-strong)' }}>
+              <p className="mb-2 text-[12px] font-semibold text-white/80">
+                {versions.length} نسخه فیزیکی این اثر
+              </p>
+              <div className="flex flex-col gap-1.5">
+                {versions.map((version) => (
+                  <button
+                    key={version.id}
+                    type="button"
+                    onClick={() => onSelectVersion?.(version)}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-right text-[12px] ${
+                      version.id === item.id
+                        ? 'border-[#2997d5] bg-[#2997d5]/15 text-white'
+                        : 'border-white/[0.08] bg-white/[0.03] text-white/75 hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {version.mediaFiles?.primaryFileName || version.folderName || version.title}
+                    </span>
+                    <span className="shrink-0 font-mono-num text-[11px] text-white/50">
+                      {version.year ?? ''}
+                      {version.mediaFiles?.format ? ` · ${version.mediaFiles.format}` : ''}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <PreviewInspector
             item={item}
             drives={drives}

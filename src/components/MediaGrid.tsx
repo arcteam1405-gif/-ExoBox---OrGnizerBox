@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import {
   ArrowDown,
@@ -18,6 +18,7 @@ import {
 import type { MediaItem, SortField, ViewMode } from '../types/media';
 import { isItemIncomplete } from '../utils/completeness';
 import { PosterImage } from './PosterImage';
+import { groupLibraryVersions } from '../utils/libraryVersions';
 
 interface MediaGridProps {
   items: MediaItem[];
@@ -62,6 +63,8 @@ export function MediaGrid({
 }: MediaGridProps) {
   const [menu, setMenu] = useState<{ item: MediaItem; x: number; y: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  // One card per work; physical versions are listed in the details drawer.
+  const groupedItems = useMemo(() => groupLibraryVersions(items), [items]);
 
   useEffect(() => {
     if (!menu) return;
@@ -358,12 +361,14 @@ export function MediaGrid({
             : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6'
         }`}
       >
-        {items.map((item, idx) => {
-          const isSelected = item.id === selectedId;
+        {groupedItems.map((group, idx) => {
+          const item = group.primary;
+          const versionCount = group.items.length;
+          const isSelected = group.items.some((entry) => entry.id === selectedId);
           const isFavorite = favoriteIds?.has(item.id) ?? false;
           return (
             <div
-              key={item.id}
+              key={group.key}
               onClick={() => onSelect(item.id)}
               onContextMenu={(event) => openContextMenu(item, event)}
               role="button"
@@ -394,6 +399,15 @@ export function MediaGrid({
                   mediaType={item.mediaType}
                   className="h-full w-full transition-transform duration-300 mac-ease group-hover:scale-[1.03]"
                 />
+
+                {versionCount > 1 ? (
+                  <span
+                    className="absolute left-2 top-2 rounded-md bg-[#2997d5]/90 px-1.5 py-0.5 text-[10.5px] font-semibold text-white shadow"
+                    title={`${versionCount} نسخه فیزیکی از این اثر`}
+                  >
+                    {versionCount} نسخه
+                  </span>
+                ) : null}
 
                 {/* Subtle bottom scrim only for quick trailer hover affordance */}
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
