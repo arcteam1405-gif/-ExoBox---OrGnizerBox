@@ -159,6 +159,9 @@ pub struct IdentifiedTitle {
     pub cast: Vec<String>,
     pub synopsis_full: String,
     pub banner_path: Option<String>,
+    /// Validated catalog trailer asset linked to this title, when present.
+    #[serde(default)]
+    pub trailer_path: Option<String>,
     pub versions: Vec<CatalogVersionInfo>,
     pub qualities: Vec<i64>,
 }
@@ -293,6 +296,7 @@ struct TitleRecord {
     has_sub: bool,
     is_animation: bool,
     animation_type: Option<String>,
+    trailer_path: Option<String>,
     latest_season: Option<i64>,
     latest_episode: Option<i64>,
     directors: Vec<String>,
@@ -478,6 +482,7 @@ async fn load_title(
         Some(path) => Some(path),
         None => load_asset_path(pool, catalog_dir, id, "backdrop").await,
     };
+    let trailer_path = load_trailer_path(pool, catalog_dir, id).await;
     Ok(Some(TitleRecord {
         id: text_of(&row, "id"),
         kind: text_of(&row, "type"),
@@ -498,6 +503,7 @@ async fn load_title(
         has_sub: flag_of(&row, "has_sub"),
         is_animation: flag_of(&row, "is_animation"),
         animation_type: opt_text_of(&row, "animation_type"),
+        trailer_path,
         latest_season: int_of(&row, "latest_season"),
         latest_episode: int_of(&row, "latest_episode"),
         directors: parse_text_list(opt_text_of(&row, "directors")),
@@ -546,6 +552,20 @@ async fn load_asset_path(
 
 async fn load_poster_path(pool: &SqlitePool, catalog_dir: &Path, title_id: &str) -> Option<String> {
     load_asset_path(pool, catalog_dir, title_id, "poster").await
+}
+
+/// Catalog-downloaded trailer asset linked to the same title (read-only).
+async fn load_trailer_path(pool: &SqlitePool, catalog_dir: &Path, title_id: &str) -> Option<String> {
+    let rows = sqlx::query(
+        "SELECT file_path FROM trailers WHERE title_id = ? AND status IN ('ok','oversize') \
+           AND COALESCE(file_path, '') <> '' ORDER BY file_path",
+    )
+    .bind(title_id)
+    .fetch_all(pool)
+    .await
+    .ok()?;
+    rows.iter()
+        .find_map(|row| resolve_asset_path(catalog_dir, &opt_text_of(row, "file_path")?))
 }
 
 async fn load_cast(pool: &SqlitePool, title_id: &str) -> Vec<String> {
@@ -666,6 +686,7 @@ async fn build_identified_title(pool: &SqlitePool, record: &TitleRecord) -> Iden
         cast,
         synopsis_full: record.synopsis_full.clone(),
         banner_path: record.banner_path.clone(),
+        trailer_path: record.trailer_path.clone(),
         versions,
         qualities,
     }

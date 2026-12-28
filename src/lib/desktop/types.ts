@@ -745,6 +745,8 @@ export interface OrganizerIdentifiedTitle {
   cast: string[];
   synopsisFull: string;
   bannerPath: string | null;
+  /** Validated catalog trailer asset path, when one is linked to this title. */
+  trailerPath?: string | null;
   versions: OrganizerCatalogVersion[];
   qualities: number[];
 }

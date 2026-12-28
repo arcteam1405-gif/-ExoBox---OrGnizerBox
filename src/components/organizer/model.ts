@@ -689,6 +689,7 @@ export function buildMediaItem(
       format: entry.file.fileName.split('.').pop()?.toLowerCase(),
       sourcePathHint: entry.file.path,
       posterPath: title.posterPath || undefined,
+      trailerPath: title.trailerPath || undefined,
     },
     sourcePath: entry.file.path,
     driveId,

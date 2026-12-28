@@ -260,7 +260,12 @@ pub(crate) fn collect_sources(item: &MediaItem) -> PlaybackSources {
         }
     }
 
-    let remote_trailer_url = {
+    // Priority: validated local/catalog trailer first; YouTube/remote only when
+    // neither local candidate is usable. With a local trailer the remote URL
+    // is suppressed so the UI makes zero YouTube requests.
+    let remote_trailer_url = if trailer.is_some() {
+        None
+    } else {
         let raw = item.trailer_url.trim();
         if raw.starts_with("http://") || raw.starts_with("https://") {
             Some(raw.to_string())
@@ -416,6 +421,34 @@ mod tests {
             Some(dir.join("trailer.mp4").to_string_lossy().as_ref())
         );
         assert_eq!(sources.movie_file_name.as_deref(), Some("movie.mkv"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn catalog_trailer_is_preferred_and_suppresses_remote_url() {
+        let dir = temp_dir("catalog-trailer");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("movie.mkv"), b"movie").unwrap();
+        let catalog_trailer = dir.join("movie_trailer.mp4");
+        std::fs::write(&catalog_trailer, b"catalog-trailer").unwrap();
+        let mut item = MediaItem::default();
+        item.id = "m3".to_string();
+        item.media_type = MediaType::Movie;
+        item.target_folder_path = Some(dir.to_string_lossy().to_string());
+        item.trailer_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string();
+        item.media_files = Some(MediaFileMeta {
+            trailer_path: Some(catalog_trailer.to_string_lossy().to_string()),
+            ..Default::default()
+        });
+        let sources = collect_sources(&item);
+        assert_eq!(
+            sources.trailer_path.as_deref(),
+            Some(catalog_trailer.to_string_lossy().as_ref())
+        );
+        assert!(
+            sources.remote_trailer_url.is_none(),
+            "a local/catalog trailer must suppress the YouTube URL"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
