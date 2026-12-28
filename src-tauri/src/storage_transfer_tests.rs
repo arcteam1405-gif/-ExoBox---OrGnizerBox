@@ -367,7 +367,7 @@ async fn real_ffprobe_blocks_six_minute_trailer_and_caches_results() {
     });
     media::persist_library(&pool, &[item]).await.unwrap();
     let loaded = media::load_item(&pool, "movie-probe").await.unwrap();
-    let sources = crate::commands::playback::collect_sources(&loaded);
+    let sources = crate::commands::playback::collect_sources(&loaded, None);
     assert_eq!(
         sources.trailer_path.as_deref(),
         Some(trailer_path.to_string_lossy().as_ref())

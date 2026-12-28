@@ -1779,7 +1779,7 @@ async fn real_video_with_wrong_name_from_scan_to_playback_blocks_episode_as_trai
     media::persist_library(&pool, &[item.clone()]).await.unwrap();
 
     let loaded = media::load_item(&pool, "zk-series").await.unwrap();
-    let sources = crate::commands::playback::collect_sources(&loaded);
+    let sources = crate::commands::playback::collect_sources(&loaded, None);
     assert!(
         sources.trailer_path.is_none(),
         "قسمت 01.mp4 هرگز نباید به‌جای تریلر پخش شود"
@@ -1807,7 +1807,7 @@ async fn real_video_with_wrong_name_from_scan_to_playback_blocks_episode_as_trai
     });
     media::persist_library(&pool, &[updated]).await.unwrap();
     let reloaded = media::load_item(&pool, "zk-series").await.unwrap();
-    let good = crate::commands::playback::collect_sources(&reloaded);
+    let good = crate::commands::playback::collect_sources(&reloaded, None);
     assert!(!good.trailer_blocked);
     assert_eq!(
         good.trailer_path.as_deref(),

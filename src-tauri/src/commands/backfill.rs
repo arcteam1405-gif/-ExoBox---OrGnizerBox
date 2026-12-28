@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::{Row, SqlitePool};
 
 use crate::state::{db_error, AppState};
@@ -548,7 +549,7 @@ mod tests {
         let options = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(root.join("lib-owner.db"))
             .create_if_missing(true);
-        let pool = sqlx::SqlitePoolOptions::new()
+        let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(options)
             .await
@@ -586,7 +587,7 @@ mod tests {
         let options = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(catalog.join(CATALOG_DB))
             .create_if_missing(true);
-        let pool = sqlx::SqlitePoolOptions::new()
+        let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(options)
             .await
@@ -686,7 +687,7 @@ mod tests {
         );
 
         // Backup holds the pre-write row.
-        let backup_pool = sqlx::SqlitePoolOptions::new()
+        let backup_pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(
                 sqlx::sqlite::SqliteConnectOptions::new()
