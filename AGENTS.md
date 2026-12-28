@@ -18,3 +18,15 @@ Rules that always apply:
 - Do not touch the real database (`%APPDATA%\com.cinematec.organizer\cinematec.db`)
   or the real archive in tests.
 - Report a version in every status message. Current version: `1.2.1`.
+
+## Agent roster
+
+- web — web coding agent on the cloud VM; branch `agent/web/<topic>`; works only
+  in its own isolated worktree.
+- windows/Freebuff — Windows local agent; owns `codex/organizer-intelligence`
+  and Windows builds. Do not push to that branch.
+- codex/Astra — Windows local agent; organizer recognition and reliability work.
+
+`feature/storage-completion` is RELEASE-TRIGGERING: pushing to it publishes the
+`windows-latest` prerelease. Push is forbidden for every agent except the owner.
+`main` is forbidden without explicit owner permission.
