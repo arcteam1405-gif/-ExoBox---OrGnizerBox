@@ -678,16 +678,35 @@ export function registerLibraryItem(
   incoming: MediaItem,
   replaceExisting = false
 ): { list: MediaItem[]; item: MediaItem } {
-  const incomingFileKey = fileIdentityOfItem(incoming);
-  const matchIndex = list.findIndex(
-    (existing) => existing.id === incoming.id || fileIdentityOfItem(existing) === incomingFileKey
+  const path = (v: MediaItem) => normalizePath(
+    v.sourcePath || v.mediaFiles?.primaryFilePath || v.mediaFiles?.sourcePathHint || ''
   );
+  const source = path(incoming);
+  let matchIndex = list.findIndex((v) => v.id === incoming.id);
+  if (matchIndex < 0 && source) matchIndex = list.findIndex((v) => path(v) === source);
   if (matchIndex === -1) {
     return { list: [incoming, ...list], item: incoming };
   }
   const existing = list[matchIndex];
+  // A rescan only fills blanks. Manual replacement can change metadata
+  // but cannot reset transfer state or clear notes by omission.
+  const missing = (v: unknown) => v == null || (typeof v === 'string' && !v.trim())
+    || (Array.isArray(v) && !v.length);
+  const combine = <T extends object>(old: T, fresh: T): T => {
+    const result = { ...old };
+    for (const key of Object.keys(fresh) as Array<keyof T>) {
+      if (!missing(fresh[key]) && (replaceExisting || missing(old[key]))) result[key] = fresh[key];
+    }
+    return result;
+  };
   const item: MediaItem = {
-    ...incoming,
+    ...combine(existing, incoming),
+    mediaFiles: combine(existing.mediaFiles ?? {}, incoming.mediaFiles ?? {}),
+    notes: replaceExisting && incoming.notes !== undefined ? incoming.notes : existing.notes ?? incoming.notes,
+    rating: incoming.rating > 0 && (replaceExisting || !existing.rating) ? incoming.rating : existing.rating,
+    organizationStatus: existing.organizationStatus ?? incoming.organizationStatus,
+    driveId: existing.driveId ?? incoming.driveId,
+    targetFolderPath: existing.targetFolderPath || incoming.targetFolderPath,
     id: existing.id,
     customOrder: existing.customOrder,
     createdAt: existing.createdAt,
@@ -856,8 +875,11 @@ export function mediaIdentityKeys(item: MediaItem): MediaIdentityKeys {
   const role = (item.mediaRole || '').trim();
   const episode = item.episodeNumber ?? null;
   const numbered = role === 'episode' && episode !== null && episode > 0;
-  const episodeKey = numbered
-    ? `${seasonKey}|episode:${episode}`
+  const coverage = [...new Set([...(item.episodeNumbers ?? []), episode]
+    .filter((n): n is number => n !== null && Number.isInteger(n) && n > 0))].sort((a,b) => a-b);
+  const date = item.episodeDate?.trim();
+  const episodeKey = numbered || (role === 'episode' && date)
+    ? `${seasonKey}|episode:${coverage.join(',')}${date ? '|date:' + date : ''}`
     : `${seasonKey}|file:${fileKey}`;
   return { seriesKey, seasonKey, episodeKey, fileKey };
 }

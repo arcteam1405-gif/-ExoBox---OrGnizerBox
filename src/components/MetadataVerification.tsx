@@ -232,18 +232,15 @@ function buildChecks(item: MediaItem, details: TmdbDetailsResult): FieldCheck[] 
 function pickBestCandidate(
   item: MediaItem,
   results: TmdbSearchResult[]
-): TmdbSearchResult {
+): TmdbSearchResult | null {
   const wanted = [item.title, item.originalTitle].map(normalizeText).filter(Boolean);
-  const exact = results.find((result) => {
-    const titles = [result.title, result.originalTitle].map(normalizeText);
-    return titles.some((title) => wanted.includes(title));
+  const matches = results.filter((r) => {
+    if ((r.mediaType === 'series') !== isSeriesLike(item)) return false;
+    if (item.tmdbId && item.tmdbId !== r.tmdbId) return false;
+    if (!isSeriesLike(item) && item.year && item.year !== r.year) return false;
+    return [r.title, r.originalTitle].map(normalizeText).some((t) => wanted.includes(t));
   });
-  if (exact) return exact;
-  if (item.year) {
-    const sameYear = results.find((result) => result.year === item.year);
-    if (sameYear) return sameYear;
-  }
-  return results[0];
+  return matches.length === 1 && (item.tmdbId || item.year) ? matches[0] : null;
 }
 
 async function verifyItem(item: MediaItem): Promise<VerifyResult> {
@@ -270,6 +267,7 @@ async function verifyItem(item: MediaItem): Promise<VerifyResult> {
   }
 
   const best = pickBestCandidate(item, candidates);
+  if (!best) return { status: 'not_found', checks: [], score: 0, message: 'تطبیق یکتا و مطمئن نیست. بررسی دستی لازم است.' };
   const details = await fetchTmdbDetails(
     best.mediaType === 'series' ? 'series' : 'movie',
     best.tmdbId

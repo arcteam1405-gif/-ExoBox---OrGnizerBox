@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   BadgeCheck,
@@ -132,9 +132,17 @@ function loadLibrary(): MediaItem[] {
 
 export default function App() {
   // در دسکتاپ تا خواندن SQLite نباید داده نمایشی وب نمایش داده یا ذخیره شود.
-  const [library, setLibrary] = useState<MediaItem[]>(() =>
+  const [library, publishLibrary] = useState<MediaItem[]>(() =>
     isDesktop() ? [] : loadLibrary()
   );
+  // Serialize mutations against the most recent snapshot, including updates
+  // received in the same React batch or while IPC requests are pending.
+  const libraryRef = useRef(library);
+  const setLibrary = useCallback((update: React.SetStateAction<MediaItem[]>) => {
+    const next = typeof update === 'function' ? update(libraryRef.current) : update;
+    libraryRef.current = next;
+    publishLibrary(next);
+  }, []);
   const [selectedId, setSelectedId] = useState<string | null>(() => {
     if (isDesktop()) return null;
     const initial = loadLibrary();
@@ -885,14 +893,11 @@ export default function App() {
           ? 'ready'
           : 'unassigned',
     };
-    let saved = routed;
-    setLibrary((prev) => {
-      const registered = registerLibraryItem(prev, routed, replaceExisting);
-      saved = registered.item;
-      return registered.list;
-    });
+    const { item: saved, list } = registerLibraryItem(libraryRef.current, routed, replaceExisting);
+    const isNew = list.length > libraryRef.current.length;
+    setLibrary(list);
     setSelectedId(saved.id);
-    void autoOrganizeRegisteredItem(saved, plan);
+    if (isNew && !saved.needsReview) void autoOrganizeRegisteredItem(saved, computeRoutingPlan(saved, drives));
     return saved;
   };
 
@@ -1317,8 +1322,7 @@ export default function App() {
               onAddLibraryItems={(items) => {
                 if (items.length === 0) return;
                 setLibrary((prev) => {
-                  const ids = new Set(items.map((item) => item.id));
-                  return [...items, ...prev.filter((item) => !ids.has(item.id))];
+                  return items.reduce((all, item) => registerLibraryItem(all, item).list, prev);
                 });
               }}
               onOpenQueue={() => setWorkspaceMode('queue')}
