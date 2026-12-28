@@ -757,7 +757,10 @@ async fn enrich_report(state: &AppState, mut report: InboxScanReport) -> InboxSc
         })
         .collect();
 
-    let enrichments = crate::commands::enrichment::enrich_batch(state, &queries).await;
+    let enrichments=match super::backfill::completion::scan_previews(state,&queries).await {
+        Ok(hits)=>hits,
+        Err(_)=>crate::commands::enrichment::enrich_batch(state,&queries).await,
+    };
     for (candidate, enrichment) in report.candidates.iter_mut().zip(enrichments) {
         candidate.poster_url = enrichment.poster_url.clone();
         candidate.poster_cache_path = enrichment.poster_cache_path.clone();

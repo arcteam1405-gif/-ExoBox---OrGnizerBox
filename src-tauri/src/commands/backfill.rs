@@ -18,6 +18,8 @@ use sqlx::{Row, SqlitePool};
 
 use crate::state::{db_error, AppState};
 
+pub mod completion;
+
 const CATALOG_DB: &str = "catalog.sqlite3";
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,6 +55,7 @@ pub struct BackfillPlan {
 struct CatalogTitle {
     id: String,
     is_series: bool,
+    runtime: Option<i64>,
     is_animation: bool,
     animation_series: bool,
     year: Option<i64>,
@@ -102,7 +105,7 @@ fn flag(value: Option<&str>) -> bool {
     matches!(value, Some("1") | Some("true") | Some("True"))
 }
 
-async fn load_catalog(catalog_dir: &Path) -> Result<Vec<CatalogTitle>, String> {
+async fn load_catalog(catalog_dir: &Path, with_assets: bool) -> Result<Vec<CatalogTitle>, String> {
     let db_path = catalog_dir.join(CATALOG_DB);
     if !db_path.is_file() {
         return Err("پایگاه‌داده کاتالوگ هنوز ساخته نشده است.".to_string());
@@ -119,16 +122,26 @@ async fn load_catalog(catalog_dir: &Path) -> Result<Vec<CatalogTitle>, String> {
     let sql = format!(
         "SELECT CAST(id AS TEXT) AS id, CAST(type AS TEXT) AS type, {} AS is_animation, \
                 {} AS animation_type, {} AS title_fa, {} AS title_en, {} AS title_en_norm, \
-                {} AS year, {} AS imdb_id, {} AS tmdb_id \
+                {} AS year, {} AS imdb_id, {} AS tmdb_id, {} AS aka, {} AS runtime_min \
          FROM titles",
         col_or(&columns, "is_animation", "0"),
         col_or(&columns, "animation_type", "NULL"),
         col_or(&columns, "title_fa", "NULL"),
         col_or(&columns, "title_en", "NULL"),
         col_or(&columns, "title_en_norm", "NULL"),
-        if columns.contains("year") { "CAST(year AS INTEGER)".to_string() } else { "NULL".to_string() },
+        if columns.contains("year") {
+            "CAST(year AS INTEGER)".to_string()
+        } else {
+            "NULL".to_string()
+        },
         col_or(&columns, "imdb_id", "NULL"),
-        if columns.contains("tmdb_id") { "CAST(tmdb_id AS TEXT)".to_string() } else { "NULL".to_string() },
+        if columns.contains("tmdb_id") {
+            "CAST(tmdb_id AS TEXT)".to_string()
+        } else {
+            "NULL".to_string()
+        },
+        col_or(&columns, "aka", "NULL"),
+        col_or(&columns, "runtime_min", "NULL"),
     );
     let rows = sqlx::query(&sql)
         .fetch_all(&catalog)
@@ -138,52 +151,65 @@ async fn load_catalog(catalog_dir: &Path) -> Result<Vec<CatalogTitle>, String> {
     let mut poster_by_title: HashMap<String, String> = HashMap::new();
     let mut banner_by_title: HashMap<String, String> = HashMap::new();
     let mut backdrop_by_title: HashMap<String, String> = HashMap::new();
-    if let Ok(assets) = sqlx::query(
-        "SELECT CAST(title_id AS TEXT) AS title_id, CAST(kind AS TEXT) AS kind, file_path \
+    let mut trailer_by_title: HashMap<String, String> = HashMap::new();
+    if with_assets {
+        if let Ok(assets) = sqlx::query(
+            "SELECT CAST(title_id AS TEXT) AS title_id, CAST(kind AS TEXT) AS kind, file_path \
          FROM assets WHERE status = 'ok' AND COALESCE(file_path, '') <> '' ORDER BY file_path",
-    )
-    .fetch_all(&catalog)
-    .await
-    {
-        for row in assets.iter() {
-            let Some(title_id) = opt_text(row, "title_id") else { continue };
-            let Some(rel) = opt_text(row, "file_path") else { continue };
-            let Some(absolute) = super::organizer::resolve_asset_path(catalog_dir, &rel) else {
-                continue;
-            };
-            match row.try_get::<String, _>("kind").unwrap_or_default().as_str() {
-                "poster" => {
-                    poster_by_title.entry(title_id).or_insert(absolute);
+        )
+        .fetch_all(&catalog)
+        .await
+        {
+            for row in assets.iter() {
+                let Some(title_id) = opt_text(row, "title_id") else {
+                    continue;
+                };
+                let Some(rel) = opt_text(row, "file_path") else {
+                    continue;
+                };
+                let Some(absolute) = super::organizer::resolve_asset_path(catalog_dir, &rel) else {
+                    continue;
+                };
+                match row
+                    .try_get::<String, _>("kind")
+                    .unwrap_or_default()
+                    .as_str()
+                {
+                    "poster" => {
+                        poster_by_title.entry(title_id).or_insert(absolute);
+                    }
+                    "banner" => {
+                        banner_by_title.entry(title_id).or_insert(absolute);
+                    }
+                    "backdrop" => {
+                        backdrop_by_title.entry(title_id).or_insert(absolute);
+                    }
+                    _ => {}
                 }
-                "banner" => {
-                    banner_by_title.entry(title_id).or_insert(absolute);
-                }
-                "backdrop" => {
-                    backdrop_by_title.entry(title_id).or_insert(absolute);
-                }
-                _ => {}
+            }
+        }
+
+        if let Ok(trailers) = sqlx::query(
+            "SELECT CAST(title_id AS TEXT) AS title_id, file_path FROM trailers \
+         WHERE status IN ('ok', 'oversize') AND COALESCE(file_path, '') <> '' ORDER BY file_path",
+        )
+        .fetch_all(&catalog)
+        .await
+        {
+            for row in trailers.iter() {
+                let Some(title_id) = opt_text(row, "title_id") else {
+                    continue;
+                };
+                let Some(rel) = opt_text(row, "file_path") else {
+                    continue;
+                };
+                let Some(absolute) = super::organizer::resolve_asset_path(catalog_dir, &rel) else {
+                    continue;
+                };
+                trailer_by_title.entry(title_id).or_insert(absolute);
             }
         }
     }
-
-    let mut trailer_by_title: HashMap<String, String> = HashMap::new();
-    if let Ok(trailers) = sqlx::query(
-        "SELECT CAST(title_id AS TEXT) AS title_id, file_path FROM trailers \
-         WHERE status IN ('ok', 'oversize') AND COALESCE(file_path, '') <> '' ORDER BY file_path",
-    )
-    .fetch_all(&catalog)
-    .await
-    {
-        for row in trailers.iter() {
-            let Some(title_id) = opt_text(row, "title_id") else { continue };
-            let Some(rel) = opt_text(row, "file_path") else { continue };
-            let Some(absolute) = super::organizer::resolve_asset_path(catalog_dir, &rel) else {
-                continue;
-            };
-            trailer_by_title.entry(title_id).or_insert(absolute);
-        }
-    }
-
     let mut titles: Vec<CatalogTitle> = Vec::new();
     for row in rows.iter() {
         let id = opt_text(row, "id").unwrap_or_default();
@@ -195,10 +221,22 @@ async fn load_catalog(catalog_dir: &Path) -> Result<Vec<CatalogTitle>, String> {
         let animation_type = opt_text(row, "animation_type").unwrap_or_default();
         let mut norm_keys: Vec<String> = Vec::new();
         for column in ["title_fa", "title_en", "title_en_norm"] {
-            let Some(raw) = opt_text(row, column) else { continue };
+            let Some(raw) = opt_text(row, column) else {
+                continue;
+            };
             let normalized = super::media::normalize_title(&raw);
             if !normalized.is_empty() && !norm_keys.contains(&normalized) {
                 norm_keys.push(normalized);
+            }
+        }
+        if let Some(aliases) =
+            opt_text(row, "aka").and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
+        {
+            for alias in aliases {
+                let key = super::media::normalize_title(&alias);
+                if !key.is_empty() && !norm_keys.contains(&key) {
+                    norm_keys.push(key);
+                }
             }
         }
         let tmdb_id = opt_text(row, "tmdb_id").and_then(|value| value.parse::<i64>().ok());
@@ -210,9 +248,14 @@ async fn load_catalog(catalog_dir: &Path) -> Result<Vec<CatalogTitle>, String> {
         let trailer_path = trailer_by_title.get(&id).cloned();
         titles.push(CatalogTitle {
             id,
-            is_series: kind == "series",
+            runtime: opt_text(row, "runtime_min")
+                .and_then(|s| s.parse::<i64>().ok())
+                .filter(|n| *n > 0),
+            is_series: matches!(kind.as_str(), "series" | "tv")
+                || animation_type == "animation_series",
             is_animation,
-            animation_series: is_animation && (kind == "series" || animation_type == "animation_series"),
+            animation_series: is_animation
+                && (kind == "series" || animation_type == "animation_series"),
             year: row.try_get::<Option<i64>, _>("year").ok().flatten(),
             tmdb_id: tmdb_id.filter(|value| *value > 0),
             imdb_id: opt_text(row, "imdb_id").map(|value| value.to_lowercase()),
@@ -263,9 +306,7 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
                 .ok()
                 .flatten()
                 .filter(|value| *value > 0),
-            imdb_id: opt_text(row, "imdb_id")
-                .unwrap_or_default()
-                .to_lowercase(),
+            imdb_id: opt_text(row, "imdb_id").unwrap_or_default().to_lowercase(),
             poster_path: opt_text(row, "poster_path").unwrap_or_default(),
             backdrop_url: opt_text(row, "backdrop_url").unwrap_or_default(),
             trailer_path: opt_text(row, "trailer_path").unwrap_or_default(),
@@ -273,28 +314,39 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
         .collect())
 }
 
-fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> BackfillPlan {
-    let mut by_tmdb: HashMap<i64, Vec<usize>> = HashMap::new();
+fn resolve_rows(
+    titles: &[CatalogTitle],
+    rows: &[LibraryRow],
+) -> HashMap<String, (usize, &'static str)> {
+    let mut by_title = HashMap::<(bool, i64, &str), Vec<usize>>::new();
+    let mut by_tmdb: HashMap<(bool, i64), Vec<usize>> = HashMap::new();
     let mut by_imdb: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, title) in titles.iter().enumerate() {
         if let Some(tmdb_id) = title.tmdb_id {
-            by_tmdb.entry(tmdb_id).or_default().push(index);
+            by_tmdb
+                .entry((title.is_series, tmdb_id))
+                .or_default()
+                .push(index);
+        }
+        if let Some(year) = title.year {
+            for name in &title.norm_keys {
+                by_title
+                    .entry((title.is_series, year, name))
+                    .or_default()
+                    .push(index);
+            }
         }
         if let Some(imdb_id) = title.imdb_id.as_deref().filter(|value| !value.is_empty()) {
             by_imdb.entry(imdb_id.to_string()).or_default().push(index);
         }
     }
 
-    let mut plan = BackfillPlan {
-        dry_run,
-        scanned: rows.len(),
-        ..Default::default()
-    };
-
+    let mut resolved = HashMap::new();
     for row in rows {
+        let series = series_like(&row.media_type, row.animation_format.as_deref());
         let mut matched: Option<(usize, &'static str)> = None;
         if let Some(tmdb_id) = row.tmdb_id {
-            match by_tmdb.get(&tmdb_id).map(Vec::as_slice) {
+            match by_tmdb.get(&(series, tmdb_id)).map(Vec::as_slice) {
                 Some([index]) => matched = Some((*index, "tmdb_id")),
                 Some(_) => continue,
                 None => {}
@@ -319,23 +371,47 @@ fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> Ba
                     }
                 }
                 if !row_keys.is_empty() {
-                    let candidates: Vec<usize> = titles
+                    let candidates: HashSet<usize> = row_keys
                         .iter()
-                        .enumerate()
-                        .filter(|(_, title)| {
-                            title.is_series == row_series
-                                && title.year == Some(year)
-                                && row_keys.iter().any(|key| title.norm_keys.contains(key))
-                        })
-                        .map(|(index, _)| index)
+                        .filter_map(|k| by_title.get(&(row_series, year, k.as_str())))
+                        .flatten()
+                        .copied()
                         .collect();
                     if candidates.len() == 1 {
-                        matched = Some((candidates[0], "title_year_kind"));
+                        matched = Some((*candidates.iter().next().unwrap(), "title_year_kind"));
                     }
                 }
             }
         }
-        let Some((index, matched_by)) = matched else { continue };
+        let Some((index, matched_by)) = matched else {
+            continue;
+        };
+        let title = &titles[index];
+        if series != title.is_series
+            || matches!((row.tmdb_id,title.tmdb_id),(Some(a),Some(b)) if a!=b)
+            || (!row.imdb_id.is_empty()
+                && title.imdb_id.as_ref().is_some_and(|id| id != &row.imdb_id))
+            || (!series && matches!((row.year,title.year),(Some(a),Some(b)) if a!=b))
+        {
+            continue;
+        }
+        resolved.insert(row.id.clone(), (index, matched_by));
+    }
+    resolved
+}
+
+fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> BackfillPlan {
+    let mut plan = BackfillPlan {
+        dry_run,
+        scanned: rows.len(),
+        ..Default::default()
+    };
+
+    let resolved = resolve_rows(titles, rows);
+    for row in rows {
+        let Some(&(index, matched_by)) = resolved.get(&row.id) else {
+            continue;
+        };
         let title = &titles[index];
         let explicit_id = matched_by == "tmdb_id" || matched_by == "imdb_id";
         let mut fields: Vec<BackfillField> = Vec::new();
@@ -367,7 +443,11 @@ fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> Ba
             }
         }
         if explicit_id && title.is_animation && row.media_type != "animation" {
-            let format = if title.animation_series { "series" } else { "movie" };
+            let format = if title.animation_series {
+                "series"
+            } else {
+                "movie"
+            };
             fields.push(BackfillField {
                 field: "media_type",
                 from: Some(row.media_type.clone()),
@@ -383,7 +463,11 @@ fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> Ba
             && row.media_type == "animation"
             && row.animation_format.is_none()
         {
-            let format = if title.animation_series { "series" } else { "movie" };
+            let format = if title.animation_series {
+                "series"
+            } else {
+                "movie"
+            };
             fields.push(BackfillField {
                 field: "animation_format",
                 from: None,
@@ -416,7 +500,10 @@ fn backup_path(app_dir: &Path) -> PathBuf {
         .map(|value| value.as_millis())
         .unwrap_or(0);
     let dir = app_dir.join(crate::db::backup::BACKUP_DIR_NAME);
-    dir.join(format!("pre-backfill-{stamp}-{}.db", &uuid::Uuid::new_v4().to_string()[..8]))
+    dir.join(format!(
+        "pre-backfill-{stamp}-{}.db",
+        &uuid::Uuid::new_v4().to_string()[..8]
+    ))
 }
 
 async fn backup_database(pool: &SqlitePool, target: &Path) -> Result<(), String> {
@@ -432,6 +519,19 @@ async fn backup_database(pool: &SqlitePool, target: &Path) -> Result<(), String>
         .execute(pool)
         .await
         .map_err(|error| format!("پشتیبان‌گیری از پایگاه‌داده ناموفق بود: {error}"))?;
+    let copy = super::catalog::open_catalog_ro(target).await?;
+    let result: String = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_one(&copy)
+        .await
+        .map_err(db_error)?;
+    let bad = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_optional(&copy)
+        .await
+        .map_err(db_error)?;
+    copy.close().await;
+    if result != "ok" || bad.is_some() {
+        return Err("پشتیبان معتبر نیست".into());
+    }
     Ok(())
 }
 
@@ -506,9 +606,37 @@ pub async fn backfill_impl(
     app_dir: &Path,
     dry_run: bool,
 ) -> Result<BackfillPlan, String> {
-    let titles = load_catalog(catalog_dir).await?;
+    let titles = load_catalog(catalog_dir, true).await?;
     let rows = load_library_rows(pool).await?;
     let mut plan = build_plan(&titles, &rows, dry_run);
+    // Validate only matched assets. Probing every trailer in the catalog
+    // would turn a limited repair into a full media scan.
+    let mut checked = HashMap::<String, bool>::new();
+    for change in &mut plan.changes {
+        let mut valid = Vec::new();
+        for field in change.fields.drain(..) {
+            let path = Path::new(&field.to);
+            let accepted = match field.field {
+                "poster_path" | "backdrop_url" => completion::valid_image(path),
+                "trailer_path" => {
+                    if let Some(value) = checked.get(&field.to) {
+                        *value
+                    } else {
+                        let ok = completion::trailer_ok(path, catalog_dir).await;
+                        checked.insert(field.to.clone(), ok);
+                        ok
+                    }
+                }
+                _ => true,
+            };
+            if accepted {
+                valid.push(field)
+            }
+        }
+        change.fields = valid;
+    }
+    plan.changes.retain(|c| !c.fields.is_empty());
+    plan.changed_rows = plan.changes.len();
     if dry_run || plan.changes.is_empty() {
         return Ok(plan);
     }
@@ -528,7 +656,7 @@ pub async fn backfill_library_from_catalog(
     dry_run: bool,
 ) -> Result<BackfillPlan, String> {
     let settings = super::settings::load_settings(&state.app_dir);
-    let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
+    let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings)?;
     backfill_impl(&state.pool, &catalog_dir, &state.app_dir, dry_run).await
 }
 
@@ -537,10 +665,8 @@ mod tests {
     use super::*;
 
     async fn temp_root(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "cinematec-backfill-{tag}-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("cinematec-backfill-{tag}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -581,9 +707,11 @@ mod tests {
         for sub in ["media/posters", "media/banners", "media/trailers"] {
             std::fs::create_dir_all(catalog.join(sub)).unwrap();
         }
-        std::fs::write(catalog.join("media/posters/poster-toy.webp"), b"p").unwrap();
-        std::fs::write(catalog.join("media/banners/banner-toy.webp"), b"b").unwrap();
-        std::fs::write(catalog.join("media/trailers/f2m-toy.mp4"), b"t").unwrap();
+        use base64::Engine;
+        let image=base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
+        std::fs::write(catalog.join("media/posters/poster-toy.png"), &image).unwrap();
+        std::fs::write(catalog.join("media/banners/banner-toy.png"), &image).unwrap();
+        crate::storage_transfer_tests::make_video(&catalog.join("media/trailers/f2m-toy.mp4"), 10);
         let options = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(catalog.join(CATALOG_DB))
             .create_if_missing(true);
@@ -609,9 +737,9 @@ mod tests {
              VALUES ('f2m-toy', 'movie', 1, 'animation_movie', 'توی', 'Toy Story', 'toy story', 2025, 'tt0114709', '862'),
                     ('f2m-sample', 'movie', 1, 'animation_movie', 'نمونه', 'Sample Film', 'sample film', 2024, 'tt0000001', NULL);
              INSERT INTO assets (id, title_id, kind, file_path, status)
-             VALUES ('a1', 'f2m-toy', 'poster', 'media/posters/poster-toy.webp', 'ok'),
-                    ('a2', 'f2m-toy', 'banner', 'media/banners/banner-toy.webp', 'ok'),
-                    ('a3', 'f2m-sample', 'poster', 'media/posters/poster-toy.webp', 'ok');
+             VALUES ('a1', 'f2m-toy', 'poster', 'media/posters/poster-toy.png', 'ok'),
+                    ('a2', 'f2m-toy', 'banner', 'media/banners/banner-toy.png', 'ok'),
+                    ('a3', 'f2m-sample', 'poster', 'media/posters/poster-toy.png', 'ok');
              INSERT INTO trailers (id, title_id, file_path, status)
              VALUES ('tr1', 'f2m-toy', 'media/trailers/f2m-toy.mp4', 'ok');",
         )
@@ -620,6 +748,22 @@ mod tests {
         .unwrap();
         pool.close().await;
         catalog
+    }
+
+    #[tokio::test]
+    async fn typed_provider_rejects_cross_kind_collision() {
+        let root = temp_root("wrong-kind").await;
+        let pool = library_pool(&root).await;
+        let catalog = catalog_fixture(&root).await;
+        sqlx::query("INSERT INTO media_items(id,media_type,title,tmdb_id,created_at) VALUES ('tv','series','Toy Story',862,1)")
+            .execute(&pool).await.unwrap();
+        assert_eq!(
+            backfill_impl(&pool, &catalog, &root, true)
+                .await
+                .unwrap()
+                .changed_rows,
+            0
+        );
     }
 
     #[tokio::test]
@@ -648,22 +792,32 @@ mod tests {
         assert!(fields.contains(&"trailer_path"));
         assert!(fields.contains(&"media_type"));
         assert!(fields.contains(&"animation_format"));
-        assert!(dry.changes[0].fields.iter().any(|f| f.field == "media_type" && f.to == "animation"));
-        assert!(dry.changes[0].fields.iter().any(|f| f.field == "animation_format" && f.to == "movie"));
+        assert!(dry.changes[0]
+            .fields
+            .iter()
+            .any(|f| f.field == "media_type" && f.to == "animation"));
+        assert!(dry.changes[0]
+            .fields
+            .iter()
+            .any(|f| f.field == "animation_format" && f.to == "movie"));
 
         // dry run wrote nothing
-        let (media_type, format): (String, Option<String>) =
-            sqlx::query_as("SELECT media_type, animation_format FROM media_items WHERE id = 'legacy-toy'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let (media_type, format): (String, Option<String>) = sqlx::query_as(
+            "SELECT media_type, animation_format FROM media_items WHERE id = 'legacy-toy'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(media_type, "movie");
         assert_eq!(format, None);
 
         let real = backfill_impl(&pool, &catalog, &root, false).await.unwrap();
         assert_eq!(real.changed_rows, 1);
         let backup = real.backup_path.expect("backup path must be reported");
-        assert!(Path::new(&backup).is_file(), "DB backup file must exist before write");
+        assert!(
+            Path::new(&backup).is_file(),
+            "DB backup file must exist before write"
+        );
 
         let row = sqlx::query(
             "SELECT media_type, animation_format, poster_path, backdrop_url, trailer_path FROM media_items WHERE id = 'legacy-toy'",
@@ -675,15 +829,30 @@ mod tests {
         assert_eq!(opt_text(&row, "animation_format").as_deref(), Some("movie"));
         assert_eq!(
             opt_text(&row, "poster_path").as_deref(),
-            Some(catalog.join("media/posters/poster-toy.webp").to_string_lossy().as_ref())
+            Some(
+                catalog
+                    .join("media/posters/poster-toy.png")
+                    .to_string_lossy()
+                    .as_ref()
+            )
         );
         assert_eq!(
             opt_text(&row, "backdrop_url").as_deref(),
-            Some(catalog.join("media/banners/banner-toy.webp").to_string_lossy().as_ref())
+            Some(
+                catalog
+                    .join("media/banners/banner-toy.png")
+                    .to_string_lossy()
+                    .as_ref()
+            )
         );
         assert_eq!(
             opt_text(&row, "trailer_path").as_deref(),
-            Some(catalog.join("media/trailers/f2m-toy.mp4").to_string_lossy().as_ref())
+            Some(
+                catalog
+                    .join("media/trailers/f2m-toy.mp4")
+                    .to_string_lossy()
+                    .as_ref()
+            )
         );
 
         // Backup holds the pre-write row.
@@ -700,7 +869,10 @@ mod tests {
             .fetch_one(&backup_pool)
             .await
             .unwrap();
-        assert_eq!(opt_text(&backup_row, "media_type").as_deref(), Some("movie"));
+        assert_eq!(
+            opt_text(&backup_row, "media_type").as_deref(),
+            Some("movie")
+        );
         backup_pool.close().await;
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -725,13 +897,21 @@ mod tests {
         let change = &plan.changes[0];
         assert_eq!(change.matched_by, "title_year_kind");
         let field_names: Vec<&str> = change.fields.iter().map(|f| f.field).collect();
-        assert_eq!(field_names, vec!["poster_path"], "title match only fills empty artwork");
+        assert_eq!(
+            field_names,
+            vec!["poster_path"],
+            "title match only fills empty artwork"
+        );
 
         let row = sqlx::query("SELECT media_type, animation_format, poster_path FROM media_items WHERE id = 'legacy-sample'")
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(opt_text(&row, "media_type").as_deref(), Some("movie"), "title match must not change media_type");
+        assert_eq!(
+            opt_text(&row, "media_type").as_deref(),
+            Some("movie"),
+            "title match must not change media_type"
+        );
         assert_eq!(opt_text(&row, "animation_format"), None);
         assert!(opt_text(&row, "poster_path").is_some());
         let _ = std::fs::remove_dir_all(&root);
@@ -766,9 +946,18 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(opt_text(&row, "poster_path").as_deref(), Some("D:/keep/poster.webp"));
-        assert_eq!(opt_text(&row, "backdrop_url").as_deref(), Some("E:/keep/banner.webp"));
-        assert_eq!(opt_text(&row, "trailer_path").as_deref(), Some("D:/keep/trailer.mp4"));
+        assert_eq!(
+            opt_text(&row, "poster_path").as_deref(),
+            Some("D:/keep/poster.webp")
+        );
+        assert_eq!(
+            opt_text(&row, "backdrop_url").as_deref(),
+            Some("E:/keep/banner.webp")
+        );
+        assert_eq!(
+            opt_text(&row, "trailer_path").as_deref(),
+            Some("D:/keep/trailer.mp4")
+        );
         let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media_items")
             .fetch_one(&pool)
             .await

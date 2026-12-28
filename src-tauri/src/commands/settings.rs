@@ -53,21 +53,6 @@ pub struct SettingsFile {
     pub storage_volume_id: Option<String>,
 }
 
-/// ریشه‌ی ذخیره‌سازی کاتالوگ (مطلق).
-pub fn catalog_storage_dir(app_data_dir: &Path, settings: &SettingsFile) -> PathBuf {
-    match settings.storage_dir.as_deref().map(str::trim) {
-        Some(raw) if !raw.is_empty() => {
-            let path = PathBuf::from(raw);
-            if path.is_absolute() {
-                path
-            } else {
-                app_data_dir.join(path)
-            }
-        }
-        _ => app_data_dir.join("catalog"),
-    }
-}
-
 pub fn settings_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(SETTINGS_FILE_NAME)
 }

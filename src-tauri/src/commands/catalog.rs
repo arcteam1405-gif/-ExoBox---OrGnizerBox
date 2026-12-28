@@ -80,9 +80,9 @@ pub fn find_catalog_root(app_dir: &Path) -> Option<PathBuf> {
     candidates.into_iter().find(|path| is_catalog_root(path))
 }
 
-fn catalog_dir(state: &AppState) -> PathBuf {
+fn catalog_dir(state: &AppState) -> Result<PathBuf,String> {
     let settings = super::settings::load_settings(&state.app_dir);
-    super::settings::catalog_storage_dir(&state.app_dir, &settings)
+    super::organizer::resolve_catalog_dir(&state.app_dir, &settings)
 }
 
 fn default_catalog_dir(state: &AppState) -> PathBuf {
@@ -498,7 +498,10 @@ pub async fn catalog_status_of(state: &AppState) -> CatalogStatus {
         .map(|guard| guard.is_some())
         .unwrap_or(false);
     let running = tracked || active_catalog_pid(&catalog_state_dir(state)).is_some();
-    let dir = catalog_dir(state);
+    let dir = match catalog_dir(state) {
+        Ok(dir) => dir,
+        Err(message) => return CatalogStatus { running, message, state:"unavailable".into(), ..Default::default() },
+    };
     let db_path = dir.join(CATALOG_DB);
 
     let mut status = CatalogStatus {
@@ -1055,7 +1058,7 @@ pub async fn sync_catalog(
 
 #[tauri::command]
 pub async fn catalog_sync(state: tauri::State<'_, AppState>) -> Result<CatalogSyncResult, String> {
-    sync_catalog(&state.pool, &catalog_dir(&state)).await
+    sync_catalog(&state.pool, &catalog_dir(&state)?).await
 }
 
 // ---------------------------------------------------------------------------
@@ -1109,7 +1112,7 @@ async fn list_plugins_impl(state: &AppState) -> Result<ScraperPluginsResult, Str
         .arg("--plugins-dir")
         .arg(&dir)
         .arg("--catalog-dir")
-        .arg(catalog_dir(state))
+        .arg(catalog_dir(state)?)
         .arg("--state-dir")
         .arg(catalog_state_dir(state));
     #[cfg(windows)]
@@ -1295,7 +1298,7 @@ pub async fn catalog_run(
     let python = find_python(&state.app_dir)
         .ok_or_else(|| "پایتون پیدا نشد؛ پایتون ۳ را نصب کنید.".to_string())?;
 
-    let out_dir = catalog_dir(&state);
+    let out_dir = catalog_dir(&state)?;
     let state_dir = catalog_state_dir(&state);
     if let Some(pid) = active_catalog_pid(&state_dir) {
         return Err(format!(
@@ -1554,7 +1557,7 @@ pub async fn catalog_errors(
     limit: Option<i64>,
 ) -> Result<CatalogErrorsResult, String> {
     let mut result = CatalogErrorsResult::default();
-    let db_path = catalog_dir(&state).join(CATALOG_DB);
+    let db_path = catalog_dir(&state)?.join(CATALOG_DB);
     if !db_path.is_file() {
         return Ok(result);
     }
@@ -1637,7 +1640,7 @@ pub async fn catalog_errors(
 pub async fn catalog_errors_retry(
     state: tauri::State<'_, AppState>,
 ) -> Result<CatalogErrorsResult, String> {
-    let db_path = catalog_dir(&state).join(CATALOG_DB);
+    let db_path = catalog_dir(&state)?.join(CATALOG_DB);
     if !db_path.is_file() {
         return Err("پایگاه‌داده کاتالوگ پیدا نشد.".to_string());
     }
@@ -1737,7 +1740,12 @@ fn rel_file_on_disk(catalog_dir: &Path, rel: &str) -> bool {
 
 async fn storage_report_impl(state: &AppState) -> CatalogStorageReport {
     let settings = super::settings::load_settings(&state.app_dir);
-    let dir = catalog_dir(state);
+    let location = super::data_manager::resolve_catalog(&state.app_dir, &settings);
+    let dir = location.dir;
+    if location.state != "ok" {
+        return CatalogStorageReport { storage_dir: dir.to_string_lossy().into_owned(), message:location.message,
+            default_dir:default_catalog_dir(state).to_string_lossy().into_owned(), ..Default::default() };
+    }
     let default_dir = default_catalog_dir(state);
     let db_path = dir.join(CATALOG_DB);
     let legacy_exists = dir != default_dir
@@ -2022,10 +2030,13 @@ async fn set_storage_dir_impl(
     dir: String,
 ) -> Result<CatalogStorageReport, String> {
     let trimmed = dir.trim();
-    let mut settings = super::settings::load_settings(&state.app_dir);
-    let previous_settings = settings.clone();
+    let settings = super::settings::load_settings(&state.app_dir);
     let default_dir = default_catalog_dir(state);
-    let current = catalog_dir(state);
+    let location = super::data_manager::resolve_catalog(&state.app_dir, &settings);
+    if location.state != "ok" && (location.configured || location.state != "missing") {
+        return Err(location.message);
+    }
+    let current = location.dir;
     let target = if trimmed.is_empty() {
         default_dir.clone()
     } else {
@@ -2037,10 +2048,6 @@ async fn set_storage_dir_impl(
         }
     };
     if target == current {
-        for sub in ["", "media/posters", "media/banners", "media/people", "media/trailers"] {
-            let _ = tokio::fs::create_dir_all(if sub.is_empty() { target.clone() } else { target.join(sub) }).await;
-        }
-        let _ = app.asset_protocol_scope().allow_directory(&target, true);
         // Unified catalog location: validate the catalog and record the stable
         // volume identity before reporting success.
         let selected = super::data_manager::select_catalog_at(
@@ -2130,13 +2137,6 @@ async fn set_storage_dir_impl(
         moved_files = files;
         moved_bytes = bytes;
     }
-    let _ = app.asset_protocol_scope().allow_directory(&target, true);
-    settings.storage_dir = if target == default_dir {
-        None
-    } else {
-        Some(target.to_string_lossy().to_string())
-    };
-    super::settings::save_settings(&state.app_dir, &settings)?;
     drop(copy_lock);
     // Unified catalog location: every successful legacy selection must also
     // validate the catalog and record the stable volume identity. On failure
@@ -2147,7 +2147,6 @@ async fn set_storage_dir_impl(
     )
     .await
     {
-        let _ = super::settings::save_settings(&state.app_dir, &previous_settings);
         return Err(format!(
             "کاتالوگ مقصد اعتبارسنجی نشد؛ مسیر قبلی حفظ شد: {error}"
         ));
@@ -2184,7 +2183,7 @@ pub async fn catalog_set_storage_dir(
 pub async fn catalog_clean_legacy_storage(
     state: tauri::State<'_, AppState>,
 ) -> Result<CatalogStorageReport, String> {
-    let current = catalog_dir(&state);
+    let current = catalog_dir(&state)?;
     let default_dir = default_catalog_dir(&state);
     if current == default_dir {
         return Err("مسیر ذخیره‌سازی فعلی همان پوشه پیش‌فرض است؛ چیزی برای پاک کردن نیست.".to_string());
@@ -2252,7 +2251,7 @@ pub async fn catalog_repair_run(
         .ok_or_else(|| "پوشه موتور کاتالوگ (catalog_scraper) پیدا نشد.".to_string())?;
     let python = find_python(&state.app_dir)
         .ok_or_else(|| "پایتون پیدا نشد؛ پایتون ۳ را نصب کنید.".to_string())?;
-    let out_dir = catalog_dir(&state);
+    let out_dir = catalog_dir(&state)?;
     let state_dir = catalog_state_dir(&state);
     if let Some(pid) = active_catalog_pid(&state_dir) {
         return Err(format!(
@@ -2442,7 +2441,7 @@ pub async fn catalog_fix_metadata(
         .ok_or_else(|| "پوشه موتور کاتالوگ (catalog_scraper) پیدا نشد.".to_string())?;
     let python = find_python(&state.app_dir)
         .ok_or_else(|| "پایتون پیدا نشد؛ پایتون ۳ را نصب کنید.".to_string())?;
-    let out_dir = catalog_dir(&state);
+    let out_dir = catalog_dir(&state)?;
     let state_dir = catalog_state_dir(&state);
     if let Some(pid) = active_catalog_pid(&state_dir) {
         return Err(format!(
@@ -2623,7 +2622,7 @@ pub async fn catalog_match_url(
     state: tauri::State<'_, AppState>,
     url: String,
 ) -> Result<Option<CatalogMatch>, String> {
-    let dir = catalog_dir(&state);
+    let dir = catalog_dir(&state)?;
     let db_path = dir.join(CATALOG_DB);
     if !db_path.is_file() {
         return Ok(None);
@@ -2905,7 +2904,7 @@ pub async fn catalog_import_url(
         .ok_or_else(|| "پوشه موتور کاتالوگ (catalog_scraper) پیدا نشد.".to_string())?;
     let python = find_python(&state.app_dir)
         .ok_or_else(|| "پایتون پیدا نشد؛ پایتون ۳ را نصب کنید.".to_string())?;
-    let out_dir = catalog_dir(&state);
+    let out_dir = catalog_dir(&state)?;
     let state_dir = catalog_state_dir(&state);
     let plugins_dir = scraper_plugins_dir(&state);
     let captcha_dir = state_dir.join("captcha");
@@ -3031,7 +3030,7 @@ pub async fn catalog_title_links(
     state: tauri::State<'_, AppState>,
     title_id: String,
 ) -> Result<Vec<CatalogImportLink>, String> {
-    let db_path = catalog_dir(&state).join(CATALOG_DB);
+    let db_path = catalog_dir(&state)?.join(CATALOG_DB);
     if title_id.trim().is_empty() || !db_path.is_file() {
         return Ok(Vec::new());
     }
@@ -3233,7 +3232,7 @@ pub async fn catalog_people_list(
     query: String,
     limit: Option<i64>,
 ) -> Result<Vec<CatalogPerson>, String> {
-    let db_path = catalog_dir(&state).join(CATALOG_DB);
+    let db_path = catalog_dir(&state)?.join(CATALOG_DB);
     if !db_path.is_file() {
         return Ok(Vec::new());
     }
@@ -3296,7 +3295,7 @@ pub async fn catalog_people_merge(
     if keep_id.is_empty() || merge_id.is_empty() || keep_id == merge_id {
         return Err("برای ادغام، دو شخص متفاوت انتخاب کنید.".to_string());
     }
-    let dir = catalog_dir(&state);
+    let dir = catalog_dir(&state)?;
     let db_path = dir.join(CATALOG_DB);
     if !db_path.is_file() {
         return Err("پایگاه‌داده کاتالوگ پیدا نشد.".to_string());

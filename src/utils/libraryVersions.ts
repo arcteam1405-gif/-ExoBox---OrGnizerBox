@@ -34,6 +34,7 @@ export function workIdentityKey(item: MediaItem): string {
     return `movie:tmdb:${item.tmdbId}`;
   }
   const title = normalizeWorkTitle(item.originalTitle || item.title || '');
+  if (!title || !item.year) return `movie:file:${item.id}`;
   return `movie:title:${title}|${item.year ?? ''}`;
 }
 

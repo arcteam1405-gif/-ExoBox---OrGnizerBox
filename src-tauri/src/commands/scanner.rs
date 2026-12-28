@@ -676,7 +676,11 @@ async fn enriched(state: &AppState, scan: ScanResult) -> ScanResult {
     let is_series = scan.suggested_media_type == MediaType::Series
         || scan.suggested_animation_format == Some(AnimationFormat::Series);
     let kind = if is_series { "series" } else { "movie" };
-    let enrichment = enrichment::enrich_for(state, &scan.title, scan.year, kind).await;
+    let query=(scan.title.clone(),scan.year,kind.to_string());
+    let enrichment=match super::backfill::completion::scan_previews(state,&[query]).await {
+        Ok(mut hits)=>hits.pop().unwrap_or_default(),
+        Err(_)=>enrichment::enrich_for(state,&scan.title,scan.year,kind).await,
+    };
     let mut scan = scan;
     scan.enrichment = Some(enrichment);
     scan

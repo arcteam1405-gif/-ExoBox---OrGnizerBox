@@ -117,9 +117,12 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
     let settings = commands::settings::load_settings(&app_dir);
     // پوشه‌ی ذخیره‌سازی فعلی کاتالوگ هم باید برای نمایش پوستر/بنر مجاز باشد؛
     // قبلاً فقط پوشه‌ی AppData مجاز بود و بعد از ری‌استارت تصاویر لود نمی‌شدند.
-    let catalog_storage = commands::organizer::resolve_catalog_dir(&app_dir, &settings);
-    if let Err(error) = app.asset_protocol_scope().allow_directory(&catalog_storage, true) {
-        eprintln!("[asset] دسترسی پوشه ذخیره‌سازی کاتالوگ ناموفق بود: {error}");
+    if let Ok(root) = commands::organizer::resolve_catalog_dir(&app_dir, &settings) {
+        for sub in ["posters", "banners", "people"] {
+            if let (Ok(base), Ok(dir)) = (root.canonicalize(), root.join("media").join(sub).canonicalize()) {
+                if dir.starts_with(base) { let _ = app.asset_protocol_scope().allow_directory(dir, true); }
+            }
+        }
     }
     let tmdb_key = settings
         .tmdb_api_key
@@ -360,6 +363,7 @@ pub fn run() {
             commands::media::search_media,
             commands::media::reorder_media,
             commands::backfill::backfill_library_from_catalog,
+            commands::backfill::completion::complete_metadata,
             // مدیریت داده مرکزی (Phase 1): مسیر معتبر کاتالوگ، هویت درایو، سلامت، پشتیبان
             commands::data_manager::data_manager_status,
             commands::data_manager::data_manager_check_integrity,

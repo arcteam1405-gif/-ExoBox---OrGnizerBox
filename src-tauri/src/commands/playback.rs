@@ -150,6 +150,7 @@ fn is_catalog_trailer_path(catalog_dir: Option<&Path>, candidate: &Path) -> bool
         .map(|parent| normalize_path(parent) == normalize_path(&canon_dir))
         .unwrap_or(false);
     same_parent && canon_candidate.starts_with(&canon_dir)
+        && dir.canonicalize().is_ok_and(|root| canon_dir.starts_with(root))
 }
 
 /// فایل نامزد تریلر فقط وقتی «تریلاِر قابل پخش» است که نام آن صریحاً تریلر باشد
@@ -374,11 +375,23 @@ pub async fn resolve_playback_sources(
     crate::commands::media::allow_library_artwork(&app, &state, std::slice::from_ref(&item)).await;
     let settings = super::settings::load_settings(&state.app_dir);
     let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
-    let sources = tauri::async_runtime::spawn_blocking(move || {
-        collect_sources(&item, Some(&catalog_dir))
+    let remote = item.trailer_url.clone();
+    let mut sources = tauri::async_runtime::spawn_blocking(move || {
+        collect_sources(&item, catalog_dir.as_deref().ok())
     })
         .await
         .map_err(|error| format!("بررسی فایل‌های قابل پخش ناموفق بود: {error}"))?;
+
+    if let Some(path)=sources.trailer_path.as_deref() {
+        if !super::backfill::completion::verify_clip(Path::new(path)).await {
+            let reason="ویدیو یا مدت تریلر تأیید نشد. بررسی دستی لازم است.".to_string();
+            sources.trailer_path=None;
+            sources.trailer_blocked=true;
+            sources.trailer_block_reason=Some(reason.clone());
+            sources.warnings.push(reason);
+            if remote.starts_with("https://") { sources.remote_trailer_url=Some(remote); }
+        }
+    }
 
     // فقط همان فایل‌هایی که همین حالا برای پخش انتخاب شده‌اند مجاز می‌شوند؛
     // scope در tauri.conf.json خالی می‌ماند و کل فایل‌سیستم باز نمی‌شود.

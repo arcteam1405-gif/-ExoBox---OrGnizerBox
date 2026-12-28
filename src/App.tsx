@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   BadgeCheck,
@@ -47,7 +47,8 @@ import { TrailerModal } from './components/TrailerModal';
 import { WorkspaceErrorBoundary } from './components/WorkspaceErrorBoundary';
 import { TransferQueuePanel } from './components/TransferQueuePanel';
 import { STARTER_LIBRARY } from './data/starterLibrary';
-import { registerLibraryItem } from './components/organizer/model';
+import { useCompletion } from './components/MetadataCompletion';
+import { registerBatch, registerLibraryItem } from './components/organizer/model';
 import { versionsOfWork } from './utils/libraryVersions';
 import type {
   ActorProfile,
@@ -132,9 +133,17 @@ function loadLibrary(): MediaItem[] {
 
 export default function App() {
   // در دسکتاپ تا خواندن SQLite نباید داده نمایشی وب نمایش داده یا ذخیره شود.
-  const [library, setLibrary] = useState<MediaItem[]>(() =>
+  const [library, publishLibrary] = useState<MediaItem[]>(() =>
     isDesktop() ? [] : loadLibrary()
   );
+  // Serialize mutations against the most recent snapshot, including updates
+  // received in the same React batch or while IPC requests are pending.
+  const libraryRef = useRef(library);
+  const setLibrary = useCallback((update: React.SetStateAction<MediaItem[]>) => {
+    const next = typeof update === 'function' ? update(libraryRef.current) : update;
+    libraryRef.current = next;
+    publishLibrary(next);
+  }, []);
   const [selectedId, setSelectedId] = useState<string | null>(() => {
     if (isDesktop()) return null;
     const initial = loadLibrary();
@@ -201,8 +210,10 @@ export default function App() {
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   // نسخه دسکتاپ: تا زمان خواندن SQLite نباید داده‌ای روی پایگاه‌داده نوشته شود.
+  const {panel: completionPanel, schedule: queueMetadata, persisted: librarySaved} = useCompletion(libraryRef,setLibrary,tmdbConfigured);
   const desktopHydratedRef = useRef(!isDesktop());
   const desktopSyncTimerRef = useRef<number | null>(null);
+  const pendingTransfers = useRef(new Set<string>());
   const autoOrganizeInFlightRef = useRef<Set<string>>(new Set());
 
   // روی دسکتاپ منبع حقیقت SQLite است؛ نوشتن در localStorage هم بی‌فایده است و هم
@@ -339,7 +350,17 @@ export default function App() {
     }
     desktopSyncTimerRef.current = window.setTimeout(() => {
       desktopSyncTimerRef.current = null;
-      void persistLibrary(library);
+      void persistLibrary(library).then(ok => {
+        if (!ok || libraryRef.current !== library) return;
+        librarySaved(library);
+        for (const id of pendingTransfers.current) {
+          pendingTransfers.current.delete(id);
+          const saved = library.find(item => item.id === id);
+          if (saved && !saved.needsReview) {
+            void autoOrganizeRegisteredItem(saved, computeRoutingPlan(saved, drives));
+          }
+        }
+      });
     }, 350);
   }, [library]);
 
@@ -885,14 +906,12 @@ export default function App() {
           ? 'ready'
           : 'unassigned',
     };
-    let saved = routed;
-    setLibrary((prev) => {
-      const registered = registerLibraryItem(prev, routed, replaceExisting);
-      saved = registered.item;
-      return registered.list;
-    });
+    const { item: saved, list } = registerLibraryItem(libraryRef.current, routed, replaceExisting);
+    const isNew = list.length > libraryRef.current.length;
+    queueMetadata([saved]);
+    setLibrary(list);
     setSelectedId(saved.id);
-    void autoOrganizeRegisteredItem(saved, plan);
+    if (isNew && !saved.needsReview) pendingTransfers.current.add(saved.id);
     return saved;
   };
 
@@ -932,18 +951,17 @@ export default function App() {
 
   const handleImportHtmlItems = (newItems: MediaItem[]) => {
     if (newItems.length === 0) return;
-    setLibrary((prev) => [
-      ...newItems.map((item) => {
+    const registered = registerBatch(libraryRef.current, newItems.map((item) => {
         const plan = computeRoutingPlan(item, drives);
         return {
           ...item,
           driveId: item.driveId || plan.drive?.id || null,
           targetFolderPath: item.targetFolderPath || plan.fullDisplayPath,
         };
-      }),
-      ...prev,
-    ]);
-    setSelectedId(newItems[0].id);
+      }));
+    queueMetadata(registered.items);
+    setLibrary(registered.list);
+    setSelectedId(registered.items[0].id);
     setActiveFilter('all');
     setSelectedGenre(null);
     if (newItems.some((item) => isItemIncomplete(item))) {
@@ -1272,9 +1290,11 @@ export default function App() {
               onFoldersChange={handleInboxFoldersChange}
               onReportChange={setInboxReport}
               onScan={() => void handleInboxScan()}
-              onRegisterItem={(item) =>
-                setLibrary((prev) => [...prev, item])
-              }
+              onRegisterItem={(item) => {
+                const registered=registerLibraryItem(libraryRef.current,item);
+                queueMetadata([registered.item]);
+                setLibrary(registered.list);
+              }}
             />
           </WorkspaceErrorBoundary>
         ) : workspaceMode === 'recovery' ? (
@@ -1316,10 +1336,9 @@ export default function App() {
               onSectionChange={setOrganizerSection}
               onAddLibraryItems={(items) => {
                 if (items.length === 0) return;
-                setLibrary((prev) => {
-                  const ids = new Set(items.map((item) => item.id));
-                  return [...items, ...prev.filter((item) => !ids.has(item.id))];
-                });
+                const registered = registerBatch(libraryRef.current, items);
+                queueMetadata(registered.items);
+                setLibrary(registered.list);
               }}
               onOpenQueue={() => setWorkspaceMode('queue')}
             />
@@ -1348,6 +1367,7 @@ export default function App() {
           />
         ) : (
           <>
+            {completionPanel(library,filteredItems,selectedId)}
             <LibraryToolbar
               section={activeLibrarySection}
               searchQuery={searchQuery}

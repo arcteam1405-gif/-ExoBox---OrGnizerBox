@@ -1,3 +1,7 @@
+# Organizer update · Astra · 2026-12-28
+
+See [offline completion](OFFLINE_ENRICHMENT.md) for the current import and repair workflow and [data map](../DATA_MAP.md) for catalog selection. The former Freebuff record below describes the preserved baseline.
+
 # EXOBOX ORGANIZER — Astra Handoff Stabilization (Freebuff)
 
 Version: 1.2.1. Branch: `codex/organizer-intelligence`. Windows local, GNU target
