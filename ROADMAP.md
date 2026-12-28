@@ -6,3 +6,4 @@
 | 2026-12-28 | web | TESTED | web | roadmap/2026-12-28-web-01-organizer-media-fixes.md | 2284315b6331909d146d73926181d764704a5bf7 | N1-N4 + BUG-05/06 fixed; TS tests pass; Rust/GUI BLOCKED on web VM |
 | 2026-12-28 | web | IN-PROGRESS | web | roadmap/2026-12-28-web-02-ci-build-release.md | — | session 02: CI build + pre-release + update path on agent/web branch |
 | 2026-12-28 | web | TESTED | web | roadmap/2026-12-28-web-02-ci-build-release.md | 3e1e3cc0a7256d736bc8b5a04b9dea29bcdf3266 | CI build + prerelease web-build-3; Rust/TS tests green on windows-latest; SHA256 verified |
+| 2026-12-28 | web | IN-PROGRESS | web | roadmap/2026-12-28-web-03-gaps.md | — | session 03: trailer gate, artwork scope, catalog backfill, version grouping |
