@@ -47,6 +47,7 @@ import { TrailerModal } from './components/TrailerModal';
 import { WorkspaceErrorBoundary } from './components/WorkspaceErrorBoundary';
 import { TransferQueuePanel } from './components/TransferQueuePanel';
 import { STARTER_LIBRARY } from './data/starterLibrary';
+import { registerLibraryItem } from './components/organizer/model';
 import type {
   ActorProfile,
   MediaItem,
@@ -878,14 +879,15 @@ export default function App() {
           ? 'ready'
           : 'unassigned',
     };
-    setLibrary((prev) =>
-      replaceExisting
-        ? prev.map((existing) => (existing.id === routed.id ? routed : existing))
-        : [routed, ...prev]
-    );
-    setSelectedId(routed.id);
-    void autoOrganizeRegisteredItem(routed, plan);
-    return routed;
+    let saved = routed;
+    setLibrary((prev) => {
+      const registered = registerLibraryItem(prev, routed, replaceExisting);
+      saved = registered.item;
+      return registered.list;
+    });
+    setSelectedId(saved.id);
+    void autoOrganizeRegisteredItem(saved, plan);
+    return saved;
   };
 
   const handleDeleteItem = (id: string) => {

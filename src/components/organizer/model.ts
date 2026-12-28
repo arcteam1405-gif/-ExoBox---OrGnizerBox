@@ -648,6 +648,37 @@ export function isAnimationTitle(
   return (title.genres ?? []).some((genre) => ANIMATION_GENRE_PATTERN.test(genre));
 }
 
+/**
+ * Add or update one library record without creating duplicate rows for the
+ * same physical file. Re-registering an already known file keeps its original
+ * id, position and createdAt. Different physical files (for example two
+ * qualities of one movie) keep their own records. Existing duplicate rows are
+ * never merged here; use scripts/library-duplicates-report.ts to review them.
+ */
+export function registerLibraryItem(
+  list: MediaItem[],
+  incoming: MediaItem,
+  replaceExisting = false
+): { list: MediaItem[]; item: MediaItem } {
+  const incomingFileKey = fileIdentityOfItem(incoming);
+  const matchIndex = list.findIndex(
+    (existing) => existing.id === incoming.id || fileIdentityOfItem(existing) === incomingFileKey
+  );
+  if (matchIndex === -1) {
+    return { list: [incoming, ...list], item: incoming };
+  }
+  const existing = list[matchIndex];
+  const item: MediaItem = {
+    ...incoming,
+    id: existing.id,
+    customOrder: existing.customOrder,
+    createdAt: existing.createdAt,
+  };
+  const next = list.slice();
+  next[matchIndex] = item;
+  return { list: next, item };
+}
+
 export function buildMediaItem(
   entry: Entry,
   driveId: string | null,
