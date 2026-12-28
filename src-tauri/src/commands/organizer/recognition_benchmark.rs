@@ -308,3 +308,16 @@ fn web_session_animation_fixtures() {
     assert_eq!(hoppers.episode, None);
 }
 
+// BUG-06: "Mutiny.2026..." must parse as the literal year 2026, never 2826.
+#[test]
+fn mutiny_year_is_not_2826_in_parser() {
+    for name in ["Mutiny.2026.1080p.mkv", "Mutiny.2026.1080p.WEB-DL.Dual.mkv"] {
+        let p = parse_release_name(name);
+        assert_eq!(p.title, "Mutiny", "{name}");
+        assert_eq!(p.year, Some(2026), "{name}");
+        assert_ne!(p.year, Some(2826), "{name}");
+    }
+    // The parser bounds plausible years (1888..=2035); 2826 is never a release year.
+    let impossible = parse_release_name("Mutiny.2826.1080p.mkv");
+    assert_ne!(impossible.year, Some(2826), "implausible years must not parse as a release year");
+}

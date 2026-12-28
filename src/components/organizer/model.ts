@@ -649,6 +649,24 @@ export function isAnimationTitle(
 }
 
 /**
+ * Non-destructive warning for implausible release years in manual entry.
+ * The value is never rewritten; the form only shows the warning.
+ */
+export function yearWarning(
+  year: number | null | undefined,
+  currentYear = new Date().getFullYear()
+): string | null {
+  if (year === null || year === undefined || !Number.isFinite(year)) return null;
+  if (year > currentYear + 5) {
+    return `سال انتشار ${year} نامتعارف است (بیشتر از ${currentYear + 5})؛ مقدار حفظ می‌شود ولی لطفاً بررسی کنید.`;
+  }
+  if (year < 1888) {
+    return `سال انتشار ${year} نامتعارف است (پیش از آغاز سینما)؛ مقدار حفظ می‌شود ولی لطفاً بررسی کنید.`;
+  }
+  return null;
+}
+
+/**
  * Add or update one library record without creating duplicate rows for the
  * same physical file. Re-registering an already known file keeps its original
  * id, position and createdAt. Different physical files (for example two

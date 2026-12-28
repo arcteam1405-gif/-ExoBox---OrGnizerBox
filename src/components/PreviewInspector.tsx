@@ -38,6 +38,7 @@ import {
 } from '../utils/seasons';
 import { parseTrailerUrl } from '../utils/trailer';
 import { PosterImage } from './PosterImage';
+import { yearWarning } from './organizer/model';
 import { SeasonEpisodesEditor } from './SeasonEpisodesEditor';
 import { downloadMediaAssets } from '../lib/desktop/media';
 import { isDesktop } from '../lib/desktop/tauri';
@@ -482,6 +483,11 @@ export function PreviewInspector({
                     }
                     className="font-mono-num w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
                   />
+                  {yearWarning(draft.year) ? (
+                    <p className="mt-1 text-[11px] leading-relaxed text-amber-300/85">
+                      {yearWarning(draft.year)}
+                    </p>
+                  ) : null}
                 </div>
                 <div>
                   <label className="block text-[11.5px] text-white/50 mb-1">امتیاز (از ۱۰)</label>
