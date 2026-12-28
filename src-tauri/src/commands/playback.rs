@@ -150,6 +150,7 @@ fn is_catalog_trailer_path(catalog_dir: Option<&Path>, candidate: &Path) -> bool
         .map(|parent| normalize_path(parent) == normalize_path(&canon_dir))
         .unwrap_or(false);
     same_parent && canon_candidate.starts_with(&canon_dir)
+        && dir.canonicalize().is_ok_and(|root| canon_dir.starts_with(root))
 }
 
 /// فایل نامزد تریلر فقط وقتی «تریلاِر قابل پخش» است که نام آن صریحاً تریلر باشد
@@ -375,7 +376,7 @@ pub async fn resolve_playback_sources(
     let settings = super::settings::load_settings(&state.app_dir);
     let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
     let sources = tauri::async_runtime::spawn_blocking(move || {
-        collect_sources(&item, Some(&catalog_dir))
+        collect_sources(&item, catalog_dir.as_deref().ok())
     })
         .await
         .map_err(|error| format!("بررسی فایل‌های قابل پخش ناموفق بود: {error}"))?;

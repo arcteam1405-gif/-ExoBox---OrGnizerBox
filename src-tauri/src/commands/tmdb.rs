@@ -786,10 +786,14 @@ pub async fn tmdb_search_and_fetch(
     )
     .await?;
 
-    let first = arr(&search, "results")
-        .first()
-        .cloned()
-        .ok_or_else(|| "NOT_FOUND: موردی با این عنوان در TMDB پیدا نشد.".to_string())?;
+    let key = super::media::normalize_title(&cleaned);
+    let results = arr(&search, "results");
+    let mut exact = results.iter().filter(|row| {
+        !key.is_empty() && ["title","original_title","name","original_name"].iter()
+            .any(|k| super::media::normalize_title(&text(row,k)) == key)
+    });
+    let first = exact.next().filter(|_| exact.next().is_none())
+        .ok_or_else(|| "NOT_FOUND: تطبیق یکتا پیدا نشد. بررسی دستی لازم است.".to_string())?;
     let id = first
         .get("id")
         .and_then(Value::as_i64)

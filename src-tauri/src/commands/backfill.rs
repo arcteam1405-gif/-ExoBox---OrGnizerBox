@@ -210,7 +210,7 @@ async fn load_catalog(catalog_dir: &Path) -> Result<Vec<CatalogTitle>, String> {
         let trailer_path = trailer_by_title.get(&id).cloned();
         titles.push(CatalogTitle {
             id,
-            is_series: kind == "series",
+            is_series: matches!(kind.as_str(), "series" | "tv") || animation_type == "animation_series",
             is_animation,
             animation_series: is_animation && (kind == "series" || animation_type == "animation_series"),
             year: row.try_get::<Option<i64>, _>("year").ok().flatten(),
@@ -274,11 +274,17 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
 }
 
 fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> BackfillPlan {
-    let mut by_tmdb: HashMap<i64, Vec<usize>> = HashMap::new();
+    let mut by_title = HashMap::<(bool, i64, &str), Vec<usize>>::new();
+    let mut by_tmdb: HashMap<(bool, i64), Vec<usize>> = HashMap::new();
     let mut by_imdb: HashMap<String, Vec<usize>> = HashMap::new();
     for (index, title) in titles.iter().enumerate() {
         if let Some(tmdb_id) = title.tmdb_id {
-            by_tmdb.entry(tmdb_id).or_default().push(index);
+            by_tmdb.entry((title.is_series,tmdb_id)).or_default().push(index);
+        }
+        if let Some(year) = title.year {
+            for name in &title.norm_keys {
+                by_title.entry((title.is_series, year, name)).or_default().push(index);
+            }
         }
         if let Some(imdb_id) = title.imdb_id.as_deref().filter(|value| !value.is_empty()) {
             by_imdb.entry(imdb_id.to_string()).or_default().push(index);
@@ -292,9 +298,10 @@ fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> Ba
     };
 
     for row in rows {
+        let series = series_like(&row.media_type,row.animation_format.as_deref());
         let mut matched: Option<(usize, &'static str)> = None;
         if let Some(tmdb_id) = row.tmdb_id {
-            match by_tmdb.get(&tmdb_id).map(Vec::as_slice) {
+            match by_tmdb.get(&(series,tmdb_id)).map(Vec::as_slice) {
                 Some([index]) => matched = Some((*index, "tmdb_id")),
                 Some(_) => continue,
                 None => {}
@@ -319,24 +326,22 @@ fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> Ba
                     }
                 }
                 if !row_keys.is_empty() {
-                    let candidates: Vec<usize> = titles
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, title)| {
-                            title.is_series == row_series
-                                && title.year == Some(year)
-                                && row_keys.iter().any(|key| title.norm_keys.contains(key))
-                        })
-                        .map(|(index, _)| index)
-                        .collect();
+                    let candidates: HashSet<usize> = row_keys.iter()
+                        .filter_map(|k| by_title.get(&(row_series,year,k.as_str())))
+                        .flatten().copied().collect();
                     if candidates.len() == 1 {
-                        matched = Some((candidates[0], "title_year_kind"));
+                        matched = Some((*candidates.iter().next().unwrap(), "title_year_kind"));
                     }
                 }
             }
         }
         let Some((index, matched_by)) = matched else { continue };
         let title = &titles[index];
+        if series != title.is_series
+            || matches!((row.tmdb_id,title.tmdb_id),(Some(a),Some(b)) if a!=b)
+            || (!row.imdb_id.is_empty() && title.imdb_id.as_ref().is_some_and(|id| id!=&row.imdb_id))
+            || (!series && matches!((row.year,title.year),(Some(a),Some(b)) if a!=b))
+        { continue; }
         let explicit_id = matched_by == "tmdb_id" || matched_by == "imdb_id";
         let mut fields: Vec<BackfillField> = Vec::new();
         if row.poster_path.is_empty() {
@@ -528,7 +533,7 @@ pub async fn backfill_library_from_catalog(
     dry_run: bool,
 ) -> Result<BackfillPlan, String> {
     let settings = super::settings::load_settings(&state.app_dir);
-    let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
+    let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings)?;
     backfill_impl(&state.pool, &catalog_dir, &state.app_dir, dry_run).await
 }
 
@@ -620,6 +625,16 @@ mod tests {
         .unwrap();
         pool.close().await;
         catalog
+    }
+
+    #[tokio::test]
+    async fn typed_provider_rejects_cross_kind_collision() {
+        let root = temp_root("wrong-kind").await;
+        let pool = library_pool(&root).await;
+        let catalog = catalog_fixture(&root).await;
+        sqlx::query("INSERT INTO media_items(id,media_type,title,tmdb_id,created_at) VALUES ('tv','series','Toy Story',862,1)")
+            .execute(&pool).await.unwrap();
+        assert_eq!(backfill_impl(&pool,&catalog,&root,true).await.unwrap().changed_rows,0);
     }
 
     #[tokio::test]

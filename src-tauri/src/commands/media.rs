@@ -174,6 +174,13 @@ fn identity_matches(left: &MediaItem, right: &MediaItem) -> bool {
     // episode is never merged because of a shared title or year. Unnumbered
     // files and extras keep a per-file episode key.
     if is_series_like(left) && is_series_like(right) {
+        if matches!((&left.episode_date,&right.episode_date),(Some(a),Some(b)) if a != b) {
+            return false;
+        }
+        let coverage = |v:&MediaItem| v.episode_numbers.iter().flatten().copied()
+            .chain(v.episode_number).collect::<HashSet<_>>();
+        let (a,b) = (coverage(left),coverage(right));
+        if !a.is_empty() && !b.is_empty() && a!=b { return false; }
         let left_series = series_identity_of(left);
         let right_series = series_identity_of(right);
         if let (Some(a), Some(b)) = (left_series.as_deref(), right_series.as_deref()) {
@@ -241,6 +248,22 @@ fn merge_media(base: &MediaItem, incoming: &MediaItem) -> MediaItem {
     let mut merged = incoming.clone();
     merged.id = base.id.clone();
     merged.created_at = base.created_at;
+    merged.custom_order = base.custom_order;
+    merged.notes = base.notes.clone().or(merged.notes);
+    merged.episode_numbers = base.episode_numbers.clone().or(merged.episode_numbers);
+    merged.episode_date = base.episode_date.clone().or(merged.episode_date);
+    merged.drive_id = base.drive_id.clone().or(merged.drive_id);
+    merged.organization_status = base.organization_status.clone().or(merged.organization_status);
+    merged.media_type = base.media_type;
+    merged.animation_format = base.animation_format.or(merged.animation_format);
+    if !base.title.trim().is_empty() { merged.title.clone_from(&base.title); }
+    if base.original_title.is_some() { merged.original_title.clone_from(&base.original_title); }
+    if base.rating > 0.0 { merged.rating = base.rating; }
+    if !base.overview.trim().is_empty() { merged.overview.clone_from(&base.overview); }
+    if !base.director.trim().is_empty() { merged.director.clone_from(&base.director); }
+    if !base.cast.is_empty() { merged.cast.clone_from(&base.cast); }
+    if !base.genres.is_empty() { merged.genres.clone_from(&base.genres); }
+    if !base.countries.is_empty() { merged.countries.clone_from(&base.countries); }
 
     let blank = |value: Option<&str>| value.map(str::trim).filter(|item| item.is_empty()).is_some()
         || value.is_none();
@@ -1034,7 +1057,7 @@ async fn insert_item(
             episode_date = COALESCE(excluded.episode_date,media_items.episode_date),
             episode_title = excluded.episode_title,
             media_role = excluded.media_role,
-            notes = excluded.notes",
+            notes = COALESCE(excluded.notes, media_items.notes)",
     )
     .bind(&item.id)
     .bind(item.media_type.as_str())
@@ -1334,7 +1357,14 @@ pub async fn upsert_item(pool: &SqlitePool, item: &MediaItem) -> Result<String, 
         }
     }
     let mut target = item.clone();
-    if exact.is_none() {
+    if let Some(row) = exact.filter(|_| item.id.starts_with("org-")) {
+        let mut base = row_to_media(row);
+        if is_series_like(&base) != is_series_like(item)
+            || matches!((base.tmdb_id,item.tmdb_id),(Some(a),Some(b)) if a!=b)
+        { return Err("هویت ثبت‌شده با فایل جدید ناسازگار است. بررسی دستی لازم است.".into()); }
+        attach_relations_on(&mut tx, std::slice::from_mut(&mut base)).await?;
+        target = merge_media(&base, item);
+    } else if exact.is_none() {
         let mut candidates = rows.iter().map(row_to_media).filter(|base|identity_matches(base,item));
         if let Some(mut base) = candidates.next() {
             if candidates.next().is_some() {
@@ -1520,7 +1550,7 @@ pub(crate) async fn allow_library_artwork(
 
     let settings = super::settings::load_settings(&state.app_dir);
     let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
-    let mut roots: Vec<PathBuf> = vec![catalog_dir];
+    let mut roots: Vec<PathBuf> = catalog_dir.into_iter().collect();
     let drive_roots: Vec<String> = sqlx::query_scalar("SELECT root_path FROM storage_drives")
         .fetch_all(&state.pool)
         .await

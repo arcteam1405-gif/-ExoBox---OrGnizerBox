@@ -46,8 +46,9 @@ fn imdb_in_text_regex() -> &'static Regex {
 
 /// مسیر واقعی کاتالوگ از مدیر داده مرکزی: اگر مسیر داده تنظیم شده باشد همان
 /// معتبر است و در حالت آفلاین یا تعویض درایو به کاتالوگ دیگری برنمی‌گردد.
-pub fn resolve_catalog_dir(app_dir: &Path, settings: &super::settings::SettingsFile) -> PathBuf {
-    super::data_manager::resolve_catalog(app_dir, settings).dir
+pub fn resolve_catalog_dir(app_dir: &Path, settings: &super::settings::SettingsFile) -> Result<PathBuf,String> {
+    let location = super::data_manager::resolve_catalog(app_dir, settings);
+    if location.state == "ok" { Ok(location.dir) } else { Err(location.message) }
 }
 
 /// موقعیت کاتالوگ برای خواندن؛ اگر آفلاین/ناموجود/درایو اشتباه باشد خطای توضیحی برمی‌گردد.
