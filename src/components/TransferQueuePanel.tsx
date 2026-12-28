@@ -44,6 +44,7 @@ const STATE_LABELS: Record<string, string> = {
   finalizing: 'ثبت نهایی',
   paused: 'متوقف موقت',
   failed: 'ناموفق',
+  needs_review: 'نیازمند بررسی',
   cancelled: 'لغو شده',
   skipped: 'رد شده',
   completed: 'تکمیل‌شده',
@@ -346,7 +347,7 @@ export function TransferQueuePanel({ refreshSignal, onJobCompleted }: TransferQu
                         ><X className="h-3 w-3" />Cancel</button>
                       </>
                     ) : null}
-                    {['failed', 'cancelled', 'skipped'].includes(job.state) ? (
+                    {['failed', 'cancelled', 'skipped', 'needs_review'].includes(job.state) ? (
                       <>
                         <button
                           type="button" disabled={isBusy}

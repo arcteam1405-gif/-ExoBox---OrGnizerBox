@@ -779,6 +779,17 @@ impl TransferEngine {
         let source = PathBuf::from(&request.source_path);
         let destination_root = PathBuf::from(&request.destination_root);
         let allowed_root = PathBuf::from(&request.allowed_root);
+        // Re-validate source existence at enqueue: a missing source returns one
+        // clear needs-review message instead of creating a job that fails later.
+        match tokio::fs::metadata(&source).await {
+            Ok(meta) if meta.is_file() => {}
+            _ => {
+                return Err(format!(
+                    "فایل منبع «{}» پیدا نشد یا در دسترس نیست؛ این کار نیازمند بررسی است و به صف اضافه نشد.",
+                    source.display()
+                ));
+            }
+        }
         let entries = preview_entries(&source,subtitles)?;
         validate_destination(&source, &destination_root, &allowed_root)?;
         let total_bytes: u64 = entries.iter().map(|e| e.size).sum();
@@ -922,13 +933,13 @@ impl TransferEngine {
             let source = PathBuf::from(&entry.source_path);
             if !source.is_file() {
                 return Err(format!(
-                    "فایل مبدأ در دسترس نیست: {}",
+                    "فایل مبدأ در دسترس نیست: {} ؛ این کار نیازمند بررسی است و به صف اضافه نشد.",
                     source.display()
                 ));
             }
             let size = tokio::fs::metadata(&source)
                 .await
-                .map_err(|error| format!("خواندن حجم فایل مبدأ ناموفق بود: {error}"))?
+                .map_err(|error| format!("خواندن حجم فایل مبدأ ناموفق بود (نیازمند بررسی): {error}"))?
                 .len();
             let destination = destination_root.join(clean.replace('/', std::path::MAIN_SEPARATOR_STR));
             if !destination.starts_with(&destination_root) {
@@ -1046,7 +1057,7 @@ impl TransferEngine {
             let view = self.get_job(job_id).await?;
             if matches!(
                 view.state.as_str(),
-                "completed" | "failed" | "cancelled" | "skipped"
+                "completed" | "failed" | "cancelled" | "skipped" | "needs_review"
             ) {
                 return Ok(view);
             }
@@ -1272,7 +1283,7 @@ impl TransferEngine {
 
     pub async fn retry_job(&self, job_id: &str) -> Result<(), String> {
         let job = load_job(&self.inner.pool, job_id).await?;
-        if !matches!(job.state.as_str(), "failed" | "cancelled" | "skipped") {
+        if !matches!(job.state.as_str(), "failed" | "cancelled" | "skipped" | "needs_review") {
             return Err(format!("کار در وضعیت «{}» قابل تلاش مجدد نیست.", job.state));
         }
         let now = now_millis();
@@ -1696,6 +1707,35 @@ fn controls_requested(ctl: &JobCtl) -> Option<&'static str> {
     }
 }
 
+/// Pre-flight source revalidation before a job writes any byte. Returns
+/// `Some(reason)` when a pending file's source is missing or its size changed,
+/// so the job is flagged once as needs_review with zero bytes written.
+async fn source_check_before_start(files: &[FileRow]) -> Option<String> {
+    for file in files.iter() {
+        if matches!(file.state.as_str(), "done" | "failed" | "skipped") {
+            continue;
+        }
+        let source = PathBuf::from(&file.source_path);
+        match tokio::fs::metadata(&source).await {
+            Ok(meta) if meta.is_file() => {
+                if meta.len() != file.size_bytes {
+                    return Some(format!(
+                        "حجم فایل منبع پس از صف‌بندی تغییر کرده است ({} در برابر {})؛ این کار نیازمند بررسی است و به‌صورت خودکار دوباره تلاش نمی‌شود: {}",
+                        meta.len(), file.size_bytes, source.display()
+                    ));
+                }
+            }
+            _ => {
+                return Some(format!(
+                    "فایل منبع پیدا نشد یا در دسترس نیست (هارد قطع شده یا فایل جابه‌جا/حذف شده)؛ این کار نیازمند بررسی است و به‌صورت خودکار دوباره تلاش نمی‌شود: {}",
+                    source.display()
+                ));
+            }
+        }
+    }
+    None
+}
+
 async fn execute_job(inner: &Arc<Inner>, job_id: &str, ctl: &Arc<JobCtl>) -> Result<(), String> {
     let job = load_job(&inner.pool, job_id).await?;
     let files: Vec<FileRow> = sqlx::query("SELECT * FROM transfer_files WHERE job_id=? ORDER BY id ASC")
@@ -1706,6 +1746,23 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, ctl: &Arc<JobCtl>) -> Res
         .iter()
         .map(file_from_row)
         .collect();
+
+    if let Some(reason) = source_check_before_start(&files).await {
+        sqlx::query(
+            "UPDATE transfer_jobs SET state='needs_review', error=?, message=?, updated_at=?, finished_at=? WHERE id=?",
+        )
+        .bind(&reason)
+        .bind(&reason)
+        .bind(now_millis())
+        .bind(now_millis())
+        .bind(job_id)
+        .execute(&inner.pool)
+        .await
+        .map_err(db_err)?;
+        let _ = release_reservation(&inner.pool, job_id).await;
+        emit_progress(inner, job_id).await;
+        return Ok(());
+    }
 
     let mut done_bytes: u64 = 0;
     for file in files.iter() {

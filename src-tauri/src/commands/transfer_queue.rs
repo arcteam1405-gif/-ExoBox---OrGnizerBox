@@ -118,6 +118,14 @@ pub async fn enqueue_transfer_job(
     }
 
     let raw_source = resolve_transfer_source(&item, source_path.as_deref().map(Path::new))?;
+    // Re-validate source existence at enqueue: a missing source becomes one
+    // clear needs-review message instead of repeated failed attempts.
+    if !raw_source.is_file() {
+        return Err(format!(
+            "فایل منبع «{}» پیدا نشد یا در دسترس نیست؛ این کار نیازمند بررسی است و به صف اضافه نشد.",
+            raw_source.display()
+        ));
+    }
     let allowed_root = PathBuf::from(strip_trailing_separators(&drive.root_label));
     let destination_root = allowed_root.join(
         plan.relative_folder_path
