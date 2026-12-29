@@ -72,6 +72,7 @@ pub fn is_youtube_url(url: &str) -> bool {
         || lower.contains("youtube.com/shorts")
         || lower.contains("youtu.be/")
         || lower.contains("youtube-nocookie.com")
+        || lower.contains("aparat.com")
 }
 
 pub fn is_direct_video_url(url: &str) -> bool {
