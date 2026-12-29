@@ -372,26 +372,42 @@ fn resolve_catalog_with(app_dir: &Path, settings: &SettingsFile) -> CatalogLocat
 
 /// Resolve the single authoritative catalog directory.
 pub fn resolve_catalog(app_dir: &Path, settings: &SettingsFile) -> CatalogLocation {
-    let location = resolve_catalog_with(app_dir, settings);
-    if location.state == "ok" {
-        return location;
-    }
-    // Fallback: reuse the last user-confirmed location, validated through the
-    // same identity checks (a missing settings field never drops the catalog).
-    if let Some(hint) = read_catalog_hint(app_dir) {
+    let configured = configured_storage_dir(app_dir, settings);
+    // A durable hint supplies the location when settings.json is missing or
+    // empty; it goes through the same identity checks (including drive-letter
+    // remapping), and never overrides an explicit setting that resolves.
+    let hint = read_catalog_hint(app_dir).and_then(|hint| {
         let target = PathBuf::from(hint.dir.trim());
-        let already_tried = configured_storage_dir(app_dir, settings).as_deref() == Some(target.as_path());
-        if !already_tried && target.join(CATALOG_DB).is_file() {
-            let mut recovered = settings.clone();
-            recovered.storage_dir = Some(target.to_string_lossy().to_string());
-            if recovered.storage_volume_id.is_none() {
-                recovered.storage_volume_id = hint.volume_id.clone();
-            }
+        let already_explicit = configured.as_deref() == Some(target.as_path());
+        if already_explicit && configured.is_some() {
+            return None;
+        }
+        let mut recovered = settings.clone();
+        recovered.storage_dir = Some(target.to_string_lossy().to_string());
+        if recovered.storage_volume_id.is_none() {
+            recovered.storage_volume_id = hint.volume_id.clone();
+        }
+        Some(recovered)
+    });
+    if configured.is_none() {
+        if let Some(recovered) = hint {
             let retry = resolve_catalog_with(app_dir, &recovered);
             if retry.state == "ok" {
                 let _ = settings::save_settings(app_dir, &recovered);
                 return retry;
             }
+        }
+        return resolve_catalog_with(app_dir, settings);
+    }
+    let location = resolve_catalog_with(app_dir, settings);
+    if location.state == "ok" {
+        return location;
+    }
+    if let Some(recovered) = hint {
+        let retry = resolve_catalog_with(app_dir, &recovered);
+        if retry.state == "ok" {
+            let _ = settings::save_settings(app_dir, &recovered);
+            return retry;
         }
     }
     location

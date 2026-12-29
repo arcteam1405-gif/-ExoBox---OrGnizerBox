@@ -631,10 +631,13 @@ export default function App() {
 
   const gridGroups = useMemo(() => groupSeriesRows(filteredItems), [filteredItems]);
   const gridItems = useMemo(() => gridGroups.map((group) => group.card), [gridGroups]);
-  const episodeMembers = useMemo(
-    () => new Map(gridGroups.map((group) => [group.card.id, group.episodes])),
-    [gridGroups]
-  );
+  const episodeMembers = useMemo(() => {
+    const map = new Map<string, MediaItem[]>();
+    for (const group of gridGroups) {
+      for (const episode of group.episodes) map.set(episode.id, group.episodes);
+    }
+    return map;
+  }, [gridGroups]);
 
   const selectedItem = useMemo(
     () => library.find((item) => item.id === selectedId) ?? null,
@@ -936,22 +939,27 @@ export default function App() {
   };
 
   const handleMoveItem = (id: string, direction: 'up' | 'down') => {
-    const visibleIds = filteredItems.map((i) => i.id);
+    const visibleIds = gridItems.map((i) => i.id);
     const idx = visibleIds.indexOf(id);
     if (idx === -1) return;
     const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
     if (swapIdx < 0 || swapIdx >= visibleIds.length) return;
 
     const targetId = visibleIds[swapIdx];
+    const membersOf = (cardId: string) =>
+      new Set(gridGroups.find((group) => group.card.id === cardId)?.episodes.map((e) => e.id) ?? [cardId]);
+    const idsA = membersOf(id);
+    const idsB = membersOf(targetId);
     setLibrary((prev) => {
-      const itemA = prev.find((i) => i.id === id);
-      const itemB = prev.find((i) => i.id === targetId);
+      const firstOf = (ids: Set<string>) => prev.find((i) => ids.has(i.id));
+      const itemA = firstOf(idsA);
+      const itemB = firstOf(idsB);
       if (!itemA || !itemB) return prev;
       const orderA = itemA.customOrder;
       const orderB = itemB.customOrder;
       return prev.map((i) => {
-        if (i.id === id) return { ...i, customOrder: orderB };
-        if (i.id === targetId) return { ...i, customOrder: orderA };
+        if (idsA.has(i.id)) return { ...i, customOrder: orderB };
+        if (idsB.has(i.id)) return { ...i, customOrder: orderA };
         return i;
       });
     });
