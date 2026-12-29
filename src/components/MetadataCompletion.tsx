@@ -109,16 +109,23 @@ export function useCompletion(
       const review=proposals.filter(p=>p.review);
       if (applying && safe.length) {
         if (start!==current.current) throw new Error('کتابخانه تغییر کرد. بررسی مجدد لازم است.');
-        setStatus('اعمال تغییرات مطمئن');
-        const result=await complete(safe.map(p=>p.id),false,Object.fromEntries(safe.map(p=>[p.id,p.proof])));
-        const byId=new Map(result.rows.map(p=>[p.id,p]));
         const original=new Map(start.map(item=>[item.id,item]));
-        update(list=>list.map(item=>{
-          const patch=byId.get(item.id);
-          return patch && original.get(item.id)===item ? projectMetadata(item,patch.changes) : item;
-        }));
-        setRows(prev=>prev.filter(p=>!byId.has(p.id)));
-        if (result.backup) counters+=' · پشتیبان تأیید شد';
+        let backupVerified=false;
+        for (let offset=0; offset<safe.length; offset+=500) {
+          if (cancel.current) break;
+          if (start!==current.current) throw new Error('کتابخانه تغییر کرد. بررسی مجدد لازم است.');
+          const chunk=safe.slice(offset,offset+500);
+          setStatus('اعمال تغییرات مطمئن · '+Math.min(offset+500,safe.length)+' / '+safe.length);
+          const result=await complete(chunk.map(p=>p.id),false,Object.fromEntries(chunk.map(p=>[p.id,p.proof])));
+          const byId=new Map(result.rows.map(p=>[p.id,p]));
+          update(list=>list.map(item=>{
+            const patch=byId.get(item.id);
+            return patch && original.get(item.id)===item ? projectMetadata(item,patch.changes) : item;
+          }));
+          setRows(prev=>prev.filter(p=>!byId.has(p.id)));
+          if (result.backup) backupVerified=true;
+        }
+        if (backupVerified) counters+=' · پشتیبان تأیید شد';
       }
       if(automatic) {
         const wait=new Set(review.filter(p=>p.review?.includes('ناموفق')).map(p=>p.id));
