@@ -788,9 +788,20 @@ export function OrganizerWorkspace({
   // A source that is gone (or an identical-size duplicate already sitting at
   // the destination) is an already-finished transfer, not an invalid file or
   // a destination conflict that blocks the whole batch.
+  const subtitleFilesPresent = (
+    row: (typeof rawPendingRows)[number],
+    map: Record<string, PathStatus>
+  ) => {
+    const subtitles = row.entry.file.subtitles ?? [];
+    return subtitles.every((name) => {
+      const status = map[destinationFileFor(row.plan, name)];
+      return Boolean(status?.exists && status.isFile);
+    });
+  };
   const alreadyAtDestination = (row: (typeof rawPendingRows)[number]) => {
     const destination = destFile(row.destinationFile);
     if (!destination) return false;
+    if (!subtitleFilesPresent(row, destStatus)) return false;
     if (row.entry.fileState !== 'available') return true;
     const sourceSize = row.entry.file.sizeBytes;
     const destinationSize = destination.sizeBytes ?? null;
@@ -812,7 +823,13 @@ export function OrganizerWorkspace({
       const paths = Array.from(
         new Set(
           previewRows
-            .flatMap((row) => [row.plan.fullDisplayPath, row.destinationFile])
+            .flatMap((row) => [
+              row.plan.fullDisplayPath,
+              row.destinationFile,
+              ...(row.entry.file.subtitles ?? []).map((name) =>
+                destinationFileFor(row.plan, name)
+              ),
+            ])
             .filter(Boolean)
         )
       );
@@ -894,15 +911,26 @@ export function OrganizerWorkspace({
       // (same size) is already at the destination it is an already-finished
       // transfer and must not block or error the whole batch.
       const destinationMap: Record<string, PathStatus> = { ...destStatus };
-      for (let offset = 0; offset < pendingRows.length; offset += 400) {
-        const chunk = pendingRows.slice(offset, offset + 400);
-        const statuses = await inspectPaths(chunk.map((row) => row.destinationFile));
+      const destinationPaths = Array.from(
+        new Set(
+          pendingRows.flatMap((row) => [
+            row.destinationFile,
+            ...(row.entry.file.subtitles ?? []).map((name) =>
+              destinationFileFor(row.plan, name)
+            ),
+          ])
+        )
+      );
+      for (let offset = 0; offset < destinationPaths.length; offset += 400) {
+        const chunk = destinationPaths.slice(offset, offset + 400);
+        const statuses = await inspectPaths(chunk);
         for (const status of statuses) destinationMap[status.path] = status;
       }
       setDestStatus(destinationMap);
       const stillPending = pendingRows.filter((row) => {
         const destination = destinationMap[row.destinationFile];
         if (!destination?.exists || !destination.isFile) return true;
+        if (!subtitleFilesPresent(row, destinationMap)) return true;
         if (row.entry.fileState !== 'available') return false;
         const destinationSize = destination.sizeBytes ?? null;
         return !(

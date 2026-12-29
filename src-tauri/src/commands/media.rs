@@ -1600,6 +1600,8 @@ pub(crate) async fn allow_library_artwork(
     let settings = super::settings::load_settings(&state.app_dir);
     let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
     let mut roots: Vec<PathBuf> = catalog_dir.into_iter().collect();
+    // تریلرهای دانلودشده‌ی خود برنامه در app_dir/preview/store معتبرند.
+    roots.push(state.app_dir.join("preview"));
     let drive_roots: Vec<String> = sqlx::query_scalar("SELECT root_path FROM storage_drives")
         .fetch_all(&state.pool)
         .await

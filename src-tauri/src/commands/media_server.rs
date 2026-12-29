@@ -69,8 +69,8 @@ async fn accept_loop(listener: TcpListener) {
 }
 
 async fn handle_connection(mut stream: TcpStream) {
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        let mut buffer: Vec<u8> = Vec::with_capacity(2048);
+    let mut buffer: Vec<u8> = Vec::with_capacity(2048);
+    let header_read = tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let mut chunk = [0u8; 1024];
         loop {
             let read = match stream.read(&mut chunk).await {
@@ -82,6 +82,12 @@ async fn handle_connection(mut stream: TcpStream) {
                 break;
             }
         }
+    })
+    .await;
+    if header_read.is_err() {
+        return;
+    }
+    {
         let text = String::from_utf8_lossy(&buffer).to_string();
         let mut lines = text.split("\r\n");
         let Some(request_line) = lines.next() else {
@@ -123,7 +129,12 @@ async fn handle_connection(mut stream: TcpStream) {
         }
 
         let (start, end) = match range_header.as_deref().and_then(parse_range) {
-            Some((from, to)) if total > 0 => {
+            Some(RangeSpec::Suffix(length)) if total > 0 => {
+                let length = length.min(total);
+                (total - length, total - 1)
+            }
+            Some(RangeSpec::Suffix(_)) => (0, 0),
+            Some(RangeSpec::FromTo(from, to)) if total > 0 => {
                 let from = from.min(total - 1);
                 let to = to.map(|value| value.min(total - 1)).unwrap_or(total - 1);
                 if to < from {
@@ -172,8 +183,7 @@ async fn handle_connection(mut stream: TcpStream) {
                 }
             }
         }
-    })
-    .await;
+    }
 }
 
 async fn write_simple(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
@@ -185,7 +195,13 @@ async fn write_simple(stream: &mut TcpStream, status: &str, content_type: &str, 
     let _ = stream.write_all(body).await;
 }
 
-fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
+#[derive(Debug, PartialEq)]
+enum RangeSpec {
+    FromTo(u64, Option<u64>),
+    Suffix(u64),
+}
+
+fn parse_range(value: &str) -> Option<RangeSpec> {
     let spec = value.trim().strip_prefix("bytes=")?;
     let first = spec.split(',').next()?.trim();
     let (start, end) = first.split_once('-')?;
@@ -197,7 +213,7 @@ fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
         if suffix == 0 {
             return None;
         }
-        return Some((0, None));
+        return Some(RangeSpec::Suffix(suffix));
     }
     let from: u64 = start.parse().ok()?;
     let to = if end.is_empty() {
@@ -205,7 +221,7 @@ fn parse_range(value: &str) -> Option<(u64, Option<u64>)> {
     } else {
         Some(end.parse().ok()?)
     };
-    Some((from, to))
+    Some(RangeSpec::FromTo(from, to))
 }
 
 #[cfg(test)]
@@ -214,9 +230,9 @@ mod tests {
 
     #[test]
     fn parses_byte_ranges() {
-        assert_eq!(parse_range("bytes=0-99"), Some((0, Some(99))));
-        assert_eq!(parse_range("bytes=100-"), Some((100, None)));
-        assert_eq!(parse_range("bytes=0-"), Some((0, None)));
+        assert_eq!(parse_range("bytes=0-99"), Some(RangeSpec::FromTo(0, Some(99))));
+        assert_eq!(parse_range("bytes=100-"), Some(RangeSpec::FromTo(100, None)));
+        assert_eq!(parse_range("bytes=-100"), Some(RangeSpec::Suffix(100)));
         assert_eq!(parse_range("items=0-1"), None);
         assert_eq!(parse_range("bytes=abc-"), None);
     }

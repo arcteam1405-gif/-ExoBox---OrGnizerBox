@@ -538,14 +538,12 @@ pub async fn ensure_local_trailer(
     media_id: String,
 ) -> Result<Option<LocalTrailer>, String> {
     let item = crate::commands::media::load_item(&state.pool, &media_id).await?;
-    if let Some(existing) = item
-        .media_files
-        .as_ref()
-        .and_then(|files| files.trailer_path.as_deref())
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-        .filter(|path| Path::new(path).is_file())
-    {
+    // فقط تریلر معتبر (طبق همان اعتبارسنجی پخش) قابل استفاده مجدد است؛ ارجاع
+    // اشتباهی به فایل قسمت/اصلی هرگز به‌عنوان تریلر محلی به پخش داده نمی‌شود.
+    let settings = load_settings(&state.app_dir);
+    let catalog_dir = crate::commands::organizer::resolve_catalog_dir(&state.app_dir, &settings).ok();
+    let sources = crate::commands::playback::collect_sources(&item, catalog_dir.as_deref());
+    if let Some(existing) = sources.trailer_path.as_deref() {
         let url = crate::commands::media_server::stream_url_for(Path::new(existing))
             .await
             .unwrap_or_else(|| existing.to_string());

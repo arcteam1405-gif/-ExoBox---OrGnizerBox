@@ -855,12 +855,12 @@ export function ReadOnlyPreviewPanel({
       <div className="exo-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-[13px] font-semibold">خلاصه نتیجه شناسایی</h2>
+            <h2 className="text-[13px] font-semibold">پیش‌نمایش فقط‌خواندنی نتیجه شناسایی</h2>
             <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
               فقط نتایج اسکن و تصمیم‌های ذخیره‌شده؛ این بخش هیچ فایلی را تغییر نمی‌دهد.
             </p>
           </div>
-          <span className="exo-badge exo-badge-accent">فقط‌خواندنی</span>
+          <span className="exo-badge exo-badge-accent">READ ONLY</span>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
           {cards.map(([label, value]) => (
@@ -943,7 +943,7 @@ export function ReadOnlyPreviewPanel({
       {identifiedEntries.length > 0 ? (
         <details className="exo-surface p-3">
           <summary className="cursor-pointer select-none text-[12.5px] font-semibold">
-            فایل‌های شناسایی‌شده ({identifiedEntries.length.toLocaleString('fa-IR')})
+            فایل‌های شناسایی‌شده و اثر متعلق به هر فایل ({identifiedEntries.length.toLocaleString('fa-IR')})
           </summary>
           <div className="mt-2 space-y-1">
             {identifiedEntries.slice(0, 30).map((entry) => (
