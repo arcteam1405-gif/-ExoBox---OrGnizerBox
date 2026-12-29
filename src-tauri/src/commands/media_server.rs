@@ -226,7 +226,7 @@ fn parse_range(value: &str) -> Option<RangeSpec> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_range;
+    use super::{parse_range, RangeSpec};
 
     #[test]
     fn parses_byte_ranges() {
