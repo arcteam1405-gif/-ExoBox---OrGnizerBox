@@ -193,7 +193,7 @@ export function OrganizerWorkspace({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [busyPath, setBusyPath] = useState<string | null>(null);
   const [selectedDriveId, setSelectedDriveId] = useState('');
-  const [deleteSource, setDeleteSource] = useState(false);
+  const [deleteSource, setDeleteSource] = useState(true);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [execResult, setExecResult] = useState<{ ok: number; failed: number } | null>(null);
