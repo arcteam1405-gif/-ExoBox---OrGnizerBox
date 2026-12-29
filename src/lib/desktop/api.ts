@@ -267,6 +267,16 @@ export async function downloadTrailerForMedia(mediaId: string): Promise<TrailerR
   return invokeCommand<TrailerResult>('download_trailer_for_media', { mediaId });
 }
 
+export interface LocalTrailer {
+  path: string;
+  url: string;
+}
+
+export async function ensureLocalTrailer(mediaId: string): Promise<LocalTrailer | null> {
+  if (!isDesktop()) return null;
+  return invokeCommand<LocalTrailer | null>('ensure_local_trailer', { mediaId });
+}
+
 export async function downloadTrailerToPath(
   folderPath: string,
   trailerUrl: string

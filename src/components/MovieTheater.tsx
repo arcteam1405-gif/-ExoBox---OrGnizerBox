@@ -16,6 +16,7 @@ import {
   resolvePlaybackSources,
   type PlaybackSources,
 } from '../lib/desktop/playback';
+import { ensureLocalTrailer } from '../lib/desktop/api';
 import { parseTrailerUrl } from '../utils/trailer';
 import { artworkSource, PosterImage } from './PosterImage';
 
@@ -85,6 +86,7 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [preparingTrailer, setPreparingTrailer] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -132,6 +134,32 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
   useEffect(() => {
     setMediaError(null);
   }, [mode]);
+
+  // وقتی تریلر محلی نیست ولی لینک یوتیوب/آپارات داریم، آن را بی‌صدا در
+  // داده‌ی برنامه ذخیره می‌کنیم تا پخش دفعات بعد بدون اینترنت و آنی باشد.
+  useEffect(() => {
+    const remote = sources?.remoteTrailerUrl?.trim();
+    if (!sources || sources.trailerUrl || !remote) return;
+    if (!/youtube\.com|youtu\.be|aparat\.com/i.test(remote)) return;
+    let cancelled = false;
+    setPreparingTrailer(true);
+    ensureLocalTrailer(item.id)
+      .then((local) => {
+        if (cancelled || !local) return;
+        setSources((prev) =>
+          prev ? { ...prev, trailerUrl: local.url, trailerPath: local.path } : prev
+        );
+      })
+      .catch(() => {
+        // در نبود yt-dlp یا شبکه، همان مسیر قبلی (امبد/لینک خارجی) استفاده می‌شود.
+      })
+      .finally(() => {
+        if (!cancelled) setPreparingTrailer(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [item.id, sources]);
 
   const remoteTrailer = useMemo(
     () => (sources?.remoteTrailerUrl ? parseTrailerUrl(sources.remoteTrailerUrl) : null),
@@ -302,6 +330,13 @@ export function MovieTheater({ item, initialMode = 'movie', onBack }: MovieTheat
             ) : null}
           </div>
         </div>
+
+        {preparingTrailer ? (
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#191f2a] px-2.5 py-1.5 text-[11px] text-white/60">
+            <Loader2 className="h-3 w-3 animate-spin text-[#2997d5]" />
+            آماده‌سازی تریلر محلی…
+          </span>
+        ) : null}
 
         <div
           role="tablist"

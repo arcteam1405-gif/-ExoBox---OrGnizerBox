@@ -63,6 +63,7 @@ import type {
 import type { SiteProfile } from './types/siteProfile';
 import { buildActorsFromLibrary, loadActors, normalizeActorKey, saveActors } from './utils/actors';
 import { isItemIncomplete } from './utils/completeness';
+import { backdropInfo, posterInfo } from './utils/mediaState';
 import {
   enqueueTransferJob,
   listInboxFolders,
@@ -560,6 +561,8 @@ export default function App() {
       if (libraryFilters.driveId && item.driveId !== libraryFilters.driveId) return false;
       if (libraryFilters.archiveStatus === 'complete' && isItemIncomplete(item)) return false;
       if (libraryFilters.archiveStatus === 'incomplete' && !isItemIncomplete(item)) return false;
+      if (libraryFilters.assetGap === 'no_poster' && posterInfo(item).usable) return false;
+      if (libraryFilters.assetGap === 'no_banner' && backdropInfo(item).usable) return false;
 
       if (!activeGenre && !actorFilterKey) {
         if (activeFilter === 'movie' && item.mediaType !== 'movie') return false;
@@ -1113,6 +1116,7 @@ export default function App() {
   const hasActiveLibraryFilters =
     Boolean(libraryFilters.country || libraryFilters.genre || libraryFilters.yearFrom || libraryFilters.yearTo || libraryFilters.minRating || libraryFilters.driveId) ||
     libraryFilters.archiveStatus !== 'all' ||
+    libraryFilters.assetGap !== 'all' ||
     Boolean(selectedGenre || selectedActorFilter);
 
   return (

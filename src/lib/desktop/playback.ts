@@ -7,6 +7,9 @@ interface NativePlaybackSources {
   moviePath: string | null;
   movieFileName: string | null;
   trailerPath: string | null;
+  /** آدرس loopback با Range برای پخش سریع (در صورت نبود: asset protocol). */
+  movieStreamUrl?: string | null;
+  trailerStreamUrl?: string | null;
   remoteTrailerUrl: string | null;
   /** ارجاع تریلر به فایل اصلی/قسمت مسدود شد */
   trailerBlocked?: boolean;
@@ -46,8 +49,8 @@ export async function resolvePlaybackSources(item: MediaItem): Promise<PlaybackS
     });
     return {
       ...native,
-      movieUrl: native.moviePath ? convertFileSrc(native.moviePath) : null,
-      trailerUrl: native.trailerPath ? convertFileSrc(native.trailerPath) : null,
+      movieUrl: native.movieStreamUrl || (native.moviePath ? convertFileSrc(native.moviePath) : null),
+      trailerUrl: native.trailerStreamUrl || (native.trailerPath ? convertFileSrc(native.trailerPath) : null),
     };
   } catch (error) {
     throw new Error(toDisplayError(error, 'مسیر فایل‌های قابل پخش پیدا نشد.'));

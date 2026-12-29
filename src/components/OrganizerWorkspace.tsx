@@ -198,7 +198,7 @@ export function OrganizerWorkspace({
   const [executing, setExecuting] = useState(false);
   const [execResult, setExecResult] = useState<{ ok: number; failed: number } | null>(null);
   const [overview, setOverview] = useState<StorageOverview | null>(null);
-  const [destStatus, setDestStatus] = useState<Record<string, boolean>>({});
+  const [destStatus, setDestStatus] = useState<Record<string, PathStatus>>({});
   const [checkingDest, setCheckingDest] = useState(false);
   const [jobs, setJobs] = useState<TransferJobView[]>([]);
   const [dataStatus, setDataStatus] = useState<DataManagerStatus | null>(null);
@@ -781,8 +781,21 @@ export function OrganizerWorkspace({
   const rawPendingRows = previewRows.filter((row) => !row.entry.queuedJobId);
   // A source that is gone but already present at the destination is an
   // already-finished move, not an invalid file blocking the whole batch.
-  const alreadyAtDestination = (row: (typeof rawPendingRows)[number]) =>
-    row.entry.fileState !== 'available' && Boolean(destStatus[row.destinationFile]);
+  const destFile = (path: string) => {
+    const status = destStatus[path];
+    return status?.exists && status.isFile ? status : null;
+  };
+  // A source that is gone (or an identical-size duplicate already sitting at
+  // the destination) is an already-finished transfer, not an invalid file or
+  // a destination conflict that blocks the whole batch.
+  const alreadyAtDestination = (row: (typeof rawPendingRows)[number]) => {
+    const destination = destFile(row.destinationFile);
+    if (!destination) return false;
+    if (row.entry.fileState !== 'available') return true;
+    const sourceSize = row.entry.file.sizeBytes;
+    const destinationSize = destination.sizeBytes ?? null;
+    return sourceSize > 0 && destinationSize !== null && sourceSize === destinationSize;
+  };
   const pendingRows = rawPendingRows.filter((row) => !alreadyAtDestination(row));
   const doneAtDestinationCount = rawPendingRows.length - pendingRows.length;
   const invalidPendingRows = pendingRows.filter((row) => row.entry.fileState !== 'available');
@@ -804,8 +817,8 @@ export function OrganizerWorkspace({
         )
       );
       const statuses = await inspectPaths(paths);
-      const next: Record<string, boolean> = {};
-      for (const status of statuses) next[status.path] = Boolean(status.exists);
+      const next: Record<string, PathStatus> = {};
+      for (const status of statuses) next[status.path] = status;
       setDestStatus(next);
     } catch (error) {
       setNotice(toDisplayError(error, 'بررسی مقصد ناموفق بود.'));
@@ -825,6 +838,7 @@ export function OrganizerWorkspace({
     entry: Entry;
     item: MediaItem;
     blockedReason: string | null;
+    destinationFile: string;
   }): string[] => {
     const warnings: string[] = [];
     if (row.blockedReason) {
@@ -847,11 +861,12 @@ export function OrganizerWorkspace({
         }
       }
     }
-    if (destStatus[row.plan.fullDisplayPath]) {
+    if (destStatus[row.plan.fullDisplayPath]?.exists) {
       warnings.push('پوشه مقصد از قبل وجود دارد؛ فایل‌ها با تأیید موتور انتقال در آن قرار می‌گیرند.');
     }
     const destinationFile = destinationFileFor(row.plan, row.entry.file.fileName);
-    if (destStatus[destinationFile]) {
+    const existingDestination = destFile(destinationFile);
+    if (existingDestination && !alreadyAtDestination(row)) {
       warnings.push('فایل مقصد از قبل وجود دارد؛ هیچ فایلی بازنویسی نمی‌شود و انتقال باید متوقف یا به مقصد دیگر هدایت شود.');
     }
     const normalizedFile = destinationFile.toLowerCase();
@@ -875,17 +890,45 @@ export function OrganizerWorkspace({
     let failed = 0;
     const addedItems: MediaItem[] = [];
     try {
+      // Re-check the real destination right before queueing: if the same file
+      // (same size) is already at the destination it is an already-finished
+      // transfer and must not block or error the whole batch.
+      const destinationMap: Record<string, PathStatus> = { ...destStatus };
+      for (let offset = 0; offset < pendingRows.length; offset += 400) {
+        const chunk = pendingRows.slice(offset, offset + 400);
+        const statuses = await inspectPaths(chunk.map((row) => row.destinationFile));
+        for (const status of statuses) destinationMap[status.path] = status;
+      }
+      setDestStatus(destinationMap);
+      const stillPending = pendingRows.filter((row) => {
+        const destination = destinationMap[row.destinationFile];
+        if (!destination?.exists || !destination.isFile) return true;
+        if (row.entry.fileState !== 'available') return false;
+        const destinationSize = destination.sizeBytes ?? null;
+        return !(
+          row.entry.file.sizeBytes > 0 &&
+          destinationSize !== null &&
+          destinationSize === row.entry.file.sizeBytes
+        );
+      });
+      if (stillPending.length === 0) {
+        setNotice(
+          `همه ${pendingRows.length.toLocaleString('fa-IR')} مورد در پوشه مقصد موجود است؛ انتقال جدیدی لازم نیست.`
+        );
+        setExecResult({ ok: 0, failed: 0 });
+        return;
+      }
       // Re-check real source files right before any queue write. If one file is
       // invalid, the whole group stops and no transfer is registered.
       let freshStatuses: PathStatus[] = [];
-      for (let offset = 0; offset < pendingRows.length; offset += 400) {
-        const chunk = pendingRows.slice(offset, offset + 400);
+      for (let offset = 0; offset < stillPending.length; offset += 400) {
+        const chunk = stillPending.slice(offset, offset + 400);
         freshStatuses = freshStatuses.concat(
           await inspectPaths(chunk.map((row) => row.entry.file.path))
         );
       }
       const gate = evaluateTransferGate(
-        pendingRows.map((row) => ({
+        stillPending.map((row) => ({
           path: row.entry.file.path,
           expectedSize: row.entry.file.sizeBytes,
         })),
@@ -912,7 +955,7 @@ export function OrganizerWorkspace({
         setExecResult({ ok: 0, failed: gate.issues.length });
         return;
       }
-      for (const row of pendingRows) {
+      for (const row of stillPending) {
         const drive = row.plan.drive;
         if (!drive) {
           setRawEntries((prev) =>
@@ -1883,19 +1926,55 @@ export function OrganizerWorkspace({
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-          <span>آماده اجرا: <span className="font-mono-num">{pendingRows.length.toLocaleString('fa-IR')}</span></span>
-          <span>حجم کل: <span className="font-mono-num">{humanBytes(totalPendingBytes)}</span></span>
-          <span>نوع عملیات: {deleteSource ? 'انتقال (حذف مبدأ فقط پس از تأیید موفق)' : 'کپی (مبدأ دست‌نخورده)'}</span>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={deleteSource}
-              onChange={(event) => setDeleteSource(event.target.checked)}
-            />
-            حذف فایل مبدأ فقط پس از تأیید موفق انتقال (حالت انتقال)
-          </label>
+        <div className="mt-4 grid gap-2 sm:grid-cols-3">
+          <div className="rounded-lg px-3 py-2" style={{ background: 'var(--elevated)', border: '1px solid var(--border)' }}>
+            <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>آماده اجرا</p>
+            <p className="font-mono-num mt-1 text-[18px] font-semibold leading-none">
+              {pendingRows.length.toLocaleString('fa-IR')}
+            </p>
+          </div>
+          <div className="rounded-lg px-3 py-2" style={{ background: 'var(--elevated)', border: '1px solid var(--border)' }}>
+            <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>حجم کل</p>
+            <p className="font-mono-num mt-1 text-[18px] font-semibold leading-none">
+              {humanBytes(totalPendingBytes)}
+            </p>
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded-lg px-3 py-2" style={{ background: 'var(--elevated)', border: '1px solid var(--border)' }}>
+            <div>
+              <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>نوع عملیات</p>
+              <p className="mt-1 text-[12.5px] font-medium">
+                {deleteSource ? 'انتقال' : 'کپی'}
+              </p>
+            </div>
+            <div role="group" aria-label="نوع عملیات انتقال" className="flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#191f2a] p-0.5">
+              <button
+                type="button"
+                aria-pressed={deleteSource}
+                onClick={() => setDeleteSource(true)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  deleteSource ? 'bg-[#263144] text-white shadow-sm' : 'text-white/55 hover:text-white/85'
+                }`}
+              >
+                انتقال
+              </button>
+              <button
+                type="button"
+                aria-pressed={!deleteSource}
+                onClick={() => setDeleteSource(false)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  !deleteSource ? 'bg-[#263144] text-white shadow-sm' : 'text-white/55 hover:text-white/85'
+                }`}
+              >
+                کپی
+              </button>
+            </div>
+          </div>
         </div>
+        <p className="mt-1.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+          {deleteSource
+            ? 'در همان هارد جابه‌جایی آنی (rename) انجام می‌شود؛ در هارد دیگر کپی، تأیید هش و سپس حذف مبدأ.'
+            : 'مبدأ دست‌نخورده می‌ماند؛ فایل‌ها فقط کپی می‌شوند.'}
+        </p>
         {overview ? (
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
             {overview.drives.map((drive) => (
@@ -1933,7 +2012,7 @@ export function OrganizerWorkspace({
         ) : null}
         {doneAtDestinationCount > 0 ? (
           <p className="mt-2 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-            {doneAtDestinationCount.toLocaleString('fa-IR')} مورد در فایل منبع نبود ولی در پوشه مقصد موجود است؛ قبلاً منتقل شده و از صف کنار گذاشته شد.
+            {doneAtDestinationCount.toLocaleString('fa-IR')} مورد در پوشه مقصد موجود است (قبلاً منتقل شده یا نسخه تکراری با همان حجم)؛ از صف انتقال کنار گذاشته شد.
           </p>
         ) : null}
       </div>

@@ -20,6 +20,7 @@ export interface LibraryFilters {
   driveId: string;
   genre: string;
   archiveStatus: 'all' | 'complete' | 'incomplete';
+  assetGap: 'all' | 'no_poster' | 'no_banner';
 }
 
 export const EMPTY_LIBRARY_FILTERS: LibraryFilters = {
@@ -30,6 +31,7 @@ export const EMPTY_LIBRARY_FILTERS: LibraryFilters = {
   driveId: '',
   genre: '',
   archiveStatus: 'all',
+  assetGap: 'all',
 };
 
 export type PosterSize = 'sm' | 'md' | 'lg';
@@ -103,6 +105,7 @@ export function LibraryToolbar({
     filters.driveId,
     filters.genre,
     filters.archiveStatus !== 'all' ? filters.archiveStatus : '',
+    filters.assetGap !== 'all' ? filters.assetGap : '',
   ].filter(Boolean).length;
 
   return (
@@ -314,6 +317,18 @@ export function LibraryToolbar({
                 <option value="incomplete">ناقص / نیازمند بازبینی</option>
               </select>
             </label>
+            <label className="flex flex-col gap-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+              رسانه‌های جانبی
+              <select
+                value={filters.assetGap}
+                onChange={(event) => updateFilter('assetGap', event.target.value as LibraryFilters['assetGap'])}
+                className="exo-input h-8 px-2 text-[11.5px]"
+              >
+                <option value="all">همه</option>
+                <option value="no_poster">بدون پوستر</option>
+                <option value="no_banner">بدون بنر</option>
+              </select>
+            </label>
             <div className="col-span-2 flex items-center justify-end md:col-span-3 xl:col-span-6">
               <button type="button" onClick={onClearFilters} className="exo-btn h-8 py-0 text-[11px]">
                 <RotateCcw className="h-3 w-3" />
@@ -354,6 +369,11 @@ export function LibraryToolbar({
             {filters.archiveStatus !== 'all' ? (
               <button type="button" onClick={() => updateFilter('archiveStatus', 'all')} className="exo-badge">
                 {filters.archiveStatus === 'complete' ? 'کامل' : 'ناقص'} <X className="h-3 w-3" />
+              </button>
+            ) : null}
+            {filters.assetGap !== 'all' ? (
+              <button type="button" onClick={() => updateFilter('assetGap', 'all')} className="exo-badge">
+                {filters.assetGap === 'no_poster' ? 'بدون پوستر' : 'بدون بنر'} <X className="h-3 w-3" />
               </button>
             ) : null}
           </div>

@@ -23,6 +23,11 @@ pub struct PlaybackSources {
     pub movie_path: Option<String>,
     pub movie_file_name: Option<String>,
     pub trailer_path: Option<String>,
+    /// آدرس loopback با پشتیبانی Range برای پخش سریع فایل محلی.
+    #[serde(default)]
+    pub movie_stream_url: Option<String>,
+    #[serde(default)]
+    pub trailer_stream_url: Option<String>,
     pub remote_trailer_url: Option<String>,
     /// ارجاع تریلر به فایل اصلی/قسمت مسدود شد (نیاز به بازبینی و اصلاح)
     #[serde(default)]
@@ -386,6 +391,8 @@ pub(crate) fn collect_sources_excluding(
         trailer_path: trailer
             .as_ref()
             .map(|path| path.to_string_lossy().to_string()),
+        movie_stream_url: None,
+        trailer_stream_url: None,
         remote_trailer_url,
         trailer_blocked,
         trailer_block_reason,
@@ -504,6 +511,16 @@ pub async fn resolve_playback_sources(
         scope
             .allow_file(path)
             .map_err(|error| format!("اجازه دسترسی به فایل پخش ناموفق بود: {error}"))?;
+    }
+
+    // سرو loopback با Range/206 تا پخش فایل محلی بدون تاخیر شروع و قابل پرش باشد.
+    if let Some(path) = sources.movie_path.as_deref() {
+        sources.movie_stream_url =
+            super::media_server::stream_url_for(Path::new(path)).await;
+    }
+    if let Some(path) = sources.trailer_path.as_deref() {
+        sources.trailer_stream_url =
+            super::media_server::stream_url_for(Path::new(path)).await;
     }
 
     Ok(sources)
