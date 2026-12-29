@@ -422,15 +422,31 @@ pub async fn resolve_playback_sources(
     let mut item = crate::commands::media::load_item(&state.pool, &media_id).await?;
     let settings = super::settings::load_settings(&state.app_dir);
     let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
-    // Read-only view enrichment: fill missing artwork/trailer from catalog.
-    if let Ok(dir) = catalog_dir.as_deref() {
-        let _ = super::backfill::enrich_library_view(dir, std::slice::from_mut(&mut item)).await;
+    // A valid local trailer needs neither catalog lookups nor trailer
+    // candidates: return the fast local path without extra DB work.
+    let local_trailer_ready = item
+        .media_files
+        .as_ref()
+        .and_then(|files| files.trailer_path.as_deref())
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| Path::new(path).is_file())
+        .unwrap_or(false);
+    if !local_trailer_ready {
+        // Read-only view enrichment: fill missing artwork/trailer from catalog.
+        if let Ok(dir) = catalog_dir.as_deref() {
+            let _ = super::backfill::enrich_library_view(dir, std::slice::from_mut(&mut item)).await;
+        }
     }
     // پوستر/بنر/تریلر محلی همین اثر هم برای asset:// مجاز می‌شود (اعتبارسنجی مسیر).
     crate::commands::media::allow_library_artwork(&app, &state, std::slice::from_mut(&mut item)).await;
-    let catalog_trailers = match catalog_dir.as_deref() {
-        Ok(dir) => super::backfill::catalog_trailer_candidates(dir, &item).await,
-        Err(_) => Vec::new(),
+    let catalog_trailers = if local_trailer_ready {
+        Vec::new()
+    } else {
+        match catalog_dir.as_deref() {
+            Ok(dir) => super::backfill::catalog_trailer_candidates(dir, &item).await,
+            Err(_) => Vec::new(),
+        }
     };
     let item_for_sources = item.clone();
     let dir_for_sources = catalog_dir.as_deref().ok().map(|dir| dir.to_path_buf());
