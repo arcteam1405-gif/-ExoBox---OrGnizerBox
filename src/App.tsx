@@ -690,7 +690,6 @@ export default function App() {
         'dashboard',
         'scan',
         'review',
-        'versions',
         'preview',
         'report',
       ];

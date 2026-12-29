@@ -1067,13 +1067,6 @@ export function OrganizerWorkspace({
         onClick: () => openReview('identified'),
       },
       {
-        label: 'نسخه‌های تکراری',
-        value: stats.duplicateCount,
-        hint: 'کیفیت و زبان یکسان برای یک قسمت؛ هیچ‌کدام حذف نمی‌شود',
-        icon: Copy,
-        onClick: () => onSectionChange('versions'),
-      },
-      {
         label: 'بدون تطبیق',
         value: stats.unmatched,
         hint: 'در کاتالوگ آفلاین پیدا نشد',
@@ -2166,8 +2159,6 @@ export function OrganizerWorkspace({
       ? renderScan()
       : section === 'review'
       ? renderReview()
-      : section === 'versions'
-      ? renderVersions()
       : section === 'preview'
       ? renderPreview()
       : renderReport();
@@ -2210,6 +2201,21 @@ export function OrganizerWorkspace({
             })}
           </nav>
         </div>
+
+        {scanning ? (
+          <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-[#2997d5]/30 bg-[#2997d5]/10 px-3 py-2 text-[12px]" dir="rtl">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2997d5]" />
+            <span>
+              اسکن و شناسایی در جریان است: {scanProgress.toLocaleString('fa-IR')} فایل اسکن شد
+              {identifyProgress.total > 0
+                ? ` · شناسایی ${identifyProgress.done.toLocaleString('fa-IR')} از ${identifyProgress.total.toLocaleString('fa-IR')}`
+                : ''}
+            </span>
+            <button type="button" className="exo-btn" onClick={handleCancelScan}>
+              توقف اسکن
+            </button>
+          </div>
+        ) : null}
 
         {notice ? (
           <div className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-100">

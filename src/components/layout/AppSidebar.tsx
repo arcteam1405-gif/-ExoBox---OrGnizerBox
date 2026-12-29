@@ -100,7 +100,6 @@ const GROUPS: NavGroup[] = [
       { key: 'organizer:dashboard', label: 'داشبورد Organizer', icon: LayoutDashboard, target: { type: 'workspace', mode: 'organizer', section: 'dashboard' } },
       { key: 'organizer:scan', label: 'اسکن منابع', icon: ScanSearch, target: { type: 'workspace', mode: 'organizer', section: 'scan' } },
       { key: 'organizer:review', label: 'شناسایی و تطبیق', icon: CircleHelp, target: { type: 'workspace', mode: 'organizer', section: 'review' } },
-      { key: 'organizer:versions', label: 'مدیریت نسخه‌ها', icon: Layers, target: { type: 'workspace', mode: 'organizer', section: 'versions' } },
       { key: 'organizer:preview', label: 'پیش‌نمایش سازمان‌دهی', icon: PlayCircle, target: { type: 'workspace', mode: 'organizer', section: 'preview' } },
       { key: 'organizer:report', label: 'اجرا و گزارش', icon: ListVideo, target: { type: 'workspace', mode: 'organizer', section: 'report' } },
       { key: 'incomplete', label: 'موارد ناقص و بازبینی', icon: ListChecks, target: { type: 'workspace', mode: 'incomplete' } },
