@@ -106,6 +106,8 @@ interface OrganizerWorkspaceProps {
 
 const LOCAL_STATE_KEY = 'exobox_organizer_state_v1';
 const CHUNK_SIZE = 40;
+/** In-flight scan progress survives switching tabs/workspaces. */
+const scanRuntime = { running: false, scanned: 0, done: 0, total: 0, cancel: false };
 
 const JOB_STATE_LABELS: Record<string, string> = {
   queued: 'منتظر',
@@ -212,6 +214,13 @@ export function OrganizerWorkspace({
   const libraryRef = useRef(library);
   libraryRef.current = library;
   const refreshedCatalogRef = useRef(false);
+
+  useEffect(() => {
+    if (!scanRuntime.running) return;
+    setScanning(true);
+    setScanProgress(scanRuntime.scanned);
+    setIdentifyProgress({ done: scanRuntime.done, total: scanRuntime.total });
+  }, []);
 
   // Load saved decisions / manual overrides / last scan from the backend file.
   useEffect(() => {
@@ -389,7 +398,10 @@ export function OrganizerWorkspace({
     let disposed = false;
     let stop: (() => void) | null = null;
     void listenOrganizerScanProgress((progress) => {
-      if (typeof progress.scanned === 'number') setScanProgress(progress.scanned);
+      if (typeof progress.scanned === 'number') {
+        scanRuntime.scanned = progress.scanned;
+        setScanProgress(progress.scanned);
+      }
     })
       .then((unlisten) => {
         if (disposed) unlisten();
@@ -547,6 +559,11 @@ export function OrganizerWorkspace({
     }
     setScanning(true);
     cancelRef.current = false;
+    scanRuntime.running = true;
+    scanRuntime.cancel = false;
+    scanRuntime.scanned = 0;
+    scanRuntime.done = 0;
+    scanRuntime.total = 0;
     setNotice(null);
     setExecResult(null);
     setScanInfo(null);
@@ -574,7 +591,7 @@ export function OrganizerWorkspace({
       }
       let catalogMessage = '';
       for (let offset = 0; offset < scan.files.length; offset += CHUNK_SIZE) {
-        if (cancelRef.current || scan.cancelled) break;
+        if (cancelRef.current || scanRuntime.cancel || scan.cancelled) break;
         const chunk = scan.files.slice(offset, offset + CHUNK_SIZE);
         const outcome = await identifyOrganizerBatch(
           chunk.map((file) => ({
@@ -593,23 +610,24 @@ export function OrganizerWorkspace({
             return { ...entry, result: found.result, error: found.error };
           })
         );
-        setIdentifyProgress({
-          done: Math.min(offset + CHUNK_SIZE, scan.files.length),
-          total: scan.files.length,
-        });
+        scanRuntime.done = Math.min(offset + CHUNK_SIZE, scan.files.length);
+        scanRuntime.total = scan.files.length;
+        setIdentifyProgress({ done: scanRuntime.done, total: scanRuntime.total });
       }
       if (catalogMessage) setNotice(catalogMessage);
-      if (cancelRef.current || scan.cancelled) {
+      if (cancelRef.current || scanRuntime.cancel || scan.cancelled) {
         setNotice('شناسایی متوقف شد؛ موارد انجام‌شده حفظ شدند. برای ادامه همان پوشه‌ها را دوباره اسکن کنید.');
       }
     } catch (error) {
       setNotice(toDisplayError(error, 'اسکن پوشه‌ها ناموفق بود.'));
     } finally {
+      scanRuntime.running = false;
       setScanning(false);
     }
   };
 
   const handleCancelScan = () => {
+    scanRuntime.cancel = true;
     cancelRef.current = true;
     void cancelOrganizerScan().catch(() => undefined);
   };
@@ -760,9 +778,19 @@ export function OrganizerWorkspace({
       .filter((row): row is NonNullable<typeof row> => row !== null);
   }, [identifiedEntries, drives, selectedDriveId]);
 
-  const pendingRows = previewRows.filter((row) => !row.entry.queuedJobId);
+  const rawPendingRows = previewRows.filter((row) => !row.entry.queuedJobId);
+  // A source that is gone but already present at the destination is an
+  // already-finished move, not an invalid file blocking the whole batch.
+  const alreadyAtDestination = (row: (typeof rawPendingRows)[number]) =>
+    row.entry.fileState !== 'available' && Boolean(destStatus[row.destinationFile]);
+  const pendingRows = rawPendingRows.filter((row) => !alreadyAtDestination(row));
+  const doneAtDestinationCount = rawPendingRows.length - pendingRows.length;
   const invalidPendingRows = pendingRows.filter((row) => row.entry.fileState !== 'available');
   const totalPendingBytes = pendingRows.reduce((sum, row) => sum + row.entry.file.sizeBytes, 0);
+  const missingDestinationKey = rawPendingRows
+    .filter((row) => row.entry.fileState !== 'available')
+    .map((row) => row.destinationFile)
+    .join('|');
 
   const checkDestinations = async () => {
     if (previewRows.length === 0) return;
@@ -785,6 +813,12 @@ export function OrganizerWorkspace({
       setCheckingDest(false);
     }
   };
+
+  useEffect(() => {
+    if (!missingDestinationKey) return;
+    void checkDestinations();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missingDestinationKey]);
 
   const warningsFor = (row: {
     plan: RoutingPlan;
@@ -1896,6 +1930,11 @@ export function OrganizerWorkspace({
               <p className="mt-1">پس از اتصال مجدد هارد یا اصلاح مسیر، «بررسی مجدد مسیرها» را بزنید.</p>
             )}
           </div>
+        ) : null}
+        {doneAtDestinationCount > 0 ? (
+          <p className="mt-2 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+            {doneAtDestinationCount.toLocaleString('fa-IR')} مورد در فایل منبع نبود ولی در پوشه مقصد موجود است؛ قبلاً منتقل شده و از صف کنار گذاشته شد.
+          </p>
         ) : null}
       </div>
 
