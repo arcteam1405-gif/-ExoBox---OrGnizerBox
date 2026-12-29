@@ -21,6 +21,9 @@ interface MovieDetailsDrawerProps {
   /** All physical versions of the same work (empty or single = no list). */
   versions?: MediaItem[];
   onSelectVersion?: (item: MediaItem) => void;
+  /** All episode records of the selected series card. */
+  episodes?: MediaItem[];
+  onSelectEpisode?: (item: MediaItem) => void;
   onClose: () => void;
 }
 
@@ -36,6 +39,8 @@ export function MovieDetailsDrawer({
   onOpenInOrganizer,
   versions,
   onSelectVersion,
+  episodes,
+  onSelectEpisode,
   onClose,
 }: MovieDetailsDrawerProps) {
   useEffect(() => {
@@ -49,6 +54,7 @@ export function MovieDetailsDrawer({
 
   if (!item) return null;
   const physicalVersions = versions ? uniquePhysicalVersions(versions) : [];
+  const seriesEpisodes = episodes && episodes.length > 1 ? episodes : [];
 
   return (
     <div
@@ -86,6 +92,36 @@ export function MovieDetailsDrawer({
                     <span className="shrink-0 font-mono-num text-[11px] text-white/50">
                       {version.year ?? ''}
                       {version.mediaFiles?.format ? ` · ${version.mediaFiles.format}` : ''}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {seriesEpisodes.length > 0 ? (
+            <div dir="rtl" className="max-h-[38vh] overflow-y-auto border-b px-5 py-3 exo-scroll" style={{ borderColor: 'var(--border-strong)' }}>
+              <p className="mb-2 text-[12px] font-semibold text-white/80">
+                {seriesEpisodes.length.toLocaleString('fa-IR')} قسمت این سریال
+              </p>
+              <div className="flex flex-col gap-1">
+                {seriesEpisodes.map((episode) => (
+                  <button
+                    key={episode.id}
+                    type="button"
+                    onClick={() => onSelectEpisode?.(episode)}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-right text-[12px] ${
+                      episode.id === item.id
+                        ? 'border-[#2997d5] bg-[#2997d5]/15 text-white'
+                        : 'border-white/[0.08] bg-white/[0.03] text-white/75 hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {episode.seasonNumber != null || episode.episodeNumber != null
+                        ? `فصل ${(episode.seasonNumber ?? 1).toLocaleString('fa-IR')} · قسمت ${(episode.episodeNumber ?? 0).toLocaleString('fa-IR')}`
+                        : episode.mediaFiles?.primaryFileName || episode.folderName || episode.title}
+                    </span>
+                    <span className="shrink-0 font-mono-num text-[11px] text-white/50">
+                      {episode.mediaFiles?.primaryFileName || ''}
                     </span>
                   </button>
                 ))}

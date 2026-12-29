@@ -83,6 +83,7 @@ import {
 } from './utils/driveOrganizer';
 import { collectFilesFromDataTransfer } from './utils/htmlParser';
 import { loadSiteProfiles, saveSiteProfiles } from './utils/siteProfiles';
+import { groupSeriesRows } from './utils/seriesGrouping';
 import { getTmdbStatus, listF2mItems, loadActiveLibrary, loadLibraryArchive } from './lib/desktop/api';
 import { resolveItemSourcePath } from './lib/desktop/media';
 import {
@@ -451,14 +452,15 @@ export default function App() {
   }, []);
 
   const counts = useMemo(() => {
-    const incompleteCount = library.filter((i) => isItemIncomplete(i)).length;
+    const cards = groupSeriesRows(library).map((group) => group.card);
+    const incompleteCount = cards.filter((i) => isItemIncomplete(i)).length;
     return {
-      all: library.length,
-      movie: library.filter((i) => i.mediaType === 'movie').length,
-      series: library.filter((i) => i.mediaType === 'series').length,
-      animation: library.filter((i) => i.mediaType === 'animation').length,
+      all: cards.length,
+      movie: cards.filter((i) => i.mediaType === 'movie').length,
+      series: cards.filter((i) => i.mediaType === 'series').length,
+      animation: cards.filter((i) => i.mediaType === 'animation').length,
       incomplete: incompleteCount,
-      complete: library.length - incompleteCount,
+      complete: cards.length - incompleteCount,
     };
   }, [library]);
 
@@ -626,6 +628,13 @@ export default function App() {
     favoriteIds,
     libraryFilters,
   ]);
+
+  const gridGroups = useMemo(() => groupSeriesRows(filteredItems), [filteredItems]);
+  const gridItems = useMemo(() => gridGroups.map((group) => group.card), [gridGroups]);
+  const episodeMembers = useMemo(
+    () => new Map(gridGroups.map((group) => [group.card.id, group.episodes])),
+    [gridGroups]
+  );
 
   const selectedItem = useMemo(
     () => library.find((item) => item.id === selectedId) ?? null,
@@ -1378,7 +1387,7 @@ export default function App() {
               genres={genres}
               countries={availableCountries}
               drives={drives}
-              resultCount={filteredItems.length}
+              resultCount={gridItems.length}
               totalCount={library.length}
               hasActiveFilters={hasActiveLibraryFilters}
               onSectionChange={(section) => handleNavigate({ type: 'library', section })}
@@ -1409,7 +1418,7 @@ export default function App() {
             />
 
             <MediaGrid
-              items={filteredItems}
+              items={gridItems}
               selectedId={selectedItem?.id ?? null}
               viewMode={viewMode}
               sortField={sortField}
@@ -1458,6 +1467,8 @@ export default function App() {
           }}
           versions={selectedVersions}
           onSelectVersion={(version) => setSelectedId(version.id)}
+          episodes={episodeMembers.get(selectedItem.id)}
+          onSelectEpisode={(episode) => setSelectedId(episode.id)}
           onClose={() => setDetailsOpen(false)}
         />
       ) : null}
