@@ -107,34 +107,50 @@ export function useCompletion(
       if(cancel.current){setStatus('لغو شد'); setRetry(ids); return;}
       const safe=proposals.filter(p=>p.changes.length && (!p.review || (automatic && p.review.includes('ناموفق'))));
       const review=proposals.filter(p=>p.review);
+      const appliedIds=new Set<string>();
+      let cancelledDuringApply=false;
       if (applying && safe.length) {
         if (start!==current.current) throw new Error('کتابخانه تغییر کرد. بررسی مجدد لازم است.');
         const original=new Map(start.map(item=>[item.id,item]));
+        let expected:MediaItem[]=start;
         let backupVerified=false;
         for (let offset=0; offset<safe.length; offset+=500) {
-          if (cancel.current) break;
-          if (start!==current.current) throw new Error('کتابخانه تغییر کرد. بررسی مجدد لازم است.');
+          if (cancel.current) { cancelledDuringApply=true; break; }
+          // فقط تغییرات خودمان از دور قبل مجاز است؛ هر ویرایش بیرونی متوقف می‌شود.
+          if (expected!==current.current) throw new Error('کتابخانه تغییر کرد. بررسی مجدد لازم است.');
           const chunk=safe.slice(offset,offset+500);
           setStatus('اعمال تغییرات مطمئن · '+Math.min(offset+500,safe.length)+' / '+safe.length);
           const result=await complete(chunk.map(p=>p.id),false,Object.fromEntries(chunk.map(p=>[p.id,p.proof])));
           const byId=new Map(result.rows.map(p=>[p.id,p]));
-          update(list=>list.map(item=>{
-            const patch=byId.get(item.id);
-            return patch && original.get(item.id)===item ? projectMetadata(item,patch.changes) : item;
-          }));
+          const holder:{ list: MediaItem[] | null }={ list: null };
+          update(list=>{
+            holder.list=list.map(item=>{
+              const patch=byId.get(item.id);
+              return patch && original.get(item.id)===item ? projectMetadata(item,patch.changes) : item;
+            });
+            return holder.list;
+          });
+          if (holder.list) expected=holder.list;
+          for (const id of byId.keys()) appliedIds.add(id);
           setRows(prev=>prev.filter(p=>!byId.has(p.id)));
           if (result.backup) backupVerified=true;
         }
         if (backupVerified) counters+=' · پشتیبان تأیید شد';
       }
+      const unapplied=safe.filter(p=>!appliedIds.has(p.id) && (cancelledDuringApply || applying));
       if(automatic) {
         const wait=new Set(review.filter(p=>p.review?.includes('ناموفق')).map(p=>p.id));
+        for(const p of unapplied) wait.add(p.id);
         for(const id of ids) if (!wait.has(id)) pending().delete(id);
         store();
         if (review.length) setRows(review);
         setRetry([...wait]);
-      } else setRetry([]);
-      setStatus((applying?'تکمیل شد':'پیشنهاد مطمئن')+' · '+safe.length+' مورد · '+review.length+' نیازمند بررسی'+counters);
+      } else setRetry(unapplied.map(p=>p.id));
+      if (cancelledDuringApply) {
+        setStatus('لغو شد · '+appliedIds.size+' مورد از '+safe.length+' مورد اعمال شد؛ باقی‌مانده برای تلاش دوباره نگه داشته شد'+counters);
+      } else {
+        setStatus((applying?'تکمیل شد':'پیشنهاد مطمئن')+' · '+safe.length+' مورد · '+review.length+' نیازمند بررسی'+counters);
+      }
     } catch (e) {
       setRetry(ids);
       setRows([]);
