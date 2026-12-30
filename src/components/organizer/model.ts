@@ -778,7 +778,7 @@ export function buildMediaItem(
     mediaType,
     animationFormat: animation ? (isSeries ? 'series' : 'movie') : undefined,
     title: title.titleFa || title.titleEn || entry.file.fileName,
-    originalTitle: title.titleEn || title.titleFa || undefined,
+    originalTitle: title.titleEn || undefined,
     year: title.year ?? null,
     rating: title.imdbRating ?? 0,
     director: (title.directors ?? []).join('، '),

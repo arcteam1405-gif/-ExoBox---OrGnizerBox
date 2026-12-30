@@ -1622,7 +1622,8 @@ pub(crate) fn looks_iranian(item: &MediaItem) -> bool {
 pub(crate) fn apply_safe_classification(item: &mut MediaItem) -> bool {
     let mut changed = false;
     let series = item.media_type == MediaType::Series
-        || item.animation_format == Some(AnimationFormat::Series);
+        || item.animation_format == Some(AnimationFormat::Series)
+        || !item.seasons.is_empty();
     if let Some(format) = animation_format_from_genres(&item.genres, series) {
         if item.media_type != MediaType::Animation {
             item.media_type = MediaType::Animation;

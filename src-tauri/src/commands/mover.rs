@@ -874,12 +874,32 @@ pub(crate) async fn write_sidecars(
         .as_ref()
         .and_then(|path| path.file_name())
         .map(|name| name.to_string_lossy().to_string());
+    // When series sidecars live at the show root, video paths must carry the
+    // season folder prefix so they resolve relative to metadata.json.
+    let package_paths: Vec<String> = if output_root != destination_root {
+        let prefix = destination_root
+            .file_name()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_default();
+        video_relative_paths
+            .iter()
+            .map(|relative| {
+                if prefix.is_empty() {
+                    relative.clone()
+                } else {
+                    format!("{}/{}", prefix.replace('\\', "/"), relative.replace('\\', "/"))
+                }
+            })
+            .collect()
+    } else {
+        video_relative_paths.to_vec()
+    };
     let primary_video = item
         .media_files
         .as_ref()
         .and_then(|meta| meta.primary_file_name.clone())
-        .filter(|name| video_relative_paths.iter().any(|relative| relative.ends_with(name)))
-        .or_else(|| video_relative_paths.first().cloned());
+        .filter(|name| package_paths.iter().any(|relative| relative.ends_with(name)))
+        .or_else(|| package_paths.first().cloned());
 
     let metadata = serde_json::json!({
         "schemaVersion": 2,
@@ -901,7 +921,7 @@ pub(crate) async fn write_sidecars(
         "overview": item.overview,
         "organization": {
             "folderPath": output_root.to_string_lossy(),
-            "videoFiles": video_relative_paths,
+            "videoFiles": package_paths,
             "primaryVideoFile": primary_video,
             "posterFile": poster_name,
             "trailerFile": trailer_name,

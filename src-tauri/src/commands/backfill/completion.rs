@@ -668,13 +668,12 @@ async fn execute(
         }
         // Safe classification repairs: animation type/format and inferred
         // Iranian country for Persian-original works.
-        let genre_series = series_like(&row.media_type, row.animation_format.as_deref());
+        let genre_series = series_like(&row.media_type, row.animation_format.as_deref())
+            || !item.seasons.is_empty();
         if let Some(format) =
             crate::commands::media::animation_format_from_genres(&item.genres, genre_series)
         {
-            if item.media_type != crate::models::MediaType::Animation
-                && !has(&p, &v, "mediaType")
-            {
+            if item.media_type != crate::models::MediaType::Animation {
                 p.changes.push(Delta {
                     field: "mediaType".into(),
                     before: json!(item.media_type.as_str()),
@@ -682,7 +681,7 @@ async fn execute(
                     source: "classification".into(),
                 });
             }
-            if item.animation_format != Some(format) && !has(&p, &v, "animationFormat") {
+            if item.animation_format != Some(format) {
                 p.changes.push(Delta {
                     field: "animationFormat".into(),
                     before: json!(item.animation_format.map(|value| value.as_str())),
@@ -692,7 +691,6 @@ async fn execute(
             }
         } else if item.media_type == crate::models::MediaType::Animation
             && item.animation_format.is_none()
-            && !has(&p, &v, "animationFormat")
         {
             p.changes.push(Delta {
                 field: "animationFormat".into(),

@@ -461,10 +461,15 @@ export default function App() {
       series: cards.filter((i) => i.mediaType === 'series').length,
       animation: cards.filter((i) => i.mediaType === 'animation').length,
       animationMovie: cards.filter(
-        (i) => i.mediaType === 'animation' && i.animationFormat !== 'series'
+        (i) =>
+          i.mediaType === 'animation' &&
+          i.animationFormat !== 'series' &&
+          !(i.seasons && i.seasons.length > 0)
       ).length,
       animationSeries: cards.filter(
-        (i) => i.mediaType === 'animation' && i.animationFormat === 'series'
+        (i) =>
+          i.mediaType === 'animation' &&
+          (i.animationFormat === 'series' || (i.seasons && i.seasons.length > 0))
       ).length,
       incomplete: incompleteCount,
       complete: cards.length - incompleteCount,
