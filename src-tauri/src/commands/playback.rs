@@ -429,71 +429,40 @@ pub async fn resolve_playback_sources(
     let mut item = crate::commands::media::load_item(&state.pool, &media_id).await?;
     let settings = super::settings::load_settings(&state.app_dir);
     let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
-    // A valid local trailer needs neither catalog lookups nor trailer
-    // candidates: return the fast local path without extra DB work.
-    let local_trailer_ready = item
-        .media_files
-        .as_ref()
-        .and_then(|files| files.trailer_path.as_deref())
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-        .map(|path| Path::new(path).is_file())
-        .unwrap_or(false);
-    if !local_trailer_ready {
-        // Read-only view enrichment: fill missing artwork/trailer from catalog.
-        if let Ok(dir) = catalog_dir.as_deref() {
-            let _ = super::backfill::enrich_library_view(dir, std::slice::from_mut(&mut item)).await;
-        }
-    }
-    // پوستر/بنر/تریلر محلی همین اثر هم برای asset:// مجاز می‌شود (اعتبارسنجی مسیر).
+    // Fast path only: no full-catalog scan or ffprobe on click. Everything that
+    // needs disk checks is limited to this item's own paths.
     crate::commands::media::allow_library_artwork(&app, &state, std::slice::from_mut(&mut item)).await;
-    let catalog_trailers = if local_trailer_ready {
-        Vec::new()
-    } else {
-        match catalog_dir.as_deref() {
-            Ok(dir) => super::backfill::catalog_trailer_candidates(dir, &item).await,
-            Err(_) => Vec::new(),
-        }
-    };
     let item_for_sources = item.clone();
     let dir_for_sources = catalog_dir.as_deref().ok().map(|dir| dir.to_path_buf());
-    let mut excluded: HashSet<PathBuf> = HashSet::new();
-    let mut clip_error: Option<String> = None;
-    let mut sources = loop {
-        let current = item_for_sources.clone();
-        let trailers = catalog_trailers.clone();
-        let skipped = excluded.clone();
-        let dir = dir_for_sources.clone();
-        let candidate = tauri::async_runtime::spawn_blocking(move || {
-            collect_sources_excluding(&current, dir.as_deref(), &trailers, &skipped)
-        })
-        .await
-        .map_err(|error| format!("بررسی فایل‌های قابل پخش ناموفق بود: {error}"))?;
-        if let Some(path) = candidate.trailer_path.as_deref() {
-            if verify_trailer_clip_cached(&state.pool, Path::new(path)).await {
-                break candidate;
-            }
-            let name = Path::new(path)
-                .file_name()
-                .map(|value| value.to_string_lossy().to_string())
-                .unwrap_or_default();
-            clip_error = Some(format!(
-                "ویدیو یا مدت تریلر «{name}» تأیید نشد؛ فایل بعدی بررسی می‌شود."
-            ));
-            excluded.insert(PathBuf::from(path));
-        } else {
-            break candidate;
-        }
-    };
-    if sources.trailer_path.is_none() && clip_error.is_some() {
-        let reason = clip_error.unwrap();
-        sources.trailer_blocked = true;
-        sources.trailer_block_reason = Some(reason.clone());
-        sources.warnings.push(reason);
-        if sources.remote_trailer_url.is_none() {
-            let remote = item.trailer_url.trim();
-            if remote.starts_with("https://") || remote.starts_with("http://") {
-                sources.remote_trailer_url = Some(remote.to_string());
+    let dir = dir_for_sources.clone();
+    let current = item_for_sources.clone();
+    let mut sources = tauri::async_runtime::spawn_blocking(move || {
+        collect_sources_excluding(&current, dir.as_deref(), &[], &HashSet::new())
+    })
+    .await
+    .map_err(|error| format!("بررسی فایل‌های قابل پخش ناموفق بود: {error}"))?;
+
+    // Only when no local trailer was found, ask the catalog for trailer files.
+    if sources.trailer_path.is_none() {
+        if let Some(dir) = dir_for_sources.as_deref() {
+            let trailers = super::backfill::catalog_trailer_candidates(dir, &item).await;
+            if !trailers.is_empty() {
+                let item_for_candidates = item.clone();
+                let dir_owned = dir.to_path_buf();
+                if let Ok(found) = tauri::async_runtime::spawn_blocking(move || {
+                    collect_sources_excluding(
+                        &item_for_candidates,
+                        Some(&dir_owned),
+                        &trailers,
+                        &HashSet::new(),
+                    )
+                })
+                .await
+                {
+                    if found.trailer_path.is_some() {
+                        sources = found;
+                    }
+                }
             }
         }
     }

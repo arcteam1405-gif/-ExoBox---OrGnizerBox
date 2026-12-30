@@ -267,6 +267,25 @@ export async function downloadTrailerForMedia(mediaId: string): Promise<TrailerR
   return invokeCommand<TrailerResult>('download_trailer_for_media', { mediaId });
 }
 
+export interface CopyMediaReport {
+  folder: string | null;
+  copied: string[];
+  skipped: string[];
+}
+
+export async function copyMediaToFolder(
+  mediaId: string,
+  sourcePaths?: string[]
+): Promise<CopyMediaReport> {
+  if (!isDesktop()) {
+    return { folder: null, copied: [], skipped: [] };
+  }
+  return invokeCommand<CopyMediaReport>('copy_media_to_folder', {
+    mediaId,
+    sourcePaths: sourcePaths && sourcePaths.length ? sourcePaths : null,
+  });
+}
+
 export interface LocalTrailer {
   path: string;
   url: string;

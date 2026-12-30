@@ -28,6 +28,7 @@ import { OrganizerWorkspace, type OrganizerSection } from './components/Organize
 import { InboxWorkspace } from './components/InboxWorkspace';
 import { MediaGrid } from './components/MediaGrid';
 import { MetadataVerification } from './components/MetadataVerification';
+import { CopyMediaModal } from './components/CopyMediaModal';
 import { MovieTheater } from './components/MovieTheater';
 import { NetworkToolsModal } from './components/NetworkToolsModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -659,6 +660,7 @@ export default function App() {
     return map;
   }, [gridGroups]);
 
+  const [copyItem, setCopyItem] = useState<MediaItem | null>(null);
   const selectedItem = useMemo(
     () => library.find((item) => item.id === selectedId) ?? null,
     [library, selectedId]
@@ -793,21 +795,12 @@ export default function App() {
 
   /** کپی عنوان و مسیر اثر در کلیپ‌بورد. */
   const handleCopyItem = (item: MediaItem) => {
-    const path = item.targetFolderPath?.trim() || resolveItemSourcePath(item) || '';
-    const text = [
-      item.title,
-      item.year ? `(${item.year})` : '',
-      path ? `\n${path}` : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-    void navigator.clipboard
-      .writeText(text.trim())
-      .then(() => {
-        setActionNotice(`«${item.title}» کپی شد.`);
-        window.setTimeout(() => setActionNotice(null), 2400);
-      })
-      .catch(() => setActionNotice('کپی انجام نشد.'));
+    if (!isDesktop()) {
+      setActionNotice('کپی فایل فقط در نسخه دسکتاپ در دسترس است.');
+      return;
+    }
+    setCopyItem(item);
+    setDetailsOpen(false);
   };
 
   /** افزودن اثر به صف تکمیل افزونه مرورگر. */
@@ -1637,6 +1630,21 @@ export default function App() {
         item={trailerModalItem}
         onClose={() => setTrailerModalItem(null)}
       />
+
+      {copyItem ? (
+        <CopyMediaModal
+          item={copyItem}
+          onClose={() => setCopyItem(null)}
+          onDone={(copied, skipped) => {
+            setActionNotice(
+              skipped > 0
+                ? `${copied.toLocaleString('fa-IR')} فایل کپی شد؛ ${skipped.toLocaleString('fa-IR')} فایل ناموفق بود.`
+                : `${copied.toLocaleString('fa-IR')} فایل با موفقیت کپی شد.`
+            );
+            window.setTimeout(() => setActionNotice(null), 3200);
+          }}
+        />
+      ) : null}
 
       {theaterItem ? (
         <MovieTheater
