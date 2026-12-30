@@ -99,31 +99,41 @@ def load_catalog_index(catalog_path: Path | None) -> dict:
     con.row_factory = sqlite3.Row
     try:
         for row in con.execute(
-            "SELECT tmdb_id, title_fa, title_en, title_en_norm, year, countries FROM titles"
+            "SELECT tmdb_id, title_fa, title_en, title_en_norm, year, countries, type FROM titles"
         ):
             countries = normalize_countries(_country_names(row["countries"]))
             if not countries:
                 continue
+            is_series = str(row["type"] or "").lower() in {"series", "tv"}
             tmdb = str(row["tmdb_id"] or "").strip()
             if tmdb:
-                index["tmdb"].setdefault(tmdb, []).append(countries)
+                index["tmdb"].setdefault((is_series, tmdb), []).append(countries)
             for raw in (row["title_fa"], row["title_en"], row["title_en_norm"]):
                 key = normalize_title(str(raw or ""))
                 if not key:
                     continue
-                index["title"].setdefault((key, row["year"]), []).append(countries)
+                index["title"].setdefault((is_series, key, row["year"]), []).append(countries)
     finally:
         con.close()
     return index
 
 
-def catalog_countries(index: dict, row: sqlite3.Row, title: str, year) -> list[str]:
+def _series_like(media_type: str, animation_format: str | None) -> bool:
+    return media_type == "series" or (
+        media_type == "animation" and (animation_format or "") == "series"
+    )
+
+
+def catalog_countries(
+    index: dict, row: sqlite3.Row, title: str, year, series_like: bool
+) -> list[str]:
     tmdb = str(row["tmdb_id"] or "").strip()
-    if tmdb and tmdb in index["tmdb"]:
-        matches = {tuple(item) for item in index["tmdb"][tmdb]}
-        if len(matches) == 1:
-            return list(next(iter(matches)))
-    key = (normalize_title(title), year)
+    if tmdb:
+        matches = {
+            tuple(item) for item in index["tmdb"].get((series_like, tmdb), [])
+        }
+        return list(next(iter(matches))) if len(matches) == 1 else []
+    key = (series_like, normalize_title(title), year)
     if key in index["title"]:
         matches = {tuple(item) for item in index["title"][key]}
         if len(matches) == 1:
@@ -163,7 +173,11 @@ def build_plan(db_path: Path, catalog_path: Path | None) -> dict:
             normalized = normalize_countries(countries)
             if not normalized:
                 catalog = catalog_countries(
-                    index, row, row["title"] or "", row["year"]
+                    index,
+                    row,
+                    row["title"] or "",
+                    row["year"],
+                    _series_like(current_type, current_format),
                 )
                 if catalog:
                     normalized = catalog

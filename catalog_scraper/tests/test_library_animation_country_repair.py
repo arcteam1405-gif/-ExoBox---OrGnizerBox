@@ -81,3 +81,68 @@ def test_plan_and_apply_are_safe(tmp_path):
 
     # second dry-run finds nothing left
     assert repair.build_plan(db, None)["changes"] == []
+
+
+def _make_catalog(path):
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE titles (
+            tmdb_id TEXT,
+            title_fa TEXT,
+            title_en TEXT,
+            title_en_norm TEXT,
+            year INTEGER,
+            countries TEXT,
+            type TEXT
+        );
+        """
+    )
+    rows = [
+        ("862", "داستان اسباب بازی", "Toy Story", "toy story", 2020, '[{"fa": "آمریکا", "iso": "US"}]', "movie"),
+        ("999", "سریال نمونه", "Sample Show", "sample show", 2021, '[{"fa": "انگلستان", "iso": "GB"}]', "series"),
+    ]
+    conn.executemany(
+        "INSERT INTO titles (tmdb_id, title_fa, title_en, title_en_norm, year, countries, type) "
+        "VALUES (?,?,?,?,?,?,?)",
+        rows,
+    )
+    conn.commit()
+    conn.close()
+
+
+def _make_kind_db(path):
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE media_items (
+            id TEXT PRIMARY KEY,
+            media_type TEXT NOT NULL,
+            animation_format TEXT,
+            title TEXT NOT NULL,
+            original_title TEXT,
+            year INTEGER,
+            tmdb_id INTEGER,
+            genres_json TEXT,
+            countries_json TEXT,
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO media_items VALUES
+            ('tv-862', 'series', NULL, 'Toy Story', 'Toy Story', 2020, 862, '["درام"]', '[]', 1),
+            ('show-999', 'series', NULL, 'Sample Show', 'Sample Show', 2021, 999, '["درام"]', '[]', 2);
+        """
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_catalog_lookup_respects_movie_series_kind(tmp_path):
+    catalog = tmp_path / "catalog.sqlite3"
+    _make_catalog(catalog)
+    db = tmp_path / "cinematec.db"
+    _make_kind_db(db)
+    plan = repair.build_plan(db, catalog)
+    by_id = {change["id"]: change for change in plan["changes"]}
+    # TMDB 862 exists only as a movie in the catalog: it must not fill a series row.
+    assert "tv-862" not in by_id
+    assert by_id["show-999"]["to"]["countries_json"] == '["انگلستان"]'
