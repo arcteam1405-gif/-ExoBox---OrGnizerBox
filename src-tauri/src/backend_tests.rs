@@ -1923,3 +1923,22 @@ async fn persist_library_applies_shared_animation_and_country_rules() {
     assert_eq!(rows["plain"].countries, vec!["انگلستان", "آفریقای جنوبی"]);
     pool.close().await;
 }
+
+#[test]
+fn iran_inference_requires_production_evidence() {
+    assert!(!crate::commands::media::has_iran_country_evidence(
+        "Foreign Film",
+        Some("Foreign Film"),
+        "یک مأمور آمریکایی به ایران سفر می‌کند."
+    ));
+    assert!(crate::commands::media::has_iran_country_evidence(
+        "Sample",
+        Some("Sample"),
+        "سریال جدید ایرانی محصول نمایش خانگی"
+    ));
+    assert!(crate::commands::media::has_iran_country_evidence(
+        "ایرانی یک تصادف ساده",
+        None,
+        ""
+    ));
+}

@@ -30,11 +30,28 @@ from catalog_scraper.metadata import COUNTRY_CANON  # noqa: E402
 from catalog_scraper.utils import country_to_iso  # noqa: E402
 
 ANIMATION_GENRE_RE = re.compile(r"انیمیشن|انیمه|animation|anime", re.IGNORECASE)
-IRAN_EVIDENCE_RE = re.compile(r"ایران|ایرانی|iranian", re.IGNORECASE)
+IRAN_PRODUCTION_WORDS = (
+    "فیلم", "سریال", "اثر", "انیمیشن", "محصول", "تولید", "کارگردان", "ساخته", "سینمای",
+)
+IRAN_DIRECT_PHRASES = ("محصول ایران", "تولید ایران", "ساخت ایران", "کشور ایران")
 
 
 def has_iran_evidence(title: str, original_title: str, overview: str) -> bool:
-    return bool(IRAN_EVIDENCE_RE.search(" ".join([title or "", original_title or "", overview or ""])))
+    for text in (title or "", original_title or "", overview or ""):
+        if "iranian" in text.lower() or text.lstrip().startswith("ایرانی"):
+            return True
+        if any(phrase in text for phrase in IRAN_DIRECT_PHRASES):
+            return True
+        start = 0
+        while True:
+            pos = text.find("ایرانی", start)
+            if pos == -1:
+                break
+            prefix = text[max(0, pos - 40):pos]
+            if any(word in prefix for word in IRAN_PRODUCTION_WORDS):
+                return True
+            start = pos + len("ایرانی")
+    return False
 
 
 def _json_list(raw):

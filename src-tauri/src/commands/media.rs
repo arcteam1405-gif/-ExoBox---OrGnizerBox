@@ -159,24 +159,55 @@ pub fn normalize_country_list(countries: &[String]) -> Vec<String> {
     out
 }
 
-/// Explicit Iranian-origin evidence in titles or synopsis. Persian text alone
-/// is intentionally not enough because Iranian sites translate foreign titles.
+/// Explicit Iranian-production evidence in titles or synopsis. Persian text
+/// alone, or a plot mentioning Iran as a setting, is intentionally not enough.
 pub fn has_iran_country_evidence(
     title: &str,
     original_title: Option<&str>,
     overview: &str,
 ) -> bool {
-    [
-        title,
-        original_title.unwrap_or(""),
-        overview,
-    ]
-    .iter()
-    .any(|text| {
-        text.contains("ایران")
-            || text.contains("ایرانی")
-            || text.to_lowercase().contains("iranian")
-    })
+    const PRODUCTION_WORDS: [&str; 9] = [
+        "فیلم",
+        "سریال",
+        "اثر",
+        "انیمیشن",
+        "محصول",
+        "تولید",
+        "کارگردان",
+        "ساخته",
+        "سینمای",
+    ];
+    const DIRECT_PHRASES: [&str; 4] = [
+        "محصول ایران",
+        "تولید ایران",
+        "ساخت ایران",
+        "کشور ایران",
+    ];
+    for text in [title, original_title.unwrap_or(""), overview] {
+        if text.to_lowercase().contains("iranian") || text.trim_start().starts_with("ایرانی") {
+            return true;
+        }
+        if DIRECT_PHRASES.iter().any(|phrase| text.contains(phrase)) {
+            return true;
+        }
+        let mut search_start = 0;
+        while let Some(pos) = text[search_start..].find("ایرانی") {
+            let absolute = search_start + pos;
+            let start = text[..absolute]
+                .char_indices()
+                .rev()
+                .take(40)
+                .last()
+                .map(|(index, _)| index)
+                .unwrap_or(0);
+            let prefix = &text[start..absolute];
+            if PRODUCTION_WORDS.iter().any(|word| prefix.contains(word)) {
+                return true;
+            }
+            search_start = absolute + "ایرانی".len();
+        }
+    }
+    false
 }
 
 pub fn country_list_or_inferred(
