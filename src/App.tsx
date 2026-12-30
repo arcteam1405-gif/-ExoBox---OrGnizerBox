@@ -460,6 +460,12 @@ export default function App() {
       movie: cards.filter((i) => i.mediaType === 'movie').length,
       series: cards.filter((i) => i.mediaType === 'series').length,
       animation: cards.filter((i) => i.mediaType === 'animation').length,
+      animationMovie: cards.filter(
+        (i) => i.mediaType === 'animation' && i.animationFormat !== 'series'
+      ).length,
+      animationSeries: cards.filter(
+        (i) => i.mediaType === 'animation' && i.animationFormat === 'series'
+      ).length,
       incomplete: incompleteCount,
       complete: cards.length - incompleteCount,
     };
@@ -567,13 +573,19 @@ export default function App() {
       if (!activeGenre && !actorFilterKey) {
         if (activeFilter === 'movie' && item.mediaType !== 'movie') return false;
         if (activeFilter === 'series' && item.mediaType !== 'series') return false;
+        const isAnimSeriesItem =
+          item.animationFormat === 'series' ||
+          (item.seasons && item.seasons.length > 0);
         if (activeFilter === 'animation') {
           if (item.mediaType !== 'animation') return false;
-          const isAnimSeries =
-            item.animationFormat === 'series' ||
-            (item.seasons && item.seasons.length > 0);
-          if (animationSubFilter === 'movie' && isAnimSeries) return false;
-          if (animationSubFilter === 'series' && !isAnimSeries) return false;
+          if (animationSubFilter === 'movie' && isAnimSeriesItem) return false;
+          if (animationSubFilter === 'series' && !isAnimSeriesItem) return false;
+        }
+        if (activeFilter === 'animation_movie') {
+          if (item.mediaType !== 'animation' || isAnimSeriesItem) return false;
+        }
+        if (activeFilter === 'animation_series') {
+          if (item.mediaType !== 'animation' || !isAnimSeriesItem) return false;
         }
         if (activeFilter === 'incomplete' && !isItemIncomplete(item)) return false;
         if (activeFilter === 'complete' && isItemIncomplete(item)) return false;
@@ -1056,6 +1068,10 @@ export default function App() {
       ? 'سریال‌ها'
       : activeFilter === 'animation'
       ? 'انیمیشن‌ها'
+      : activeFilter === 'animation_movie'
+      ? 'انیمیشن‌های سینمایی'
+      : activeFilter === 'animation_series'
+      ? 'انیمیشن‌های سریالی'
       : activeFilter === 'complete'
       ? 'کامل‌شده‌ها'
       : 'نیازمند تکمیل';
@@ -1072,12 +1088,20 @@ export default function App() {
         ? 'library:series'
         : activeFilter === 'animation'
         ? 'library:animation'
+        : activeFilter === 'animation_movie'
+        ? 'library:animation_movie'
+        : activeFilter === 'animation_series'
+        ? 'library:animation_series'
         : 'library:all'
       : workspaceMode;
 
   const activeLibrarySection: LibrarySection = favoriteOnly
     ? 'favorites'
-    : activeFilter === 'movie' || activeFilter === 'series' || activeFilter === 'animation'
+    : activeFilter === 'movie' ||
+        activeFilter === 'series' ||
+        activeFilter === 'animation' ||
+        activeFilter === 'animation_movie' ||
+        activeFilter === 'animation_series'
     ? activeFilter
     : 'all';
 
@@ -1158,6 +1182,8 @@ export default function App() {
             movie: counts.movie,
             series: counts.series,
             animation: counts.animation,
+            animationMovie: counts.animationMovie,
+            animationSeries: counts.animationSeries,
             favorites: favoriteIds.size,
             incomplete: counts.incomplete,
           }}
@@ -1186,6 +1212,8 @@ export default function App() {
                 movie: counts.movie,
                 series: counts.series,
                 animation: counts.animation,
+                animationMovie: counts.animationMovie,
+                animationSeries: counts.animationSeries,
                 favorites: favoriteIds.size,
                 incomplete: counts.incomplete,
               }}

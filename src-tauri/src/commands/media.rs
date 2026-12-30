@@ -1586,6 +1586,67 @@ pub(crate) fn local_asset_state(path: Option<&str>, roots: &[PathBuf]) -> &'stat
     }
 }
 
+/// Shared animation classifier: any explicit animation genre marks the work as
+/// animation and splits it into movie/series animation.
+pub(crate) fn animation_format_from_genres(genres: &[String], series: bool) -> Option<AnimationFormat> {
+    let joined = genres.join(" ").to_lowercase();
+    let is_animation = ["انیمیشن", "انیمه", "animation", "anime"]
+        .iter()
+        .any(|needle| joined.contains(needle));
+    if !is_animation {
+        return None;
+    }
+    Some(if series {
+        AnimationFormat::Series
+    } else {
+        AnimationFormat::Movie
+    })
+}
+
+/// True when a work with no country is almost certainly Iranian: the title and
+/// original title are identical and both written in Persian/Arabic script.
+/// Translated foreign titles keep their Latin original title and never match.
+pub(crate) fn looks_iranian(item: &MediaItem) -> bool {
+    fn has_persian(text: &str) -> bool {
+        text.chars().any(|ch| ('\u{0600}'..='\u{06FF}').contains(&ch))
+    }
+    let title = item.title.trim();
+    let original = item.original_title.as_deref().unwrap_or("").trim();
+    has_persian(title)
+        && has_persian(original)
+        && normalize_title(title) == normalize_title(original)
+}
+
+/// Safe, deterministic classification fix applied when loading the library
+/// (the database row is repaired later by the metadata completion pass).
+pub(crate) fn apply_safe_classification(item: &mut MediaItem) -> bool {
+    let mut changed = false;
+    let series = item.media_type == MediaType::Series
+        || item.animation_format == Some(AnimationFormat::Series);
+    if let Some(format) = animation_format_from_genres(&item.genres, series) {
+        if item.media_type != MediaType::Animation {
+            item.media_type = MediaType::Animation;
+            changed = true;
+        }
+        if item.animation_format != Some(format) {
+            item.animation_format = Some(format);
+            changed = true;
+        }
+    } else if item.media_type == MediaType::Animation && item.animation_format.is_none() {
+        item.animation_format = Some(if series {
+            AnimationFormat::Series
+        } else {
+            AnimationFormat::Movie
+        });
+        changed = true;
+    }
+    if item.countries.is_empty() && looks_iranian(item) {
+        item.countries.push("ایران".to_string());
+        changed = true;
+    }
+    changed
+}
+
 /// Grant the asset protocol access to each item's EXISTING local poster,
 /// banner/backdrop and trailer file, after validating it stays inside the
 /// resolved catalog dir or a registered library root. Best-effort: a rejected
@@ -1640,6 +1701,9 @@ pub async fn load_library(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<MediaItem>, String> {
     let mut items = fetch_library(&state.pool).await?;
+    for item in items.iter_mut() {
+        apply_safe_classification(item);
+    }
     allow_library_artwork(&app, &state, &mut items).await;
     Ok(items)
 }
@@ -1650,7 +1714,11 @@ pub async fn load_library(
 pub async fn load_library_archive(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<MediaItem>, String> {
-    fetch_library_including_inactive(&state.pool).await
+    let mut items = fetch_library_including_inactive(&state.pool).await?;
+    for item in items.iter_mut() {
+        apply_safe_classification(item);
+    }
+    Ok(items)
 }
 
 #[tauri::command]
@@ -1689,6 +1757,9 @@ pub async fn search_media(
     filter: MediaFilter,
 ) -> Result<Vec<MediaItem>, String> {
     let mut items = search(&state.pool, &filter).await?;
+    for item in items.iter_mut() {
+        apply_safe_classification(item);
+    }
     allow_library_artwork(&app, &state, &mut items).await;
     Ok(items)
 }

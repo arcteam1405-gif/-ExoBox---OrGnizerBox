@@ -158,7 +158,7 @@ def parse_detail(html: str, url: str, base_url: str) -> dict[str, Any]:
     countries = [
         {"fa": clean_text(part), "iso": country_to_iso(clean_text(part))}
         for part in re.split(r"[,،/]| و ", country_raw)
-        if clean_text(part) and country_to_iso(clean_text(part))
+        if clean_text(part)
     ]
     if not countries and info_text:
         warnings.append("country not mapped to ISO")

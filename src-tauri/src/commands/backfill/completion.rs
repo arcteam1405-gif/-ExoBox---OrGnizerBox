@@ -438,6 +438,8 @@ async fn apply(pool: &SqlitePool, items: &[MediaItem], plans: &[Proposal]) -> Re
                 "backdropUrl" => "backdrop_url",
                 "originalTitle" => "original_title",
                 "tmdbId" => "tmdb_id",
+                "mediaType" => "media_type",
+                "animationFormat" => "animation_format",
                 "trailerUrl" => "trailer_url",
                 "seasonsCount" => "seasons_count",
                 "episodesCount" => "episodes_count",
@@ -663,6 +665,47 @@ async fn execute(
                     _ => {}
                 }
             }
+        }
+        // Safe classification repairs: animation type/format and inferred
+        // Iranian country for Persian-original works.
+        let genre_series = series_like(&row.media_type, row.animation_format.as_deref());
+        if let Some(format) =
+            crate::commands::media::animation_format_from_genres(&item.genres, genre_series)
+        {
+            if item.media_type != crate::models::MediaType::Animation
+                && !has(&p, &v, "mediaType")
+            {
+                p.changes.push(Delta {
+                    field: "mediaType".into(),
+                    before: json!(item.media_type.as_str()),
+                    after: json!("animation"),
+                    source: "classification".into(),
+                });
+            }
+            if item.animation_format != Some(format) && !has(&p, &v, "animationFormat") {
+                p.changes.push(Delta {
+                    field: "animationFormat".into(),
+                    before: json!(item.animation_format.map(|value| value.as_str())),
+                    after: json!(format.as_str()),
+                    source: "classification".into(),
+                });
+            }
+        } else if item.media_type == crate::models::MediaType::Animation
+            && item.animation_format.is_none()
+            && !has(&p, &v, "animationFormat")
+        {
+            p.changes.push(Delta {
+                field: "animationFormat".into(),
+                before: json!(null),
+                after: json!(if genre_series { "series" } else { "movie" }),
+                source: "classification".into(),
+            });
+        }
+        if item.countries.is_empty()
+            && crate::commands::media::looks_iranian(item)
+            && !has(&p, &v, "countries")
+        {
+            add(&mut p, &v, "countries", json!(["ایران"]), "inferred");
         }
         let stamps: Vec<_> = p
             .changes

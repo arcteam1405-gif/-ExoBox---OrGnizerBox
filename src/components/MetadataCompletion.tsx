@@ -20,7 +20,8 @@ const labels: Record<string,string> = {
   title:'عنوان', originalTitle:'عنوان اصلی', year:'سال', genres:'ژانر', countries:'کشور', director:'کارگردان',
   overview:'خلاصه', rating:'امتیاز IMDb', runtime:'مدت', cast:'بازیگران', posterPath:'پوستر محلی',
   backdropUrl:'بنر محلی', trailerPath:'تریلر محلی', trailerUrl:'تریلر آنلاین', tmdbId:'شناسه TMDb',
-  seasonsCount:'تعداد فصل', episodesCount:'تعداد قسمت'
+  seasonsCount:'تعداد فصل', episodesCount:'تعداد قسمت',
+  mediaType:'نوع اثر', animationFormat:'نوع انیمیشن'
 };
 const display = (x: unknown) => x == null || x === '' ? 'خالی' : typeof x === 'string' ? x : JSON.stringify(x);
 function complete(ids:string[], prepare = false, proofs?: Record<string,string>) {

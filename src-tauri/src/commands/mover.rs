@@ -725,6 +725,29 @@ fn season_folder_path(
     None
 }
 
+fn is_season_folder_name(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    let Some(rest) = lower.strip_prefix("season") else {
+        return false;
+    };
+    let digits = rest.trim_start_matches([' ', '-', '_']);
+    !digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit())
+}
+
+/// Sidecar files of a series live at the show root, not inside `Season NN`.
+fn sidecar_root(destination_root: &Path, is_series: bool) -> std::path::PathBuf {
+    if is_series {
+        if let Some(name) = destination_root.file_name().and_then(|value| value.to_str()) {
+            if is_season_folder_name(name) {
+                if let Some(parent) = destination_root.parent() {
+                    return parent.to_path_buf();
+                }
+            }
+        }
+    }
+    destination_root.to_path_buf()
+}
+
 pub(crate) async fn write_sidecars(
     destination_root: &Path,
     item: &MediaItem,
@@ -741,10 +764,16 @@ pub(crate) async fn write_sidecars(
         return outcome;
     }
 
-    let existing = crate::commands::local_assets::discover(destination_root);
-
     let is_series = item.media_type == MediaType::Series
         || item.animation_format == Some(crate::models::AnimationFormat::Series);
+    // For series, NFO/metadata/poster/trailer belong to the show root, not to
+    // each individual Season NN folder that receives an episode.
+    let output_owned = sidecar_root(destination_root, is_series);
+    if output_owned != destination_root {
+        let _ = tokio::fs::create_dir_all(&output_owned).await;
+    }
+    let output_root = output_owned.as_path();
+    let existing = crate::commands::local_assets::discover(output_root);
 
     let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n");
     xml.push_str(if is_series { "<tvshow>\n" } else { "<movie>\n" });
@@ -786,7 +815,7 @@ pub(crate) async fn write_sidecars(
     xml.push_str(if is_series { "</tvshow>\n" } else { "</movie>\n" });
 
     let nfo_name = if is_series { "tvshow.nfo" } else { "movie.nfo" };
-    let nfo_path = destination_root.join(nfo_name);
+    let nfo_path = output_root.join(nfo_name);
     if !overwrite && nfo_path.is_file() {
         // NFO موجود بازنویسی نمی‌شود.
     } else if let Err(error) = tokio::fs::write(&nfo_path, xml).await {
@@ -800,7 +829,7 @@ pub(crate) async fn write_sidecars(
         outcome.trailer = existing.trailer.clone();
     }
     if outcome.poster.is_none() {
-        match save_poster(destination_root, item, &crate::commands::proxy::network_client(state)).await
+        match save_poster(output_root, item, &crate::commands::proxy::network_client(state)).await
         {
             Ok(path) => outcome.poster = path,
             Err(error) => outcome.warnings.push(format!("پوستر ذخیره نشد: {error}")),
@@ -810,7 +839,7 @@ pub(crate) async fn write_sidecars(
         // تراهر موجود است؛ دوباره دانلود نمی‌شود.
     } else if crate::commands::trailers::is_youtube_url(item.trailer_url.trim()) {
         let app_handle = app.clone();
-        let folder = destination_root.to_path_buf();
+        let folder = output_root.to_path_buf();
         let url = item.trailer_url.clone();
         let media_id = item.id.clone();
         tauri::async_runtime::spawn(async move {
@@ -829,7 +858,7 @@ pub(crate) async fn write_sidecars(
                 .to_string(),
         );
     } else {
-        match save_trailer(app, state, destination_root, item).await {
+        match save_trailer(app, state, output_root, item).await {
             Ok(path) => outcome.trailer = path,
             Err(error) => outcome.warnings.push(format!("تریلر ذخیره نشد: {error}")),
         }
@@ -871,7 +900,7 @@ pub(crate) async fn write_sidecars(
         "tmdbId": item.tmdb_id,
         "overview": item.overview,
         "organization": {
-            "folderPath": destination_root.to_string_lossy(),
+            "folderPath": output_root.to_string_lossy(),
             "videoFiles": video_relative_paths,
             "primaryVideoFile": primary_video,
             "posterFile": poster_name,
@@ -883,7 +912,7 @@ pub(crate) async fn write_sidecars(
     });
 
     let pretty = serde_json::to_string_pretty(&metadata).unwrap_or_else(|_| "{}".to_string());
-    let metadata_path = destination_root.join("metadata.json");
+    let metadata_path = output_root.join("metadata.json");
     let existing_metadata_valid = !overwrite
         && existing.metadata.is_some()
         && existing
@@ -2636,5 +2665,18 @@ mod tests {
         assert_eq!(second.skipped_existing, 12);
         assert_eq!(std::fs::read_dir(&dest_season).unwrap().count(), 13);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn series_sidecars_use_show_root_not_season_folder() {
+        let root = PathBuf::from(r"D:\Archive\Show (2020)");
+        let season = root.join("Season 01");
+        assert!(is_season_folder_name("Season 01"));
+        assert!(is_season_folder_name("season 2"));
+        assert!(!is_season_folder_name("Season"));
+        assert!(!is_season_folder_name("Season Extras"));
+        assert_eq!(sidecar_root(&season, true), root);
+        assert_eq!(sidecar_root(&season, false), season);
+        assert_eq!(sidecar_root(&root, true), root);
     }
 }
