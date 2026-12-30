@@ -159,6 +159,43 @@ pub fn normalize_country_list(countries: &[String]) -> Vec<String> {
     out
 }
 
+/// Explicit Iranian-origin evidence in titles or synopsis. Persian text alone
+/// is intentionally not enough because Iranian sites translate foreign titles.
+pub fn has_iran_country_evidence(
+    title: &str,
+    original_title: Option<&str>,
+    overview: &str,
+) -> bool {
+    [
+        title,
+        original_title.unwrap_or(""),
+        overview,
+    ]
+    .iter()
+    .any(|text| {
+        text.contains("ایران")
+            || text.contains("ایرانی")
+            || text.to_lowercase().contains("iranian")
+    })
+}
+
+pub fn country_list_or_inferred(
+    countries: &[String],
+    title: &str,
+    original_title: Option<&str>,
+    overview: &str,
+) -> Vec<String> {
+    let normalized = normalize_country_list(countries);
+    if !normalized.is_empty() {
+        return normalized;
+    }
+    if has_iran_country_evidence(title, original_title, overview) {
+        vec!["ایران".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
 fn is_series_like(item: &MediaItem) -> bool {
     item.media_type == MediaType::Series
         || (item.media_type == MediaType::Animation
@@ -980,7 +1017,12 @@ async fn insert_item(
     stored: Option<&StoredPaths>,
 ) -> Result<(), String> {
     let genres_json = serde_json::to_string(&item.genres).unwrap_or_else(|_| "[]".to_string());
-    let normalized_countries = normalize_country_list(&item.countries);
+    let normalized_countries = country_list_or_inferred(
+        &item.countries,
+        &item.title,
+        item.original_title.as_deref(),
+        &item.overview,
+    );
     let countries_json =
         serde_json::to_string(&normalized_countries).unwrap_or_else(|_| "[]".to_string());
     let (effective_media_type, effective_animation_format) =

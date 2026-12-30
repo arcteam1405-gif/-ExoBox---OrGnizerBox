@@ -86,6 +86,7 @@ struct LibraryRow {
     series_id: String,
     genres: Vec<String>,
     countries: Vec<String>,
+    overview: String,
 }
 
 fn parse_string_list(raw: Option<String>) -> Vec<String> {
@@ -347,6 +348,11 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
     } else {
         "'[]' AS countries_json"
     };
+    let overview_expr = if columns.contains("overview") {
+        "COALESCE(CAST(overview AS TEXT), '') AS overview"
+    } else {
+        "'' AS overview"
+    };
     let sql = format!(
         "SELECT CAST(id AS TEXT) AS id, CAST(media_type AS TEXT) AS media_type, \
                 CAST(animation_format AS TEXT) AS animation_format, CAST(title AS TEXT) AS title, \
@@ -355,7 +361,7 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
                 COALESCE(CAST(poster_path AS TEXT), '') AS poster_path, \
                 COALESCE(CAST(backdrop_url AS TEXT), '') AS backdrop_url, \
                 COALESCE(CAST(trailer_path AS TEXT), '') AS trailer_path, \
-                {series_expr}, {imdb_expr}, {genres_expr}, {countries_expr} \
+                {series_expr}, {imdb_expr}, {genres_expr}, {countries_expr}, {overview_expr} \
          FROM media_items ORDER BY created_at ASC, id ASC"
     );
     let rows = sqlx::query(&sql).fetch_all(pool).await.map_err(db_error)?;
@@ -380,6 +386,7 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
             series_id: opt_text(row, "series_id").unwrap_or_default(),
             genres: parse_string_list(opt_text(row, "genres_json")),
             countries: parse_country_names(opt_text(row, "countries_json")),
+            overview: opt_text(row, "overview").unwrap_or_default(),
         })
         .collect())
 }
@@ -401,6 +408,7 @@ fn library_row_from_item(item: &MediaItem) -> LibraryRow {
         series_id: item.series_id.clone().unwrap_or_default(),
         genres: item.genres.clone(),
         countries: super::media::normalize_country_list(&item.countries),
+        overview: item.overview.clone(),
     }
 }
 
@@ -459,6 +467,15 @@ pub async fn enrich_library_view(catalog_dir: &Path, items: &mut [MediaItem]) ->
         };
         if item.countries.is_empty() && !title.countries.is_empty() {
             item.countries = title.countries.clone();
+        }
+        if item.countries.is_empty()
+            && super::media::has_iran_country_evidence(
+                &item.title,
+                item.original_title.as_deref(),
+                &item.overview,
+            )
+        {
+            item.countries = vec!["ایران".to_string()];
         }
         let meta = item.media_files.get_or_insert_with(Default::default);
         let poster_ok = meta
@@ -711,15 +728,27 @@ fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> Ba
             }
         }
         if row.countries.is_empty() {
-            if let Some(title) = title {
-                if !title.countries.is_empty() {
-                    fields.push(BackfillField {
-                        field: "countries",
-                        from: None,
-                        to: serde_json::to_string(&title.countries)
-                            .unwrap_or_else(|_| "[]".to_string()),
-                    });
-                }
+            let countries = title
+                .map(|title| title.countries.clone())
+                .filter(|list| !list.is_empty())
+                .unwrap_or_else(|| {
+                    if super::media::has_iran_country_evidence(
+                        &row.title,
+                        row.original_title.as_deref(),
+                        &row.overview,
+                    ) {
+                        vec!["ایران".to_string()]
+                    } else {
+                        Vec::new()
+                    }
+                });
+            if !countries.is_empty() {
+                fields.push(BackfillField {
+                    field: "countries",
+                    from: None,
+                    to: serde_json::to_string(&countries)
+                        .unwrap_or_else(|_| "[]".to_string()),
+                });
             }
         }
         if fields.is_empty() {

@@ -22,6 +22,7 @@ def _make_db(path):
             tmdb_id INTEGER,
             genres_json TEXT,
             countries_json TEXT,
+            overview TEXT,
             created_at INTEGER NOT NULL DEFAULT 0
         );
         """
@@ -125,11 +126,12 @@ def _make_kind_db(path):
             tmdb_id INTEGER,
             genres_json TEXT,
             countries_json TEXT,
+            overview TEXT,
             created_at INTEGER NOT NULL DEFAULT 0
         );
         INSERT INTO media_items VALUES
-            ('tv-862', 'series', NULL, 'Toy Story', 'Toy Story', 2020, 862, '["درام"]', '[]', 1),
-            ('show-999', 'series', NULL, 'Sample Show', 'Sample Show', 2021, 999, '["درام"]', '[]', 2);
+            ('tv-862', 'series', NULL, 'Toy Story', 'Toy Story', 2020, 862, '["درام"]', '[]', '', 1),
+            ('show-999', 'series', NULL, 'Sample Show', 'Sample Show', 2021, 999, '["درام"]', '[]', '', 2);
         """
     )
     conn.commit()
@@ -146,3 +148,28 @@ def test_catalog_lookup_respects_movie_series_kind(tmp_path):
     # TMDB 862 exists only as a movie in the catalog: it must not fill a series row.
     assert "tv-862" not in by_id
     assert by_id["show-999"]["to"]["countries_json"] == '["انگلستان"]'
+
+
+def test_iran_inference_from_explicit_evidence(tmp_path):
+    db = tmp_path / "cinematec.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE media_items (
+            id TEXT PRIMARY KEY, media_type TEXT NOT NULL, animation_format TEXT,
+            title TEXT NOT NULL, original_title TEXT, year INTEGER, tmdb_id INTEGER,
+            genres_json TEXT, countries_json TEXT, overview TEXT,
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO media_items VALUES
+            ('ir1', 'series', NULL, 'پوست شیر', 'پوست شیر', 2022, NULL, '["درام"]', '[]',
+             'سریال جدید ایرانی محصول نمایش خانگی', 1),
+            ('foreign', 'movie', NULL, 'Dune', 'Dune', 2021, NULL, '["درام"]', '[]',
+             'A desert planet story', 2);
+        """
+    )
+    conn.commit(); conn.close()
+    plan = repair.build_plan(db, None)
+    by_id = {c["id"]: c for c in plan["changes"]}
+    assert by_id["ir1"]["to"]["countries_json"] == '["ایران"]'
+    assert "foreign" not in by_id

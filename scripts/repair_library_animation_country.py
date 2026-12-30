@@ -30,6 +30,11 @@ from catalog_scraper.metadata import COUNTRY_CANON  # noqa: E402
 from catalog_scraper.utils import country_to_iso  # noqa: E402
 
 ANIMATION_GENRE_RE = re.compile(r"انیمیشن|انیمه|animation|anime", re.IGNORECASE)
+IRAN_EVIDENCE_RE = re.compile(r"ایران|ایرانی|iranian", re.IGNORECASE)
+
+
+def has_iran_evidence(title: str, original_title: str, overview: str) -> bool:
+    return bool(IRAN_EVIDENCE_RE.search(" ".join([title or "", original_title or "", overview or ""])))
 
 
 def _json_list(raw):
@@ -152,7 +157,7 @@ def build_plan(db_path: Path, catalog_path: Path | None) -> dict:
         groups: dict[tuple[str, int | None], list[sqlite3.Row]] = {}
         for row in conn.execute(
             "SELECT id, media_type, animation_format, title, original_title, year, tmdb_id, "
-            "genres_json, countries_json FROM media_items ORDER BY created_at ASC, id ASC"
+            "genres_json, countries_json, overview FROM media_items ORDER BY created_at ASC, id ASC"
         ):
             current_type = str(row["media_type"] or "")
             current_format = row["animation_format"]
@@ -181,6 +186,12 @@ def build_plan(db_path: Path, catalog_path: Path | None) -> dict:
                 )
                 if catalog:
                     normalized = catalog
+            if not normalized and has_iran_evidence(
+                row["title"] or "",
+                row["original_title"] or "",
+                row["overview"] or "",
+            ):
+                normalized = ["ایران"]
             if normalized != countries:
                 update["countries_json"] = json.dumps(normalized, ensure_ascii=False)
             if update:

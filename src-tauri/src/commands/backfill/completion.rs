@@ -84,7 +84,7 @@ fn snapshot(item: &MediaItem) -> Value {
     v["trailerPath"] = v["mediaFiles"]["trailerPath"].clone();
     v
 }
-fn effective_list(p: &Proposal, item: &MediaItem, field: &str, current: &[String]) -> Vec<String> {
+fn effective_list(p: &Proposal, field: &str, current: &[String]) -> Vec<String> {
     p.changes
         .iter()
         .rev()
@@ -93,7 +93,7 @@ fn effective_list(p: &Proposal, item: &MediaItem, field: &str, current: &[String
         .unwrap_or_else(|| current.to_vec())
 }
 fn repair_classification(p: &mut Proposal, item: &MediaItem) {
-    let genres = effective_list(p, item, "genres", &item.genres);
+    let genres = effective_list(p, "genres", &item.genres);
     if let Some((media_type, format)) = media::classify_animation(
         item.media_type.as_str(),
         item.animation_format.map(|value| value.as_str()),
@@ -118,8 +118,13 @@ fn repair_classification(p: &mut Proposal, item: &MediaItem) {
             });
         }
     }
-    let countries = effective_list(p, item, "countries", &item.countries);
-    let normalized = media::normalize_country_list(&countries);
+    let countries = effective_list(p, "countries", &item.countries);
+    let normalized = media::country_list_or_inferred(
+        &countries,
+        &item.title,
+        item.original_title.as_deref(),
+        &item.overview,
+    );
     if normalized != countries {
         p.changes.push(Delta {
             field: "countries".into(),
@@ -195,6 +200,7 @@ fn row(item: &MediaItem) -> LibraryRow {
         series_id: item.series_id.clone().unwrap_or_default(),
         genres: item.genres.clone(),
         countries: item.countries.clone(),
+        overview: item.overview.clone(),
     }
 }
 fn names_match(item: &MediaItem, names: &[&str]) -> bool {
