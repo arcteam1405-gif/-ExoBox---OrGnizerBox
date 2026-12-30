@@ -1143,7 +1143,10 @@ mod tests {
             .map(|episode| episode.target_name.as_str())
             .collect();
         let slug = episode_slug(&candidate.title).expect("slug");
-        let expected: Vec<String> = (1..=3).map(|n| format!("{slug}.{n}.mkv")).collect();
+        let expected: Vec<String> = [1u32, 2, 10]
+            .iter()
+            .map(|n| format!("{slug}.{n}.mkv"))
+            .collect();
         assert_eq!(names, expected);
         assert_eq!(season.episodes[0].source_name, "Ep01.mkv");
 
