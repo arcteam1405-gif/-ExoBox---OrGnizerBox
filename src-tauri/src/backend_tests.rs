@@ -1941,4 +1941,9 @@ fn iran_inference_requires_production_evidence() {
         None,
         ""
     ));
+    assert!(!crate::commands::media::has_iran_country_evidence(
+        "Foreign Film",
+        Some("Foreign Film"),
+        "داستان در کشور ایران رخ می‌دهد"
+    ));
 }

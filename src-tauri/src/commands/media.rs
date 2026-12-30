@@ -177,12 +177,7 @@ pub fn has_iran_country_evidence(
         "ساخته",
         "سینمای",
     ];
-    const DIRECT_PHRASES: [&str; 4] = [
-        "محصول ایران",
-        "تولید ایران",
-        "ساخت ایران",
-        "کشور ایران",
-    ];
+    const DIRECT_PHRASES: [&str; 3] = ["محصول ایران", "تولید ایران", "ساخت ایران"];
     for text in [title, original_title.unwrap_or(""), overview] {
         if text.to_lowercase().contains("iranian") || text.trim_start().starts_with("ایرانی") {
             return true;

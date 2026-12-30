@@ -33,7 +33,7 @@ ANIMATION_GENRE_RE = re.compile(r"انیمیشن|انیمه|animation|anime", re
 IRAN_PRODUCTION_WORDS = (
     "فیلم", "سریال", "اثر", "انیمیشن", "محصول", "تولید", "کارگردان", "ساخته", "سینمای",
 )
-IRAN_DIRECT_PHRASES = ("محصول ایران", "تولید ایران", "ساخت ایران", "کشور ایران")
+IRAN_DIRECT_PHRASES = ("محصول ایران", "تولید ایران", "ساخت ایران")
 
 
 def has_iran_evidence(title: str, original_title: str, overview: str) -> bool:
