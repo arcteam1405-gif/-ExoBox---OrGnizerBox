@@ -1022,6 +1022,7 @@ class Runner:
                 or int(data.get("is_anime") or 0) != derived["is_anime"]
                 or data.get("anime_type") != derived["anime_type"]
                 or int(data.get("is_iranian") or 0) != derived["is_iranian"]
+                or int(data.get("country_inferred") or 0) != derived["country_inferred"]
                 or (data.get("plot_fa") or "") != plot
                 or (data.get("genres") or "[]") != genres_json
                 or (data.get("countries") or "[]") != countries_json
@@ -1030,15 +1031,16 @@ class Runner:
                 updates.append((
                     derived["media_type"], derived["is_animation"], derived["animation_kind"],
                     derived["animation_type"], derived["is_anime"], derived["anime_type"],
-                    derived["is_iranian"], plot, genres_json, countries_json,
-                    data["id"],
+                    derived["is_iranian"], derived["country_inferred"],
+                    plot, genres_json, countries_json, data["id"],
                 ))
         if updates:
             # updated_at عمداً دست نمی‌خورد تا ترتیب «جدیدترین» در برنامه به هم نریزد.
             self.store.conn.executemany(
                 "UPDATE titles SET media_type = ?, is_animation = ?, animation_kind = ?, "
-                "animation_type = ?, is_anime = ?, anime_type = ?, is_iranian = ?, plot_fa = ?, "
-                "genres = ?, countries = ? WHERE id = ?", updates)
+                "animation_type = ?, is_anime = ?, anime_type = ?, is_iranian = ?, "
+                "country_inferred = ?, plot_fa = ?, genres = ?, countries = ? WHERE id = ?",
+                updates)
             self.store.conn.commit()
         self.logger.info("metadata repair: %s titles updated of %s", len(updates), len(rows))
         return {"updated": len(updates), "total": len(rows)}

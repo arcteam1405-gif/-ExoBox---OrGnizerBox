@@ -148,6 +148,8 @@ fn row(item: &MediaItem) -> LibraryRow {
         backdrop_url: String::new(),
         trailer_path: String::new(),
         series_id: item.series_id.clone().unwrap_or_default(),
+        genres: item.genres.clone(),
+        countries: item.countries.clone(),
     }
 }
 fn names_match(item: &MediaItem, names: &[&str]) -> bool {
@@ -875,6 +877,7 @@ mod tests {
                     tmdb_id: Some(i + 1),
                     imdb_id: None,
                     norm_keys: vec![format!("dark {i}")],
+                    countries: Vec::new(),
                     poster_path: None,
                     banner_path: None,
                     trailer_path: None,
