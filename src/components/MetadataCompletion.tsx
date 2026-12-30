@@ -20,9 +20,12 @@ const labels: Record<string,string> = {
   title:'عنوان', originalTitle:'عنوان اصلی', year:'سال', genres:'ژانر', countries:'کشور', director:'کارگردان',
   overview:'خلاصه', rating:'امتیاز IMDb', runtime:'مدت', cast:'بازیگران', posterPath:'پوستر محلی',
   backdropUrl:'بنر محلی', trailerPath:'تریلر محلی', trailerUrl:'تریلر آنلاین', tmdbId:'شناسه TMDb',
-  seasonsCount:'تعداد فصل', episodesCount:'تعداد قسمت'
+  seasonsCount:'تعداد فصل', episodesCount:'تعداد قسمت', mediaType:'نوع اثر', animationFormat:'ساختار انیمیشن'
 };
 const display = (x: unknown) => x == null || x === '' ? 'خالی' : typeof x === 'string' ? x : JSON.stringify(x);
+const isDeterministicFix = (p: Proposal) => p.changes.length > 0 && p.changes.every(
+  d => d.source === 'classification' || d.source === 'normalization'
+);
 function complete(ids:string[], prepare = false, proofs?: Record<string,string>) {
   return invokeCommand<Report>('complete_metadata', { ids, prepare, proofs: proofs ?? null });
 }
@@ -32,6 +35,8 @@ export function projectMetadata(item:MediaItem, changes:Delta[]): MediaItem {
   for (const {field, after} of changes) {
     if (field==='posterPath' || field==='trailerPath') {
       next.mediaFiles = {...next.mediaFiles, [field]:after};
+    } else if (field==='animationFormat') {
+      next.animationFormat = (after ?? undefined) as MediaItem['animationFormat'];
     } else if (Object.hasOwn(labels,field)) Object.assign(next, {[field]:after});
   }
   return next;
@@ -105,7 +110,7 @@ export function useCompletion(
         if (!automatic) setRows(proposals);
       }
       if(cancel.current){setStatus('لغو شد'); setRetry(ids); return;}
-      const safe=proposals.filter(p=>p.changes.length && (!p.review || (automatic && p.review.includes('ناموفق'))));
+      const safe=proposals.filter(p=>p.changes.length && (!p.review || isDeterministicFix(p) || (automatic && p.review.includes('ناموفق'))));
       const review=proposals.filter(p=>p.review);
       const appliedIds=new Set<string>();
       let cancelledDuringApply=false;
@@ -188,7 +193,7 @@ export function useCompletion(
       }
     });
     const ids=subset.map(x=>x.id);
-    const safe=rows.filter(p=>p.changes.length && !p.review);
+    const safe=rows.filter(p=>p.changes.length && (!p.review || isDeterministicFix(p)));
     const scopeLabels: Array<[string,string]> = [
       ['all','کل کتابخانه'],
       ['filtered','نمای فعلی'],
@@ -207,7 +212,7 @@ export function useCompletion(
           <div className="min-w-0">
             <h3 className="text-[13px] font-semibold text-white">تکمیل و اصلاح خودکار اطلاعات</h3>
             <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              بنر، تریلر، پوستر و متادیتای جاافتاده از کاتالوگ محلی و TMDb پر می‌شود.
+              بنر، تریلر، پوستر و متادیتای جاافتاده از کاتالوگ محلی و TMDb پر می‌شود؛ نوع اثر (فیلم/سریال/انیمیشن) و نام کشورها هم بررسی و اصلاح می‌شود.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -243,7 +248,7 @@ export function useCompletion(
               </div>
               <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}><bdi>{p.source}</bdi></div>
               {p.changes.map(d=><div key={d.field} className="mt-1 break-words text-[11.5px]">{labels[d.field]} ({d.source==='catalog'?'کاتالوگ محلی':d.source}) · <bdi>{display(d.before)}</bdi> ← <bdi>{display(d.after)}</bdi></div>)}
-              {!p.review && <button disabled={active} className="exo-btn mt-1.5" onClick={()=>void run([p.id],'apply',[p])}>اعمال برای این عنوان</button>}
+              {(!p.review || isDeterministicFix(p)) && <button disabled={active} className="exo-btn mt-1.5" onClick={()=>void run([p.id],'apply',[p])}>اعمال برای این عنوان</button>}
             </article>)}
           </div>
           {rows.length>30&&<div className="flex items-center gap-2">

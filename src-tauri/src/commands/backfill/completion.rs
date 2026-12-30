@@ -84,6 +84,51 @@ fn snapshot(item: &MediaItem) -> Value {
     v["trailerPath"] = v["mediaFiles"]["trailerPath"].clone();
     v
 }
+fn effective_list(p: &Proposal, item: &MediaItem, field: &str, current: &[String]) -> Vec<String> {
+    p.changes
+        .iter()
+        .rev()
+        .find(|d| d.field == field)
+        .and_then(|d| serde_json::from_value::<Vec<String>>(d.after.clone()).ok())
+        .unwrap_or_else(|| current.to_vec())
+}
+fn repair_classification(p: &mut Proposal, item: &MediaItem) {
+    let genres = effective_list(p, item, "genres", &item.genres);
+    if let Some((media_type, format)) = media::classify_animation(
+        item.media_type.as_str(),
+        item.animation_format.map(|value| value.as_str()),
+        &genres,
+    ) {
+        let current_type = item.media_type.as_str();
+        if current_type != "animation" {
+            p.changes.push(Delta {
+                field: "mediaType".into(),
+                before: json!(current_type),
+                after: json!("animation"),
+                source: "classification".into(),
+            });
+        }
+        let current_format = item.animation_format.map(|value| value.as_str());
+        if current_format != Some(format.as_str()) {
+            p.changes.push(Delta {
+                field: "animationFormat".into(),
+                before: json!(current_format),
+                after: json!(format),
+                source: "classification".into(),
+            });
+        }
+    }
+    let countries = effective_list(p, item, "countries", &item.countries);
+    let normalized = media::normalize_country_list(&countries);
+    if normalized != countries {
+        p.changes.push(Delta {
+            field: "countries".into(),
+            before: json!(countries),
+            after: json!(normalized),
+            source: "normalization".into(),
+        });
+    }
+}
 fn has(p: &Proposal, v: &Value, k: &str) -> bool {
     !missing(&v[k]) || p.changes.iter().any(|d| d.field == k)
 }
@@ -445,11 +490,23 @@ async fn apply(pool: &SqlitePool, items: &[MediaItem], plans: &[Proposal]) -> Re
                 "episodesCount" => "episodes_count",
                 "genres" => "genres_json",
                 "countries" => "countries_json",
+                "mediaType" => "media_type",
+                "animationFormat" => "animation_format",
                 "title" | "runtime" | "director" | "rating" | "overview" | "year" => {
                     d.field.as_str()
                 }
                 _ => return Err("فیلد غیرمجاز".into()),
             };
+            if d.field == "animationFormat" {
+                let value = d.after.as_str().map(str::to_owned);
+                sqlx::query(&format!("UPDATE media_items SET {column}=? WHERE id=?"))
+                    .bind(value)
+                    .bind(&p.id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_error)?;
+                continue;
+            }
             let value = d
                 .after
                 .as_str()
@@ -666,6 +723,7 @@ async fn execute(
                 }
             }
         }
+        repair_classification(&mut p, item);
         let stamps: Vec<_> = p
             .changes
             .iter()
@@ -980,6 +1038,47 @@ mod tests {
         assert!(!trailer_ok(&file, &root).await);
         std::fs::write(&file, b"not a movie").unwrap();
         assert!(!trailer_ok(&file, &root).await);
+    }
+
+    #[test]
+    fn repair_classification_fixes_animation_and_country_names() {
+        let mut media = item();
+        media.media_type = crate::models::MediaType::Series;
+        media.genres = vec!["انیمیشن".into()];
+        media.countries = vec!["بریتانیا".into(), "South Africa".into()];
+        let mut p = Proposal {
+            id: media.id.clone(),
+            title: media.title.clone(),
+            source: String::new(),
+            proof: String::new(),
+            changes: vec![],
+            review: None,
+        };
+        repair_classification(&mut p, &media);
+        let fields: Vec<&str> = p.changes.iter().map(|d| d.field.as_str()).collect();
+        assert!(fields.contains(&"mediaType"));
+        assert!(fields.contains(&"animationFormat"));
+        assert!(fields.contains(&"countries"));
+        let media_type = p.changes.iter().find(|d| d.field == "mediaType").unwrap();
+        assert_eq!(media_type.after, json!("animation"));
+        let format = p.changes.iter().find(|d| d.field == "animationFormat").unwrap();
+        assert_eq!(format.after, json!("series"));
+        let countries = p.changes.iter().find(|d| d.field == "countries").unwrap();
+        assert_eq!(countries.after, json!(["انگلستان", "آفریقای جنوبی"]));
+
+        let mut plain = item();
+        plain.genres = vec!["درام".into()];
+        plain.countries = vec!["آمریکا".into()];
+        let mut p = Proposal {
+            id: plain.id.clone(),
+            title: plain.title.clone(),
+            source: String::new(),
+            proof: String::new(),
+            changes: vec![],
+            review: None,
+        };
+        repair_classification(&mut p, &plain);
+        assert!(p.changes.is_empty(), "plain rows must stay untouched");
     }
 }
 
