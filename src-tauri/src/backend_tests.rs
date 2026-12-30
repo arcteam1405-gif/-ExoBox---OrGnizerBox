@@ -1,5 +1,6 @@
 //! تست‌های یکپارچه بک‌اند (بدون نیاز به پنجره Tauri).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use sqlx::{Row, SqlitePool};
@@ -1885,3 +1886,64 @@ async fn intelligence_reimport_preserves_original_id_and_distinct_providers() {
     pool.close().await;
 }
 
+
+#[tokio::test]
+async fn persist_library_applies_shared_animation_and_country_rules() {
+    let dir = TempDir::new("classify");
+    let pool = pool_for(&dir).await;
+
+    let mut movie = sample_item("anim-movie", "Toy Story 3");
+    movie.genres = vec!["انیمیشن".to_string()];
+    let mut series = sample_item("anim-series", "Naruto");
+    series.media_type = MediaType::Series;
+    series.genres = vec!["Anime".to_string()];
+    let mut broken = sample_item("anim-broken", "Cars");
+    broken.animation_format = Some(AnimationFormat::Movie);
+    let mut plain = sample_item("plain", "Drama");
+    plain.genres = vec!["درام".to_string()];
+    plain.countries = vec!["بریتانیا".to_string(), "South Africa".to_string()];
+
+    media::persist_library(&pool, &[movie, series, broken, plain])
+        .await
+        .unwrap();
+    let rows: HashMap<String, MediaItem> = media::fetch_library(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|item| (item.id.clone(), item))
+        .collect();
+    assert_eq!(rows["anim-movie"].media_type, MediaType::Animation);
+    assert_eq!(rows["anim-movie"].animation_format, Some(AnimationFormat::Movie));
+    assert_eq!(rows["anim-series"].media_type, MediaType::Animation);
+    assert_eq!(rows["anim-series"].animation_format, Some(AnimationFormat::Series));
+    assert_eq!(rows["anim-broken"].media_type, MediaType::Animation);
+    assert_eq!(rows["anim-broken"].animation_format, Some(AnimationFormat::Movie));
+    assert_eq!(rows["plain"].media_type, MediaType::Movie);
+    assert_eq!(rows["plain"].animation_format, None);
+    assert_eq!(rows["plain"].countries, vec!["انگلستان", "آفریقای جنوبی"]);
+    pool.close().await;
+}
+
+#[test]
+fn iran_inference_requires_production_evidence() {
+    assert!(!crate::commands::media::has_iran_country_evidence(
+        "Foreign Film",
+        Some("Foreign Film"),
+        "یک مأمور آمریکایی به ایران سفر می‌کند."
+    ));
+    assert!(crate::commands::media::has_iran_country_evidence(
+        "Sample",
+        Some("Sample"),
+        "سریال جدید ایرانی محصول نمایش خانگی"
+    ));
+    assert!(crate::commands::media::has_iran_country_evidence(
+        "ایرانی یک تصادف ساده",
+        None,
+        ""
+    ));
+    assert!(!crate::commands::media::has_iran_country_evidence(
+        "Foreign Film",
+        Some("Foreign Film"),
+        "داستان در کشور ایران رخ می‌دهد"
+    ));
+}

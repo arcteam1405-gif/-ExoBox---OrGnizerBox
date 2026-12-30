@@ -276,7 +276,6 @@ export const SEARCH_SECTIONS: Array<{ id: OrganizerSection; label: string }> = [
   { id: 'dashboard', label: 'داشبورد' },
   { id: 'scan', label: 'اسکن منابع' },
   { id: 'review', label: 'شناسایی و تطبیق' },
-  { id: 'versions', label: 'مدیریت نسخه‌ها' },
   { id: 'preview', label: 'پیش‌نمایش' },
   { id: 'report', label: 'اجرا و گزارش' },
 ];

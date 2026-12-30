@@ -167,7 +167,9 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
   const refresh = useCallback(async () => {
     setErrorLoading(true);
     try {
-      const [nextStatus, nextCatalog, nextStorage, nextErrors] = await Promise.all([
+      // هر فراخوانی جداگانه مدیریت می‌شود؛ خطای یک بخش (مثلاً فهرست خطاها یا
+      // گزارش ذخیره‌سازی) نباید کل وضعیت کاتالوگ و مسیر ذخیره‌سازی را خالی کند.
+      const [statusResult, catalogResult, storageResult, errorsResult] = await Promise.allSettled([
         getF2mStatus(),
         getCatalogStatus(),
         getCatalogStorageReport(),
@@ -178,11 +180,11 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
           limit: 200,
         }),
       ]);
-      setStatus(nextStatus);
-      setCatalog(nextCatalog);
-      setStorage(nextStorage);
-      setErrorsState(nextErrors);
-      return nextStatus;
+      if (statusResult.status === 'fulfilled') setStatus(statusResult.value);
+      if (catalogResult.status === 'fulfilled') setCatalog(catalogResult.value);
+      if (storageResult.status === 'fulfilled') setStorage(storageResult.value);
+      if (errorsResult.status === 'fulfilled') setErrorsState(errorsResult.value);
+      return statusResult.status === 'fulfilled' ? statusResult.value : null;
     } finally {
       setErrorLoading(false);
     }

@@ -16,6 +16,7 @@ pub mod html_parser;
 pub mod inbox;
 pub mod local_assets;
 pub mod media;
+pub mod media_server;
 pub mod mover;
 pub mod organizer;
 pub mod playback;

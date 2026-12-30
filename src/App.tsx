@@ -63,6 +63,7 @@ import type {
 import type { SiteProfile } from './types/siteProfile';
 import { buildActorsFromLibrary, loadActors, normalizeActorKey, saveActors } from './utils/actors';
 import { isItemIncomplete } from './utils/completeness';
+import { backdropInfo, posterInfo } from './utils/mediaState';
 import {
   enqueueTransferJob,
   listInboxFolders,
@@ -83,6 +84,7 @@ import {
 } from './utils/driveOrganizer';
 import { collectFilesFromDataTransfer } from './utils/htmlParser';
 import { loadSiteProfiles, saveSiteProfiles } from './utils/siteProfiles';
+import { groupSeriesRows } from './utils/seriesGrouping';
 import { getTmdbStatus, listF2mItems, loadActiveLibrary, loadLibraryArchive } from './lib/desktop/api';
 import { resolveItemSourcePath } from './lib/desktop/media';
 import {
@@ -451,14 +453,15 @@ export default function App() {
   }, []);
 
   const counts = useMemo(() => {
-    const incompleteCount = library.filter((i) => isItemIncomplete(i)).length;
+    const cards = groupSeriesRows(library).map((group) => group.card);
+    const incompleteCount = cards.filter((i) => isItemIncomplete(i)).length;
     return {
-      all: library.length,
-      movie: library.filter((i) => i.mediaType === 'movie').length,
-      series: library.filter((i) => i.mediaType === 'series').length,
-      animation: library.filter((i) => i.mediaType === 'animation').length,
+      all: cards.length,
+      movie: cards.filter((i) => i.mediaType === 'movie').length,
+      series: cards.filter((i) => i.mediaType === 'series').length,
+      animation: cards.filter((i) => i.mediaType === 'animation').length,
       incomplete: incompleteCount,
-      complete: library.length - incompleteCount,
+      complete: cards.length - incompleteCount,
     };
   }, [library]);
 
@@ -558,6 +561,8 @@ export default function App() {
       if (libraryFilters.driveId && item.driveId !== libraryFilters.driveId) return false;
       if (libraryFilters.archiveStatus === 'complete' && isItemIncomplete(item)) return false;
       if (libraryFilters.archiveStatus === 'incomplete' && !isItemIncomplete(item)) return false;
+      if (libraryFilters.assetGap === 'no_poster' && posterInfo(item).usable) return false;
+      if (libraryFilters.assetGap === 'no_banner' && backdropInfo(item).usable) return false;
 
       if (!activeGenre && !actorFilterKey) {
         if (activeFilter === 'movie' && item.mediaType !== 'movie') return false;
@@ -627,6 +632,16 @@ export default function App() {
     libraryFilters,
   ]);
 
+  const gridGroups = useMemo(() => groupSeriesRows(filteredItems), [filteredItems]);
+  const gridItems = useMemo(() => gridGroups.map((group) => group.card), [gridGroups]);
+  const episodeMembers = useMemo(() => {
+    const map = new Map<string, MediaItem[]>();
+    for (const group of gridGroups) {
+      for (const episode of group.episodes) map.set(episode.id, group.episodes);
+    }
+    return map;
+  }, [gridGroups]);
+
   const selectedItem = useMemo(
     () => library.find((item) => item.id === selectedId) ?? null,
     [library, selectedId]
@@ -690,7 +705,6 @@ export default function App() {
         'dashboard',
         'scan',
         'review',
-        'versions',
         'preview',
         'report',
       ];
@@ -928,22 +942,27 @@ export default function App() {
   };
 
   const handleMoveItem = (id: string, direction: 'up' | 'down') => {
-    const visibleIds = filteredItems.map((i) => i.id);
+    const visibleIds = gridItems.map((i) => i.id);
     const idx = visibleIds.indexOf(id);
     if (idx === -1) return;
     const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
     if (swapIdx < 0 || swapIdx >= visibleIds.length) return;
 
     const targetId = visibleIds[swapIdx];
+    const membersOf = (cardId: string) =>
+      new Set(gridGroups.find((group) => group.card.id === cardId)?.episodes.map((e) => e.id) ?? [cardId]);
+    const idsA = membersOf(id);
+    const idsB = membersOf(targetId);
     setLibrary((prev) => {
-      const itemA = prev.find((i) => i.id === id);
-      const itemB = prev.find((i) => i.id === targetId);
+      const firstOf = (ids: Set<string>) => prev.find((i) => ids.has(i.id));
+      const itemA = firstOf(idsA);
+      const itemB = firstOf(idsB);
       if (!itemA || !itemB) return prev;
       const orderA = itemA.customOrder;
       const orderB = itemB.customOrder;
       return prev.map((i) => {
-        if (i.id === id) return { ...i, customOrder: orderB };
-        if (i.id === targetId) return { ...i, customOrder: orderA };
+        if (idsA.has(i.id)) return { ...i, customOrder: orderB };
+        if (idsB.has(i.id)) return { ...i, customOrder: orderA };
         return i;
       });
     });
@@ -1097,6 +1116,7 @@ export default function App() {
   const hasActiveLibraryFilters =
     Boolean(libraryFilters.country || libraryFilters.genre || libraryFilters.yearFrom || libraryFilters.yearTo || libraryFilters.minRating || libraryFilters.driveId) ||
     libraryFilters.archiveStatus !== 'all' ||
+    libraryFilters.assetGap !== 'all' ||
     Boolean(selectedGenre || selectedActorFilter);
 
   return (
@@ -1379,7 +1399,7 @@ export default function App() {
               genres={genres}
               countries={availableCountries}
               drives={drives}
-              resultCount={filteredItems.length}
+              resultCount={gridItems.length}
               totalCount={library.length}
               hasActiveFilters={hasActiveLibraryFilters}
               onSectionChange={(section) => handleNavigate({ type: 'library', section })}
@@ -1410,7 +1430,7 @@ export default function App() {
             />
 
             <MediaGrid
-              items={filteredItems}
+              items={gridItems}
               selectedId={selectedItem?.id ?? null}
               viewMode={viewMode}
               sortField={sortField}
@@ -1459,6 +1479,8 @@ export default function App() {
           }}
           versions={selectedVersions}
           onSelectVersion={(version) => setSelectedId(version.id)}
+          episodes={episodeMembers.get(selectedItem.id)}
+          onSelectEpisode={(episode) => setSelectedId(episode.id)}
           onClose={() => setDetailsOpen(false)}
         />
       ) : null}

@@ -58,6 +58,170 @@ pub fn normalize_title(value: &str) -> String {
     out.trim().to_string()
 }
 
+const ANIMATION_GENRE_TERMS: [&str; 4] = ["انیمیشن", "انیمه", "animation", "anime"];
+
+/// True when any genre marks the title as animation/anime (case-insensitive).
+pub fn is_animation_genre(genres: &[String]) -> bool {
+    genres.iter().any(|genre| {
+        let value = genre.trim().to_lowercase();
+        ANIMATION_GENRE_TERMS
+            .iter()
+            .any(|term| value.contains(term))
+    })
+}
+
+/// Single shared animation classifier used by persistence and backfill.
+/// Returns canonical `(media_type, animation_format)` strings when the row is
+/// animation; explicit formats always win over inferred ones.
+pub fn classify_animation(
+    media_type: &str,
+    animation_format: Option<&str>,
+    genres: &[String],
+) -> Option<(String, String)> {
+    let format = animation_format
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let is_animation = is_animation_genre(genres) || format.is_some();
+    if !is_animation {
+        return None;
+    }
+    let resolved_format = match format {
+        Some("series") => "series",
+        Some("movie") => "movie",
+        _ if media_type == "series" => "series",
+        _ => "movie",
+    };
+    Some(("animation".to_string(), resolved_format.to_string()))
+}
+
+pub fn normalize_media_kind(
+    media_type: MediaType,
+    animation_format: Option<AnimationFormat>,
+    genres: &[String],
+) -> (MediaType, Option<AnimationFormat>) {
+    match classify_animation(
+        media_type.as_str(),
+        animation_format.map(|format| format.as_str()),
+        genres,
+    ) {
+        Some((_, format)) => (
+            MediaType::Animation,
+            AnimationFormat::from_db(&format),
+        ),
+        None => (media_type, animation_format),
+    }
+}
+
+const COUNTRY_ALIASES: [(&str, &str); 20] = [
+    ("بریتانیا", "انگلستان"),
+    ("UK", "انگلستان"),
+    ("uk", "انگلستان"),
+    ("United Kingdom", "انگلستان"),
+    ("Colombia", "کلمبیا"),
+    ("Malaysia", "مالزی"),
+    ("Kenya", "کنیا"),
+    ("Estonia", "استونی"),
+    ("Singapore", "سنگاپور"),
+    ("Indonesia", "اندونزی"),
+    ("South Africa", "آفریقای جنوبی"),
+    ("Croatia", "کرواسی"),
+    ("Morocco", "مراکش"),
+    ("هندوستان", "هند"),
+    ("هنگ‌کنگ", "هنگ کنگ"),
+    ("Czech Republic", "چک"),
+    ("Luxembourg", "لوکزامبورگ"),
+    ("United Arab Emirates", "امارات"),
+    ("Iceland", "ایسلند"),
+    ("United States", "آمریکا"),
+];
+
+/// Canonical country folder label shared between persistence and backfill.
+pub fn normalize_country_name(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    COUNTRY_ALIASES
+        .iter()
+        .find(|(alias, _)| alias.eq_ignore_ascii_case(trimmed))
+        .map(|(_, canonical)| (*canonical).to_string())
+        .unwrap_or_else(|| trimmed.to_string())
+}
+
+pub fn normalize_country_list(countries: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for country in countries {
+        let normalized = normalize_country_name(country);
+        if !normalized.is_empty() && !out.iter().any(|existing| existing == &normalized) {
+            out.push(normalized);
+        }
+    }
+    out
+}
+
+/// Explicit Iranian-production evidence in titles or synopsis. Persian text
+/// alone, or a plot mentioning Iran as a setting, is intentionally not enough.
+pub fn has_iran_country_evidence(
+    title: &str,
+    original_title: Option<&str>,
+    overview: &str,
+) -> bool {
+    const PRODUCTION_WORDS: [&str; 9] = [
+        "فیلم",
+        "سریال",
+        "اثر",
+        "انیمیشن",
+        "محصول",
+        "تولید",
+        "کارگردان",
+        "ساخته",
+        "سینمای",
+    ];
+    const DIRECT_PHRASES: [&str; 3] = ["محصول ایران", "تولید ایران", "ساخت ایران"];
+    for text in [title, original_title.unwrap_or(""), overview] {
+        if text.to_lowercase().contains("iranian") || text.trim_start().starts_with("ایرانی") {
+            return true;
+        }
+        if DIRECT_PHRASES.iter().any(|phrase| text.contains(phrase)) {
+            return true;
+        }
+        let mut search_start = 0;
+        while let Some(pos) = text[search_start..].find("ایرانی") {
+            let absolute = search_start + pos;
+            let start = text[..absolute]
+                .char_indices()
+                .rev()
+                .take(40)
+                .last()
+                .map(|(index, _)| index)
+                .unwrap_or(0);
+            let prefix = &text[start..absolute];
+            if PRODUCTION_WORDS.iter().any(|word| prefix.contains(word)) {
+                return true;
+            }
+            search_start = absolute + "ایرانی".len();
+        }
+    }
+    false
+}
+
+pub fn country_list_or_inferred(
+    countries: &[String],
+    title: &str,
+    original_title: Option<&str>,
+    overview: &str,
+) -> Vec<String> {
+    let normalized = normalize_country_list(countries);
+    if !normalized.is_empty() {
+        return normalized;
+    }
+    if has_iran_country_evidence(title, original_title, overview) {
+        vec!["ایران".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
 fn is_series_like(item: &MediaItem) -> bool {
     item.media_type == MediaType::Series
         || (item.media_type == MediaType::Animation
@@ -879,7 +1043,16 @@ async fn insert_item(
     stored: Option<&StoredPaths>,
 ) -> Result<(), String> {
     let genres_json = serde_json::to_string(&item.genres).unwrap_or_else(|_| "[]".to_string());
-    let countries_json = serde_json::to_string(&item.countries).unwrap_or_else(|_| "[]".to_string());
+    let normalized_countries = country_list_or_inferred(
+        &item.countries,
+        &item.title,
+        item.original_title.as_deref(),
+        &item.overview,
+    );
+    let countries_json =
+        serde_json::to_string(&normalized_countries).unwrap_or_else(|_| "[]".to_string());
+    let (effective_media_type, effective_animation_format) =
+        normalize_media_kind(item.media_type, item.animation_format, &item.genres);
     let media_files = item.media_files.clone().unwrap_or_default();
     // مسیر مبدأ می‌تواند در `source_path` یا در متادیتای فایل (`sourcePathHint`) باشد.
     let effective_source_path = item
@@ -1069,8 +1242,8 @@ async fn insert_item(
             notes = COALESCE(excluded.notes, media_items.notes)",
     )
     .bind(&item.id)
-    .bind(item.media_type.as_str())
-    .bind(item.animation_format.map(|format| format.as_str()))
+    .bind(effective_media_type.as_str())
+    .bind(effective_animation_format.map(|format| format.as_str()))
     .bind(&item.title)
     .bind(item.original_title.as_deref())
     .bind(item.year)
@@ -1600,6 +1773,8 @@ pub(crate) async fn allow_library_artwork(
     let settings = super::settings::load_settings(&state.app_dir);
     let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
     let mut roots: Vec<PathBuf> = catalog_dir.into_iter().collect();
+    // تریلرهای دانلودشده‌ی خود برنامه در app_dir/preview/store معتبرند.
+    roots.push(state.app_dir.join("preview"));
     let drive_roots: Vec<String> = sqlx::query_scalar("SELECT root_path FROM storage_drives")
         .fetch_all(&state.pool)
         .await

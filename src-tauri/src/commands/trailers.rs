@@ -72,6 +72,7 @@ pub fn is_youtube_url(url: &str) -> bool {
         || lower.contains("youtube.com/shorts")
         || lower.contains("youtu.be/")
         || lower.contains("youtube-nocookie.com")
+        || lower.contains("aparat.com")
 }
 
 pub fn is_direct_video_url(url: &str) -> bool {
@@ -506,6 +507,82 @@ pub async fn download_trailer_for_media(
     }
 
     Ok(result)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalTrailer {
+    pub path: String,
+    pub url: String,
+}
+
+fn store_folder_name(media_id: &str) -> String {
+    let cleaned: String = media_id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+        .collect();
+    if cleaned.is_empty() {
+        "media".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// دانلود خودکار تریلر یوتیوب/آپارات به داده‌ی برنامه (`preview/store/<media_id>`)
+/// وقتی تریلر محلی وجود ندارد. اگر yt-dlp نصب نباشد یا لینک پشتیبانی نشود،
+/// بدون خطا `None` برمی‌گرداند تا پخش از مسیر قبلی ادامه پیدا کند.
+#[tauri::command]
+pub async fn ensure_local_trailer(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    media_id: String,
+) -> Result<Option<LocalTrailer>, String> {
+    let item = crate::commands::media::load_item(&state.pool, &media_id).await?;
+    // فقط تریلر معتبر (طبق همان اعتبارسنجی پخش) قابل استفاده مجدد است؛ ارجاع
+    // اشتباهی به فایل قسمت/اصلی هرگز به‌عنوان تریلر محلی به پخش داده نمی‌شود.
+    let settings = load_settings(&state.app_dir);
+    let catalog_dir = crate::commands::organizer::resolve_catalog_dir(&state.app_dir, &settings).ok();
+    let sources = crate::commands::playback::collect_sources(&item, catalog_dir.as_deref());
+    if let Some(existing) = sources.trailer_path.as_deref() {
+        let url = crate::commands::media_server::stream_url_for(Path::new(existing))
+            .await
+            .unwrap_or_else(|| existing.to_string());
+        return Ok(Some(LocalTrailer {
+            path: existing.to_string(),
+            url,
+        }));
+    }
+    let url = item.trailer_url.trim().to_string();
+    if url.is_empty() || !is_youtube_url(&url) {
+        return Ok(None);
+    }
+    if resolve_ytdlp(&state.app_dir).is_none() {
+        return Ok(None);
+    }
+    let folder = state
+        .app_dir
+        .join("preview")
+        .join("store")
+        .join(store_folder_name(&media_id));
+    std::fs::create_dir_all(&folder)
+        .map_err(|error| format!("TRAILER_STORE: ساخت پوشه تریلر ناموفق بود: {error}"))?;
+    let result = download_trailer_to_folder(app, &state, &folder, &url, Some(&media_id)).await?;
+    let Some(path) = result.trailer_path.clone() else {
+        return Ok(None);
+    };
+    sqlx::query("UPDATE media_items SET trailer_path = ? WHERE id = ?")
+        .bind(&path)
+        .bind(&media_id)
+        .execute(&state.pool)
+        .await
+        .map_err(crate::state::db_error)?;
+    let stream_url = crate::commands::media_server::stream_url_for(Path::new(&path))
+        .await
+        .unwrap_or_else(|| path.clone());
+    Ok(Some(LocalTrailer {
+        path,
+        url: stream_url,
+    }))
 }
 
 #[cfg(test)]

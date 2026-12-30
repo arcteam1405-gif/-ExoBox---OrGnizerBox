@@ -23,6 +23,11 @@ pub struct PlaybackSources {
     pub movie_path: Option<String>,
     pub movie_file_name: Option<String>,
     pub trailer_path: Option<String>,
+    /// آدرس loopback با پشتیبانی Range برای پخش سریع فایل محلی.
+    #[serde(default)]
+    pub movie_stream_url: Option<String>,
+    #[serde(default)]
+    pub trailer_stream_url: Option<String>,
     pub remote_trailer_url: Option<String>,
     /// ارجاع تریلر به فایل اصلی/قسمت مسدود شد (نیاز به بازبینی و اصلاح)
     #[serde(default)]
@@ -386,6 +391,8 @@ pub(crate) fn collect_sources_excluding(
         trailer_path: trailer
             .as_ref()
             .map(|path| path.to_string_lossy().to_string()),
+        movie_stream_url: None,
+        trailer_stream_url: None,
         remote_trailer_url,
         trailer_blocked,
         trailer_block_reason,
@@ -422,15 +429,31 @@ pub async fn resolve_playback_sources(
     let mut item = crate::commands::media::load_item(&state.pool, &media_id).await?;
     let settings = super::settings::load_settings(&state.app_dir);
     let catalog_dir = super::organizer::resolve_catalog_dir(&state.app_dir, &settings);
-    // Read-only view enrichment: fill missing artwork/trailer from catalog.
-    if let Ok(dir) = catalog_dir.as_deref() {
-        let _ = super::backfill::enrich_library_view(dir, std::slice::from_mut(&mut item)).await;
+    // A valid local trailer needs neither catalog lookups nor trailer
+    // candidates: return the fast local path without extra DB work.
+    let local_trailer_ready = item
+        .media_files
+        .as_ref()
+        .and_then(|files| files.trailer_path.as_deref())
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| Path::new(path).is_file())
+        .unwrap_or(false);
+    if !local_trailer_ready {
+        // Read-only view enrichment: fill missing artwork/trailer from catalog.
+        if let Ok(dir) = catalog_dir.as_deref() {
+            let _ = super::backfill::enrich_library_view(dir, std::slice::from_mut(&mut item)).await;
+        }
     }
     // پوستر/بنر/تریلر محلی همین اثر هم برای asset:// مجاز می‌شود (اعتبارسنجی مسیر).
     crate::commands::media::allow_library_artwork(&app, &state, std::slice::from_mut(&mut item)).await;
-    let catalog_trailers = match catalog_dir.as_deref() {
-        Ok(dir) => super::backfill::catalog_trailer_candidates(dir, &item).await,
-        Err(_) => Vec::new(),
+    let catalog_trailers = if local_trailer_ready {
+        Vec::new()
+    } else {
+        match catalog_dir.as_deref() {
+            Ok(dir) => super::backfill::catalog_trailer_candidates(dir, &item).await,
+            Err(_) => Vec::new(),
+        }
     };
     let item_for_sources = item.clone();
     let dir_for_sources = catalog_dir.as_deref().ok().map(|dir| dir.to_path_buf());
@@ -488,6 +511,16 @@ pub async fn resolve_playback_sources(
         scope
             .allow_file(path)
             .map_err(|error| format!("اجازه دسترسی به فایل پخش ناموفق بود: {error}"))?;
+    }
+
+    // سرو loopback با Range/206 تا پخش فایل محلی بدون تاخیر شروع و قابل پرش باشد.
+    if let Some(path) = sources.movie_path.as_deref() {
+        sources.movie_stream_url =
+            super::media_server::stream_url_for(Path::new(path)).await;
+    }
+    if let Some(path) = sources.trailer_path.as_deref() {
+        sources.trailer_stream_url =
+            super::media_server::stream_url_for(Path::new(path)).await;
     }
 
     Ok(sources)

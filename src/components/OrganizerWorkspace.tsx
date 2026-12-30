@@ -106,6 +106,8 @@ interface OrganizerWorkspaceProps {
 
 const LOCAL_STATE_KEY = 'exobox_organizer_state_v1';
 const CHUNK_SIZE = 40;
+/** In-flight scan progress survives switching tabs/workspaces. */
+const scanRuntime = { running: false, scanned: 0, done: 0, total: 0, cancel: false };
 
 const JOB_STATE_LABELS: Record<string, string> = {
   queued: 'منتظر',
@@ -191,12 +193,12 @@ export function OrganizerWorkspace({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [busyPath, setBusyPath] = useState<string | null>(null);
   const [selectedDriveId, setSelectedDriveId] = useState('');
-  const [deleteSource, setDeleteSource] = useState(false);
+  const [deleteSource, setDeleteSource] = useState(true);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [execResult, setExecResult] = useState<{ ok: number; failed: number } | null>(null);
   const [overview, setOverview] = useState<StorageOverview | null>(null);
-  const [destStatus, setDestStatus] = useState<Record<string, boolean>>({});
+  const [destStatus, setDestStatus] = useState<Record<string, PathStatus>>({});
   const [checkingDest, setCheckingDest] = useState(false);
   const [jobs, setJobs] = useState<TransferJobView[]>([]);
   const [dataStatus, setDataStatus] = useState<DataManagerStatus | null>(null);
@@ -212,6 +214,13 @@ export function OrganizerWorkspace({
   const libraryRef = useRef(library);
   libraryRef.current = library;
   const refreshedCatalogRef = useRef(false);
+
+  useEffect(() => {
+    if (!scanRuntime.running) return;
+    setScanning(true);
+    setScanProgress(scanRuntime.scanned);
+    setIdentifyProgress({ done: scanRuntime.done, total: scanRuntime.total });
+  }, []);
 
   // Load saved decisions / manual overrides / last scan from the backend file.
   useEffect(() => {
@@ -389,7 +398,10 @@ export function OrganizerWorkspace({
     let disposed = false;
     let stop: (() => void) | null = null;
     void listenOrganizerScanProgress((progress) => {
-      if (typeof progress.scanned === 'number') setScanProgress(progress.scanned);
+      if (typeof progress.scanned === 'number') {
+        scanRuntime.scanned = progress.scanned;
+        setScanProgress(progress.scanned);
+      }
     })
       .then((unlisten) => {
         if (disposed) unlisten();
@@ -547,6 +559,11 @@ export function OrganizerWorkspace({
     }
     setScanning(true);
     cancelRef.current = false;
+    scanRuntime.running = true;
+    scanRuntime.cancel = false;
+    scanRuntime.scanned = 0;
+    scanRuntime.done = 0;
+    scanRuntime.total = 0;
     setNotice(null);
     setExecResult(null);
     setScanInfo(null);
@@ -574,7 +591,7 @@ export function OrganizerWorkspace({
       }
       let catalogMessage = '';
       for (let offset = 0; offset < scan.files.length; offset += CHUNK_SIZE) {
-        if (cancelRef.current || scan.cancelled) break;
+        if (cancelRef.current || scanRuntime.cancel || scan.cancelled) break;
         const chunk = scan.files.slice(offset, offset + CHUNK_SIZE);
         const outcome = await identifyOrganizerBatch(
           chunk.map((file) => ({
@@ -593,23 +610,24 @@ export function OrganizerWorkspace({
             return { ...entry, result: found.result, error: found.error };
           })
         );
-        setIdentifyProgress({
-          done: Math.min(offset + CHUNK_SIZE, scan.files.length),
-          total: scan.files.length,
-        });
+        scanRuntime.done = Math.min(offset + CHUNK_SIZE, scan.files.length);
+        scanRuntime.total = scan.files.length;
+        setIdentifyProgress({ done: scanRuntime.done, total: scanRuntime.total });
       }
       if (catalogMessage) setNotice(catalogMessage);
-      if (cancelRef.current || scan.cancelled) {
+      if (cancelRef.current || scanRuntime.cancel || scan.cancelled) {
         setNotice('شناسایی متوقف شد؛ موارد انجام‌شده حفظ شدند. برای ادامه همان پوشه‌ها را دوباره اسکن کنید.');
       }
     } catch (error) {
       setNotice(toDisplayError(error, 'اسکن پوشه‌ها ناموفق بود.'));
     } finally {
+      scanRuntime.running = false;
       setScanning(false);
     }
   };
 
   const handleCancelScan = () => {
+    scanRuntime.cancel = true;
     cancelRef.current = true;
     void cancelOrganizerScan().catch(() => undefined);
   };
@@ -760,9 +778,43 @@ export function OrganizerWorkspace({
       .filter((row): row is NonNullable<typeof row> => row !== null);
   }, [identifiedEntries, drives, selectedDriveId]);
 
-  const pendingRows = previewRows.filter((row) => !row.entry.queuedJobId);
+  const rawPendingRows = previewRows.filter((row) => !row.entry.queuedJobId);
+  // A source that is gone but already present at the destination is an
+  // already-finished move, not an invalid file blocking the whole batch.
+  const destFile = (path: string) => {
+    const status = destStatus[path];
+    return status?.exists && status.isFile ? status : null;
+  };
+  // A source that is gone (or an identical-size duplicate already sitting at
+  // the destination) is an already-finished transfer, not an invalid file or
+  // a destination conflict that blocks the whole batch.
+  const subtitleFilesPresent = (
+    row: (typeof rawPendingRows)[number],
+    map: Record<string, PathStatus>
+  ) => {
+    const subtitles = row.entry.file.subtitles ?? [];
+    return subtitles.every((name) => {
+      const status = map[destinationFileFor(row.plan, name)];
+      return Boolean(status?.exists && status.isFile);
+    });
+  };
+  const alreadyAtDestination = (row: (typeof rawPendingRows)[number]) => {
+    const destination = destFile(row.destinationFile);
+    if (!destination) return false;
+    if (!subtitleFilesPresent(row, destStatus)) return false;
+    if (row.entry.fileState !== 'available') return true;
+    const sourceSize = row.entry.file.sizeBytes;
+    const destinationSize = destination.sizeBytes ?? null;
+    return sourceSize > 0 && destinationSize !== null && sourceSize === destinationSize;
+  };
+  const pendingRows = rawPendingRows.filter((row) => !alreadyAtDestination(row));
+  const doneAtDestinationCount = rawPendingRows.length - pendingRows.length;
   const invalidPendingRows = pendingRows.filter((row) => row.entry.fileState !== 'available');
   const totalPendingBytes = pendingRows.reduce((sum, row) => sum + row.entry.file.sizeBytes, 0);
+  const missingDestinationKey = rawPendingRows
+    .filter((row) => row.entry.fileState !== 'available')
+    .map((row) => row.destinationFile)
+    .join('|');
 
   const checkDestinations = async () => {
     if (previewRows.length === 0) return;
@@ -771,13 +823,19 @@ export function OrganizerWorkspace({
       const paths = Array.from(
         new Set(
           previewRows
-            .flatMap((row) => [row.plan.fullDisplayPath, row.destinationFile])
+            .flatMap((row) => [
+              row.plan.fullDisplayPath,
+              row.destinationFile,
+              ...(row.entry.file.subtitles ?? []).map((name) =>
+                destinationFileFor(row.plan, name)
+              ),
+            ])
             .filter(Boolean)
         )
       );
       const statuses = await inspectPaths(paths);
-      const next: Record<string, boolean> = {};
-      for (const status of statuses) next[status.path] = Boolean(status.exists);
+      const next: Record<string, PathStatus> = {};
+      for (const status of statuses) next[status.path] = status;
       setDestStatus(next);
     } catch (error) {
       setNotice(toDisplayError(error, 'بررسی مقصد ناموفق بود.'));
@@ -786,11 +844,18 @@ export function OrganizerWorkspace({
     }
   };
 
+  useEffect(() => {
+    if (!missingDestinationKey) return;
+    void checkDestinations();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missingDestinationKey]);
+
   const warningsFor = (row: {
     plan: RoutingPlan;
     entry: Entry;
     item: MediaItem;
     blockedReason: string | null;
+    destinationFile: string;
   }): string[] => {
     const warnings: string[] = [];
     if (row.blockedReason) {
@@ -813,11 +878,12 @@ export function OrganizerWorkspace({
         }
       }
     }
-    if (destStatus[row.plan.fullDisplayPath]) {
+    if (destStatus[row.plan.fullDisplayPath]?.exists) {
       warnings.push('پوشه مقصد از قبل وجود دارد؛ فایل‌ها با تأیید موتور انتقال در آن قرار می‌گیرند.');
     }
     const destinationFile = destinationFileFor(row.plan, row.entry.file.fileName);
-    if (destStatus[destinationFile]) {
+    const existingDestination = destFile(destinationFile);
+    if (existingDestination && !alreadyAtDestination(row)) {
       warnings.push('فایل مقصد از قبل وجود دارد؛ هیچ فایلی بازنویسی نمی‌شود و انتقال باید متوقف یا به مقصد دیگر هدایت شود.');
     }
     const normalizedFile = destinationFile.toLowerCase();
@@ -841,17 +907,56 @@ export function OrganizerWorkspace({
     let failed = 0;
     const addedItems: MediaItem[] = [];
     try {
+      // Re-check the real destination right before queueing: if the same file
+      // (same size) is already at the destination it is an already-finished
+      // transfer and must not block or error the whole batch.
+      const destinationMap: Record<string, PathStatus> = { ...destStatus };
+      const destinationPaths = Array.from(
+        new Set(
+          pendingRows.flatMap((row) => [
+            row.destinationFile,
+            ...(row.entry.file.subtitles ?? []).map((name) =>
+              destinationFileFor(row.plan, name)
+            ),
+          ])
+        )
+      );
+      for (let offset = 0; offset < destinationPaths.length; offset += 400) {
+        const chunk = destinationPaths.slice(offset, offset + 400);
+        const statuses = await inspectPaths(chunk);
+        for (const status of statuses) destinationMap[status.path] = status;
+      }
+      setDestStatus(destinationMap);
+      const stillPending = pendingRows.filter((row) => {
+        const destination = destinationMap[row.destinationFile];
+        if (!destination?.exists || !destination.isFile) return true;
+        if (!subtitleFilesPresent(row, destinationMap)) return true;
+        if (row.entry.fileState !== 'available') return false;
+        const destinationSize = destination.sizeBytes ?? null;
+        return !(
+          row.entry.file.sizeBytes > 0 &&
+          destinationSize !== null &&
+          destinationSize === row.entry.file.sizeBytes
+        );
+      });
+      if (stillPending.length === 0) {
+        setNotice(
+          `همه ${pendingRows.length.toLocaleString('fa-IR')} مورد در پوشه مقصد موجود است؛ انتقال جدیدی لازم نیست.`
+        );
+        setExecResult({ ok: 0, failed: 0 });
+        return;
+      }
       // Re-check real source files right before any queue write. If one file is
       // invalid, the whole group stops and no transfer is registered.
       let freshStatuses: PathStatus[] = [];
-      for (let offset = 0; offset < pendingRows.length; offset += 400) {
-        const chunk = pendingRows.slice(offset, offset + 400);
+      for (let offset = 0; offset < stillPending.length; offset += 400) {
+        const chunk = stillPending.slice(offset, offset + 400);
         freshStatuses = freshStatuses.concat(
           await inspectPaths(chunk.map((row) => row.entry.file.path))
         );
       }
       const gate = evaluateTransferGate(
-        pendingRows.map((row) => ({
+        stillPending.map((row) => ({
           path: row.entry.file.path,
           expectedSize: row.entry.file.sizeBytes,
         })),
@@ -878,7 +983,7 @@ export function OrganizerWorkspace({
         setExecResult({ ok: 0, failed: gate.issues.length });
         return;
       }
-      for (const row of pendingRows) {
+      for (const row of stillPending) {
         const drive = row.plan.drive;
         if (!drive) {
           setRawEntries((prev) =>
@@ -1065,13 +1170,6 @@ export function OrganizerWorkspace({
         hint: 'قسمت‌های سریال دارای فصل و شماره قسمت',
         icon: ListVideo,
         onClick: () => openReview('identified'),
-      },
-      {
-        label: 'نسخه‌های تکراری',
-        value: stats.duplicateCount,
-        hint: 'کیفیت و زبان یکسان برای یک قسمت؛ هیچ‌کدام حذف نمی‌شود',
-        icon: Copy,
-        onClick: () => onSectionChange('versions'),
       },
       {
         label: 'بدون تطبیق',
@@ -1856,19 +1954,55 @@ export function OrganizerWorkspace({
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-          <span>آماده اجرا: <span className="font-mono-num">{pendingRows.length.toLocaleString('fa-IR')}</span></span>
-          <span>حجم کل: <span className="font-mono-num">{humanBytes(totalPendingBytes)}</span></span>
-          <span>نوع عملیات: {deleteSource ? 'انتقال (حذف مبدأ فقط پس از تأیید موفق)' : 'کپی (مبدأ دست‌نخورده)'}</span>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={deleteSource}
-              onChange={(event) => setDeleteSource(event.target.checked)}
-            />
-            حذف فایل مبدأ فقط پس از تأیید موفق انتقال (حالت انتقال)
-          </label>
+        <div className="mt-4 grid gap-2 sm:grid-cols-3">
+          <div className="rounded-lg px-3 py-2" style={{ background: 'var(--elevated)', border: '1px solid var(--border)' }}>
+            <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>آماده اجرا</p>
+            <p className="font-mono-num mt-1 text-[18px] font-semibold leading-none">
+              {pendingRows.length.toLocaleString('fa-IR')}
+            </p>
+          </div>
+          <div className="rounded-lg px-3 py-2" style={{ background: 'var(--elevated)', border: '1px solid var(--border)' }}>
+            <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>حجم کل</p>
+            <p className="font-mono-num mt-1 text-[18px] font-semibold leading-none">
+              {humanBytes(totalPendingBytes)}
+            </p>
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded-lg px-3 py-2" style={{ background: 'var(--elevated)', border: '1px solid var(--border)' }}>
+            <div>
+              <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>نوع عملیات</p>
+              <p className="mt-1 text-[12.5px] font-medium">
+                {deleteSource ? 'انتقال' : 'کپی'}
+              </p>
+            </div>
+            <div role="group" aria-label="نوع عملیات انتقال" className="flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#191f2a] p-0.5">
+              <button
+                type="button"
+                aria-pressed={deleteSource}
+                onClick={() => setDeleteSource(true)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  deleteSource ? 'bg-[#263144] text-white shadow-sm' : 'text-white/55 hover:text-white/85'
+                }`}
+              >
+                انتقال
+              </button>
+              <button
+                type="button"
+                aria-pressed={!deleteSource}
+                onClick={() => setDeleteSource(false)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  !deleteSource ? 'bg-[#263144] text-white shadow-sm' : 'text-white/55 hover:text-white/85'
+                }`}
+              >
+                کپی
+              </button>
+            </div>
+          </div>
         </div>
+        <p className="mt-1.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+          {deleteSource
+            ? 'در همان هارد جابه‌جایی آنی (rename) انجام می‌شود؛ در هارد دیگر کپی، تأیید هش و سپس حذف مبدأ.'
+            : 'مبدأ دست‌نخورده می‌ماند؛ فایل‌ها فقط کپی می‌شوند.'}
+        </p>
         {overview ? (
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
             {overview.drives.map((drive) => (
@@ -1903,6 +2037,11 @@ export function OrganizerWorkspace({
               <p className="mt-1">پس از اتصال مجدد هارد یا اصلاح مسیر، «بررسی مجدد مسیرها» را بزنید.</p>
             )}
           </div>
+        ) : null}
+        {doneAtDestinationCount > 0 ? (
+          <p className="mt-2 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+            {doneAtDestinationCount.toLocaleString('fa-IR')} مورد در پوشه مقصد موجود است (قبلاً منتقل شده یا نسخه تکراری با همان حجم)؛ از صف انتقال کنار گذاشته شد.
+          </p>
         ) : null}
       </div>
 
@@ -2166,8 +2305,6 @@ export function OrganizerWorkspace({
       ? renderScan()
       : section === 'review'
       ? renderReview()
-      : section === 'versions'
-      ? renderVersions()
       : section === 'preview'
       ? renderPreview()
       : renderReport();
@@ -2210,6 +2347,21 @@ export function OrganizerWorkspace({
             })}
           </nav>
         </div>
+
+        {scanning ? (
+          <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-[#2997d5]/30 bg-[#2997d5]/10 px-3 py-2 text-[12px]" dir="rtl">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2997d5]" />
+            <span>
+              اسکن و شناسایی در جریان است: {scanProgress.toLocaleString('fa-IR')} فایل اسکن شد
+              {identifyProgress.total > 0
+                ? ` · شناسایی ${identifyProgress.done.toLocaleString('fa-IR')} از ${identifyProgress.total.toLocaleString('fa-IR')}`
+                : ''}
+            </span>
+            <button type="button" className="exo-btn" onClick={handleCancelScan}>
+              توقف اسکن
+            </button>
+          </div>
+        ) : null}
 
         {notice ? (
           <div className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-100">

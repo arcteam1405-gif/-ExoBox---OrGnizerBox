@@ -64,6 +64,7 @@ struct CatalogTitle {
     tmdb_id: Option<i64>,
     imdb_id: Option<String>,
     norm_keys: Vec<String>,
+    countries: Vec<String>,
     poster_path: Option<String>,
     banner_path: Option<String>,
     trailer_path: Option<String>,
@@ -83,6 +84,44 @@ struct LibraryRow {
     backdrop_url: String,
     trailer_path: String,
     series_id: String,
+    genres: Vec<String>,
+    countries: Vec<String>,
+    overview: String,
+}
+
+fn parse_string_list(raw: Option<String>) -> Vec<String> {
+    raw.and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
+        .map(|values| {
+            values
+                .into_iter()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_country_names(raw: Option<String>) -> Vec<String> {
+    let Some(raw) = raw else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    let names: Vec<String> = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| match entry {
+            serde_json::Value::String(name) => Some(name.clone()),
+            other => other
+                .get("fa")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| other.get("name").and_then(serde_json::Value::as_str))
+                .map(str::to_string),
+        })
+        .collect();
+    super::media::normalize_country_list(&names)
 }
 
 fn opt_text(row: &sqlx::sqlite::SqliteRow, column: &str) -> Option<String> {
@@ -126,7 +165,8 @@ async fn load_catalog(catalog_dir: &Path, with_assets: bool) -> Result<Vec<Catal
     let sql = format!(
         "SELECT CAST(id AS TEXT) AS id, CAST(type AS TEXT) AS type, {} AS is_animation, \
                 {} AS animation_type, {} AS title_fa, {} AS title_en, {} AS title_en_norm, \
-                {} AS year, {} AS imdb_id, {} AS tmdb_id, {} AS aka, {} AS runtime_min \
+                {} AS year, {} AS imdb_id, {} AS tmdb_id, {} AS aka, {} AS runtime_min, \
+                {} AS countries \
          FROM titles",
         col_or(&columns, "is_animation", "0"),
         col_or(&columns, "animation_type", "NULL"),
@@ -146,6 +186,7 @@ async fn load_catalog(catalog_dir: &Path, with_assets: bool) -> Result<Vec<Catal
         },
         col_or(&columns, "aka", "NULL"),
         col_or(&columns, "runtime_min", "NULL"),
+        col_or(&columns, "countries", "NULL"),
     );
     let rows = sqlx::query(&sql)
         .fetch_all(&catalog)
@@ -269,6 +310,7 @@ async fn load_catalog(catalog_dir: &Path, with_assets: bool) -> Result<Vec<Catal
             tmdb_id: tmdb_id.filter(|value| *value > 0),
             imdb_id: opt_text(row, "imdb_id").map(|value| value.to_lowercase()),
             norm_keys,
+            countries: parse_country_names(opt_text(row, "countries")),
             poster_path,
             banner_path,
             trailer_path,
@@ -296,6 +338,21 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
     } else {
         "'' AS series_id"
     };
+    let genres_expr = if columns.contains("genres_json") {
+        "COALESCE(CAST(genres_json AS TEXT), '[]') AS genres_json"
+    } else {
+        "'[]' AS genres_json"
+    };
+    let countries_expr = if columns.contains("countries_json") {
+        "COALESCE(CAST(countries_json AS TEXT), '[]') AS countries_json"
+    } else {
+        "'[]' AS countries_json"
+    };
+    let overview_expr = if columns.contains("overview") {
+        "COALESCE(CAST(overview AS TEXT), '') AS overview"
+    } else {
+        "'' AS overview"
+    };
     let sql = format!(
         "SELECT CAST(id AS TEXT) AS id, CAST(media_type AS TEXT) AS media_type, \
                 CAST(animation_format AS TEXT) AS animation_format, CAST(title AS TEXT) AS title, \
@@ -304,7 +361,7 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
                 COALESCE(CAST(poster_path AS TEXT), '') AS poster_path, \
                 COALESCE(CAST(backdrop_url AS TEXT), '') AS backdrop_url, \
                 COALESCE(CAST(trailer_path AS TEXT), '') AS trailer_path, \
-                {series_expr}, {imdb_expr} \
+                {series_expr}, {imdb_expr}, {genres_expr}, {countries_expr}, {overview_expr} \
          FROM media_items ORDER BY created_at ASC, id ASC"
     );
     let rows = sqlx::query(&sql).fetch_all(pool).await.map_err(db_error)?;
@@ -327,6 +384,9 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
             backdrop_url: opt_text(row, "backdrop_url").unwrap_or_default(),
             trailer_path: opt_text(row, "trailer_path").unwrap_or_default(),
             series_id: opt_text(row, "series_id").unwrap_or_default(),
+            genres: parse_string_list(opt_text(row, "genres_json")),
+            countries: parse_country_names(opt_text(row, "countries_json")),
+            overview: opt_text(row, "overview").unwrap_or_default(),
         })
         .collect())
 }
@@ -346,6 +406,9 @@ fn library_row_from_item(item: &MediaItem) -> LibraryRow {
         backdrop_url: item.backdrop_url.clone().unwrap_or_default(),
         trailer_path: meta.and_then(|m| m.trailer_path.clone()).unwrap_or_default(),
         series_id: item.series_id.clone().unwrap_or_default(),
+        genres: item.genres.clone(),
+        countries: super::media::normalize_country_list(&item.countries),
+        overview: item.overview.clone(),
     }
 }
 
@@ -368,26 +431,51 @@ pub async fn enrich_library_view(catalog_dir: &Path, items: &mut [MediaItem]) ->
         return Ok(());
     }
     let titles = load_catalog(catalog_dir, true).await?;
-    if titles.is_empty() {
-        return Ok(());
-    }
     let rows: Vec<LibraryRow> = items.iter().map(library_row_from_item).collect();
     let resolved = resolve_rows(&titles, &rows);
     for (item, row) in items.iter_mut().zip(rows.iter()) {
-        let Some(&(index, _)) = resolved.get(&row.id) else {
+        let catalog_title = resolved
+            .get(&row.id)
+            .map(|&(index, _)| &titles[index]);
+        let genres = if item.genres.is_empty() {
+            row.genres.clone()
+        } else {
+            item.genres.clone()
+        };
+        let format_signal = row
+            .animation_format
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let catalog_animation = catalog_title.is_some_and(|title| title.is_animation);
+        if catalog_animation || super::media::is_animation_genre(&genres) || format_signal.is_some() {
+            let row_series = series_like(&row.media_type, row.animation_format.as_deref());
+            let is_series = match format_signal {
+                Some("series") => true,
+                Some("movie") => false,
+                _ => row_series,
+            };
+            item.media_type = MediaType::Animation;
+            item.animation_format = Some(if is_series {
+                AnimationFormat::Series
+            } else {
+                AnimationFormat::Movie
+            });
+        }
+        let Some(title) = catalog_title else {
             continue;
         };
-        let title = &titles[index];
-        if title.is_animation {
-            let row_series = series_like(&row.media_type, row.animation_format.as_deref());
-            if row_series == title.animation_series {
-                item.media_type = MediaType::Animation;
-                item.animation_format = Some(if title.animation_series {
-                    AnimationFormat::Series
-                } else {
-                    AnimationFormat::Movie
-                });
-            }
+        if item.countries.is_empty() && !title.countries.is_empty() {
+            item.countries = title.countries.clone();
+        }
+        if item.countries.is_empty()
+            && super::media::has_iran_country_evidence(
+                &item.title,
+                item.original_title.as_deref(),
+                &item.overview,
+            )
+        {
+            item.countries = vec!["ایران".to_string()];
         }
         let meta = item.media_files.get_or_insert_with(Default::default);
         let poster_ok = meta
@@ -549,95 +637,146 @@ fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> Ba
 
     let resolved = resolve_rows(titles, rows);
     for row in rows {
-        let Some(&(index, matched_by)) = resolved.get(&row.id) else {
-            continue;
-        };
-        let title = &titles[index];
-        let explicit_id = matches!(matched_by, "series_id" | "tmdb_id" | "imdb_id");
+        let matched = resolved
+            .get(&row.id)
+            .map(|&(index, matched_by)| (&titles[index], matched_by));
+        let title = matched.map(|(title, _)| title);
+        let explicit_id = matches!(
+            matched.map(|(_, matched_by)| matched_by),
+            Some("series_id" | "tmdb_id" | "imdb_id")
+        );
         let mut fields: Vec<BackfillField> = Vec::new();
-        let poster_bad = row.poster_path.is_empty()
-            || !completion::valid_image(Path::new(&row.poster_path));
-        if poster_bad {
-            if let Some(poster) = title.poster_path.as_ref() {
-                fields.push(BackfillField {
-                    field: "poster_path",
-                    from: if row.poster_path.is_empty() { None } else { Some(row.poster_path.clone()) },
-                    to: poster.clone(),
-                });
+        if let Some(title) = title {
+            let poster_bad = row.poster_path.is_empty()
+                || !completion::valid_image(Path::new(&row.poster_path));
+            if poster_bad {
+                if let Some(poster) = title.poster_path.as_ref() {
+                    fields.push(BackfillField {
+                        field: "poster_path",
+                        from: if row.poster_path.is_empty() { None } else { Some(row.poster_path.clone()) },
+                        to: poster.clone(),
+                    });
+                }
+            }
+            let backdrop_is_local =
+                row.backdrop_url.len() > 1 && row.backdrop_url.as_bytes()[1] == b':';
+            let backdrop_bad = row.backdrop_url.is_empty()
+                || (backdrop_is_local && !completion::valid_image(Path::new(&row.backdrop_url)));
+            if backdrop_bad {
+                if let Some(banner) = title.banner_path.as_ref() {
+                    fields.push(BackfillField {
+                        field: "backdrop_url",
+                        from: if row.backdrop_url.is_empty() { None } else { Some(row.backdrop_url.clone()) },
+                        to: banner.clone(),
+                    });
+                }
+            }
+            let trailer_bad = row.trailer_path.is_empty()
+                || !Path::new(&row.trailer_path)
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() > 0);
+            if trailer_bad {
+                if let Some(trailer) = title.trailer_path.as_ref() {
+                    fields.push(BackfillField {
+                        field: "trailer_path",
+                        from: if row.trailer_path.is_empty() { None } else { Some(row.trailer_path.clone()) },
+                        to: trailer.clone(),
+                    });
+                }
             }
         }
-        let backdrop_is_local = row.backdrop_url.len() > 1 && row.backdrop_url.as_bytes()[1] == b':';
-        let backdrop_bad = row.backdrop_url.is_empty()
-            || (backdrop_is_local && !completion::valid_image(Path::new(&row.backdrop_url)));
-        if backdrop_bad {
-            if let Some(banner) = title.banner_path.as_ref() {
-                fields.push(BackfillField {
-                    field: "backdrop_url",
-                    from: if row.backdrop_url.is_empty() { None } else { Some(row.backdrop_url.clone()) },
-                    to: banner.clone(),
-                });
-            }
-        }
-        let trailer_bad = row.trailer_path.is_empty()
-            || !Path::new(&row.trailer_path).metadata().is_ok_and(|m| m.is_file() && m.len() > 0);
-        if trailer_bad {
-            if let Some(trailer) = title.trailer_path.as_ref() {
-                fields.push(BackfillField {
-                    field: "trailer_path",
-                    from: if row.trailer_path.is_empty() { None } else { Some(row.trailer_path.clone()) },
-                    to: trailer.clone(),
-                });
-            }
-        }
-        // Animation classification only uses a unique catalog match (id or
-        // title+year). It never changes the movie/series identity: cinematic
-        // animation stays a movie work, series animation keeps seasons.
-        if title.is_animation && row.media_type != "animation" {
-            let format = if title.animation_series {
-                "series"
-            } else {
-                "movie"
+        // Animation classification uses the shared rule (animation/anime
+        // genre, explicit animation_format, or a unique catalog match). It
+        // never changes the movie/series identity: cinematic animation stays
+        // a movie work, series animation keeps seasons.
+        let catalog_animation = title.is_some_and(|title| title.is_animation);
+        let catalog_series = title.is_some_and(|title| title.animation_series);
+        let genre_animation = super::media::is_animation_genre(&row.genres);
+        let format_signal = row
+            .animation_format
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if catalog_animation || genre_animation || format_signal.is_some() {
+            let row_series = series_like(&row.media_type, row.animation_format.as_deref());
+            let desired_format = match format_signal {
+                Some("series") => "series",
+                Some("movie") => "movie",
+                _ if catalog_animation => {
+                    if catalog_series {
+                        "series"
+                    } else {
+                        "movie"
+                    }
+                }
+                _ if row_series => "series",
+                _ => "movie",
             };
-            fields.push(BackfillField {
-                field: "media_type",
-                from: Some(row.media_type.clone()),
-                to: "animation".to_string(),
-            });
-            fields.push(BackfillField {
-                field: "animation_format",
-                from: row.animation_format.clone(),
-                to: format.to_string(),
-            });
-        } else if title.is_animation
-            && row.media_type == "animation"
-            && row.animation_format.is_none()
-        {
-            let format = if title.animation_series {
-                "series"
-            } else {
-                "movie"
-            };
-            fields.push(BackfillField {
-                field: "animation_format",
-                from: None,
-                to: format.to_string(),
-            });
+            if row.media_type != "animation" {
+                fields.push(BackfillField {
+                    field: "media_type",
+                    from: Some(row.media_type.clone()),
+                    to: "animation".to_string(),
+                });
+            }
+            if format_signal.is_none() {
+                fields.push(BackfillField {
+                    field: "animation_format",
+                    from: row.animation_format.clone(),
+                    to: desired_format.to_string(),
+                });
+            }
+        }
+        if row.countries.is_empty() {
+            let countries = title
+                .map(|title| title.countries.clone())
+                .filter(|list| !list.is_empty())
+                .unwrap_or_else(|| {
+                    if super::media::has_iran_country_evidence(
+                        &row.title,
+                        row.original_title.as_deref(),
+                        &row.overview,
+                    ) {
+                        vec!["ایران".to_string()]
+                    } else {
+                        Vec::new()
+                    }
+                });
+            if !countries.is_empty() {
+                fields.push(BackfillField {
+                    field: "countries",
+                    from: None,
+                    to: serde_json::to_string(&countries)
+                        .unwrap_or_else(|_| "[]".to_string()),
+                });
+            }
         }
         if fields.is_empty() {
             continue;
         }
-        if explicit_id {
-            plan.matched_by_id += 1;
+        if let Some((_, matched_by)) = matched {
+            if explicit_id {
+                plan.matched_by_id += 1;
+            } else {
+                plan.matched_by_title += 1;
+            }
+            plan.changes.push(BackfillChange {
+                media_id: row.id.clone(),
+                title: row.title.clone(),
+                catalog_id: title.map(|title| title.id.clone()).unwrap_or_default(),
+                matched_by: matched_by.to_string(),
+                fields,
+            });
         } else {
             plan.matched_by_title += 1;
+            plan.changes.push(BackfillChange {
+                media_id: row.id.clone(),
+                title: row.title.clone(),
+                catalog_id: String::new(),
+                matched_by: "library_rule".to_string(),
+                fields,
+            });
         }
-        plan.changes.push(BackfillChange {
-            media_id: row.id.clone(),
-            title: row.title.clone(),
-            catalog_id: title.id.clone(),
-            matched_by: matched_by.to_string(),
-            fields,
-        });
     }
     plan.changed_rows = plan.changes.len();
     plan
@@ -744,6 +883,17 @@ async fn apply_plan(pool: &SqlitePool, plan: &BackfillPlan) -> Result<(), String
             .await
             .map_err(db_error)?;
         }
+        if let Some(value) = field_to(change, "countries") {
+            sqlx::query(
+                "UPDATE media_items SET countries_json = ? WHERE id = ? \
+                 AND (countries_json IS NULL OR TRIM(countries_json) IN ('', '[]'))",
+            )
+            .bind(value)
+            .bind(&change.media_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        }
     }
     tx.commit().await.map_err(db_error)?;
     Ok(())
@@ -841,6 +991,8 @@ mod tests {
                 poster_path TEXT,
                 backdrop_url TEXT,
                 trailer_path TEXT,
+                genres_json TEXT,
+                countries_json TEXT,
                 created_at INTEGER NOT NULL DEFAULT 0
             );
              CREATE TABLE storage_drives (id TEXT PRIMARY KEY, root_path TEXT NOT NULL);",
@@ -1138,6 +1290,65 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(total, 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn genre_animation_and_broken_invariant_fix_without_catalog_match() {
+        let root = temp_root("genre-animation").await;
+        let pool = library_pool(&root).await;
+        let catalog = catalog_fixture(&root).await;
+        sqlx::raw_sql(
+            "INSERT INTO media_items (id, media_type, animation_format, title, original_title, year, genres_json, countries_json, created_at)
+             VALUES ('genre-movie', 'movie', NULL, 'Genre Movie', 'Genre Movie', 2010, '[\"انیمیشن\"]', '[]', 1),
+                    ('genre-series', 'series', NULL, 'Genre Series', 'Genre Series', 2011, '[\"Anime\"]', '[]', 2),
+                    ('broken-format', 'movie', 'movie', 'Broken Format', 'Broken Format', 2012, '[]', '[]', 3),
+                    ('plain-movie', 'movie', NULL, 'Plain Movie', 'Plain Movie', 2013, '[\"درام\"]', '[]', 4);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let plan = backfill_impl(&pool, &catalog, &root, true).await.unwrap();
+        let by_id: HashMap<&str, &BackfillChange> = plan
+            .changes
+            .iter()
+            .map(|change| (change.media_id.as_str(), change))
+            .collect();
+        assert!(by_id.contains_key("genre-movie"));
+        assert!(by_id.contains_key("genre-series"));
+        assert!(by_id.contains_key("broken-format"));
+        assert!(!by_id.contains_key("plain-movie"));
+        let movie_fields: Vec<(&str, &str)> = by_id["genre-movie"]
+            .fields
+            .iter()
+            .map(|field| (field.field, field.to.as_str()))
+            .collect();
+        assert!(movie_fields.contains(&("media_type", "animation")));
+        assert!(movie_fields.contains(&("animation_format", "movie")));
+        let series_fields: Vec<(&str, &str)> = by_id["genre-series"]
+            .fields
+            .iter()
+            .map(|field| (field.field, field.to.as_str()))
+            .collect();
+        assert!(series_fields.contains(&("animation_format", "series")));
+        let broken_fields: Vec<&str> = by_id["broken-format"]
+            .fields
+            .iter()
+            .map(|field| field.field)
+            .collect();
+        assert_eq!(broken_fields, vec!["media_type"]);
+
+        let applied = backfill_impl(&pool, &catalog, &root, false).await.unwrap();
+        assert_eq!(applied.changed_rows, 3);
+        let row = sqlx::query(
+            "SELECT media_type, animation_format FROM media_items WHERE id = 'genre-series'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(opt_text(&row, "media_type").as_deref(), Some("animation"));
+        assert_eq!(opt_text(&row, "animation_format").as_deref(), Some("series"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
