@@ -63,7 +63,7 @@ import type {
 import type { SiteProfile } from './types/siteProfile';
 import { buildActorsFromLibrary, loadActors, normalizeActorKey, saveActors } from './utils/actors';
 import { isItemIncomplete } from './utils/completeness';
-import { backdropInfo, posterInfo } from './utils/mediaState';
+import { backdropInfo, posterInfo, trailerInfo } from './utils/mediaState';
 import {
   enqueueTransferJob,
   listInboxFolders,
@@ -747,6 +747,18 @@ export default function App() {
     setTheaterMode('trailer');
     setTheaterOpenId(item.id);
     setDetailsOpen(false);
+  };
+
+  /** کلیک روی کارت: تریلر در دسترس را پخش می‌کند، وگرنه فیلم اصلی. */
+  const handleOpenCard = (item: MediaItem) => {
+    const hasTrailer =
+      trailerInfo(item).usable ||
+      Boolean(item.trailerUrl && item.trailerUrl.trim());
+    if (hasTrailer) {
+      handleQuickPlayTrailer(item);
+    } else {
+      handlePlayItem(item);
+    }
   };
 
   /** پخش کامل فیلم/سریال از منوی راست‌کلیک کارت. */
@@ -1471,6 +1483,7 @@ export default function App() {
               favoriteIds={favoriteIds}
               onToggleFavorite={handleToggleFavorite}
               onSelect={handleSelect}
+              onOpenItem={handleOpenCard}
               onMoveItem={handleMoveItem}
               onOpenHtmlImport={() => {
                 setDroppedFilesQueue(null);

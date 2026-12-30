@@ -24,8 +24,31 @@ const labels: Record<string,string> = {
   mediaType:'نوع اثر', animationFormat:'نوع انیمیشن'
 };
 const display = (x: unknown) => x == null || x === '' ? 'خالی' : typeof x === 'string' ? x : JSON.stringify(x);
-function complete(ids:string[], prepare = false, proofs?: Record<string,string>) {
-  return invokeCommand<Report>('complete_metadata', { ids, prepare, proofs: proofs ?? null });
+export interface FieldGroup { key: string; label: string; fields: string[] }
+export const FIELD_GROUPS: FieldGroup[] = [
+  { key: 'poster', label: 'پوستر', fields: ['posterPath'] },
+  { key: 'banner', label: 'بنر', fields: ['backdropUrl'] },
+  { key: 'trailer', label: 'تریلر', fields: ['trailerPath', 'trailerUrl'] },
+  { key: 'title', label: 'عنوان', fields: ['title', 'originalTitle'] },
+  { key: 'year', label: 'سال', fields: ['year'] },
+  { key: 'genres', label: 'ژانر', fields: ['genres'] },
+  { key: 'countries', label: 'کشور', fields: ['countries'] },
+  { key: 'director', label: 'کارگردان', fields: ['director'] },
+  { key: 'cast', label: 'بازیگران', fields: ['cast'] },
+  { key: 'overview', label: 'خلاصه', fields: ['overview'] },
+  { key: 'rating', label: 'امتیاز IMDb', fields: ['rating'] },
+  { key: 'runtime', label: 'مدت', fields: ['runtime'] },
+  { key: 'seasons', label: 'فصل و قسمت', fields: ['seasonsCount', 'episodesCount'] },
+  { key: 'classification', label: 'نوع اثر و انیمیشن', fields: ['mediaType', 'animationFormat'] },
+  { key: 'tmdb', label: 'شناسه TMDb', fields: ['tmdbId'] },
+];
+function complete(ids:string[], prepare = false, proofs?: Record<string,string>, fields?: string[]) {
+  return invokeCommand<Report>('complete_metadata', {
+    ids,
+    prepare,
+    proofs: proofs ?? null,
+    fields: fields && fields.length ? fields : null,
+  });
 }
 
 export function projectMetadata(item:MediaItem, changes:Delta[]): MediaItem {
@@ -54,6 +77,12 @@ export function useCompletion(
   const [rows,setRows] = useState<Proposal[]>([]);
   const [page,setPage] = useState(0);
   const [retry,setRetry] = useState<string[]>([]);
+  const [selectedFields, setSelectedFields] = useState<string[]>(() => FIELD_GROUPS.map((group) => group.key));
+  const [progress, setProgress] = useState<{ done: number; total: number; phase: string } | null>(null);
+  const fieldList = useCallback(() => {
+    const keys = new Set(selectedFields);
+    return FIELD_GROUPS.filter((group) => keys.has(group.key)).flatMap((group) => group.fields);
+  }, [selectedFields]);
   const [network,setNetwork] = useState(() => localStorage.getItem('organizer.provider') !== 'off');
   useEffect(() => {
     if (isDesktop()) localStorage.setItem('organizer.provider',network ? 'on' : 'off');
@@ -96,7 +125,8 @@ export function useCompletion(
           const batch=ids.slice(i,i+500);
           const online=(automatic || mode==='prepare') && configured===true && network && !cancel.current;
           setStatus((online?'بررسی محلی و دریافت کمبودها از TMDb':'بررسی اطلاعات محلی')+' · '+i+' / '+ids.length);
-          const result=await complete(batch,online);
+          setProgress({ done: i, total: ids.length, phase: 'بررسی اطلاعات' });
+          const result=await complete(batch,online,undefined,fieldList());
           previews.push(...result.rows);
           requests+=result.requests;
           hits+=result.cacheHits;
@@ -121,7 +151,8 @@ export function useCompletion(
           if (expected!==current.current) throw new Error('کتابخانه تغییر کرد. بررسی مجدد لازم است.');
           const chunk=safe.slice(offset,offset+500);
           setStatus('اعمال تغییرات مطمئن · '+Math.min(offset+500,safe.length)+' / '+safe.length);
-          const result=await complete(chunk.map(p=>p.id),false,Object.fromEntries(chunk.map(p=>[p.id,p.proof])));
+          setProgress({ done: offset, total: safe.length, phase: 'اعمال تغییرات امن' });
+          const result=await complete(chunk.map(p=>p.id),false,Object.fromEntries(chunk.map(p=>[p.id,p.proof])),fieldList());
           const byId=new Map(result.rows.map(p=>[p.id,p]));
           const holder:{ list: MediaItem[] | null }={ list: null };
           update(list=>{
@@ -156,8 +187,12 @@ export function useCompletion(
       setRetry(ids);
       setRows([]);
       setStatus('تکمیل متوقف شد · '+String(e));
-    } finally {busy.current=false;setActive(false);}
-  },[configured,current,network,pending,store,update]);
+    } finally {
+      busy.current=false;
+      setActive(false);
+      setProgress(null);
+    }
+  },[configured,current,fieldList,network,pending,store,update]);
 
   useEffect(()=>{
     if (!tick || busy.current || saved.current!==current.current || retry.length) return;
@@ -202,59 +237,144 @@ export function useCompletion(
       ['series','سریال‌ها'],
       ['animation','انیمیشن'],
     ];
-    return <section dir="rtl" className="shrink-0 px-4 pb-3 pt-2 text-[12px] text-slate-200">
-      <div className="exo-surface p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h3 className="text-[13px] font-semibold text-white">تکمیل و اصلاح خودکار اطلاعات</h3>
-            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              بنر، تریلر، پوستر و متادیتای جاافتاده از کاتالوگ محلی و TMDb پر می‌شود.
-            </p>
+    const toggleField = (key: string) => {
+      setSelectedFields(prev => prev.includes(key) ? prev.filter(value => value !== key) : [...prev, key]);
+    };
+    const percent = progress && progress.total ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+    const noFields = selectedFields.length === 0;
+    return <>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-2 lg:px-7">
+        <button type="button" className="exo-btn h-8 py-0 text-[11.5px]" onClick={()=>setOpen(true)}>
+          تکمیل و اصلاح خودکار اطلاعات
+        </button>
+        {active && <button type="button" className="exo-btn h-8 py-0 text-[11px]" onClick={()=>{cancel.current=true}}>لغو</button>}
+        {active && progress ? (
+          <div className="flex items-center gap-2">
+            <div className="h-1.5 w-32 overflow-hidden rounded-full bg-white/10">
+              <div className="h-full rounded-full bg-[#2997d5] transition-all" style={{ width: `${percent}%` }} />
+            </div>
+            <span className="font-mono-num text-[10.5px] text-slate-400">{progress.done.toLocaleString('fa-IR')} / {progress.total.toLocaleString('fa-IR')}</span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {status ? <span role="status" className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>{status}</span> : null}
-            {active && <button className="exo-btn" onClick={()=>{cancel.current=true}}>لغو پس از مرحلهٔ جاری</button>}
-            <button className="exo-btn" onClick={()=>setOpen(!open)}>{open?'بستن':'باز کردن'}</button>
+        ) : status ? (
+          <span role="status" className="truncate text-[10.5px] text-slate-400">{status}</span>
+        ) : null}
+      </div>
+
+      {open && <div
+        dir="rtl"
+        className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        onClick={() => { if (!active) setOpen(false); }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="تکمیل و اصلاح خودکار اطلاعات"
+          className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#12141a] text-slate-200 shadow-2xl"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
+            <div>
+              <h3 className="text-[14px] font-semibold text-white">تکمیل و اصلاح خودکار اطلاعات</h3>
+              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                بنر، تریلر، پوستر، کشور و متادیتای جاافتاده از کاتالوگ محلی و TMDb پر می‌شود؛ فقط فیلدهای انتخابی اعمال می‌شوند.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="exo-btn h-8 py-0 text-[11.5px]"
+              disabled={active}
+              onClick={() => setOpen(false)}
+            >
+              بستن
+            </button>
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4 exo-scroll">
+            <div className="flex flex-wrap items-center gap-2">
+              <select aria-label="دامنهٔ تکمیل" className="exo-input h-8 rounded-lg px-2 text-[12px]" style={{ background: 'var(--elevated)', border: '1px solid var(--border)', color: 'var(--text)' }} value={scope} onChange={e=>{setScope(e.target.value);setRows([]);}}>
+                {scopeLabels.map(([v,t])=><option key={v} value={v}>{t}</option>)}
+              </select>
+              <label className="flex items-center gap-1.5 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+                <input type="checkbox" checked={network} onChange={e=>setNetwork(e.target.checked)}/>
+                دریافت کمبودها از TMDb
+              </label>
+              <span className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>{catalog} · {configured?'TMDb تنظیم شده':'کلید TMDb در دسترس نیست'}</span>
+            </div>
+
+            <div>
+              <p className="mb-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>فیلدهایی که تکمیل شوند (چندتایی انتخاب کنید):</p>
+              <div className="flex flex-wrap gap-1.5">
+                {FIELD_GROUPS.map((group) => {
+                  const selectedField = selectedFields.includes(group.key);
+                  return (
+                    <button
+                      key={group.key}
+                      type="button"
+                      aria-pressed={selectedField}
+                      disabled={active}
+                      onClick={() => toggleField(group.key)}
+                      className="rounded-full border px-2.5 py-1 text-[11.5px] transition-colors"
+                      style={selectedField
+                        ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)', color: '#9ad5f5' }
+                        : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+                    >
+                      {group.label}
+                    </button>
+                  );
+                })}
+                <button type="button" className="rounded-full border px-2.5 py-1 text-[11px]" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }} disabled={active} onClick={() => setSelectedFields(selectedFields.length === FIELD_GROUPS.length ? [] : FIELD_GROUPS.map(g => g.key))}>
+                  {selectedFields.length === FIELD_GROUPS.length ? 'هیچ‌کدام' : 'همه'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button className="exo-btn exo-btn-primary" disabled={active||!ids.length||noFields} onClick={()=>void run(ids,'automatic')}>
+                تکمیل و اصلاح ({ids.length.toLocaleString('fa-IR')})
+              </button>
+              <button className="exo-btn" disabled={active||!ids.length||noFields} onClick={()=>void run(ids,'preview')}>
+                بررسی بدون تغییر
+              </button>
+              {safe.length>0 && safe.length<=10000 && <button className="exo-btn" disabled={active} onClick={()=>void run(safe.map(p=>p.id),'apply',safe)}>اعمال تغییرات مطمئن ({safe.length.toLocaleString('fa-IR')})</button>}
+              {retry.length>0&&<button className="exo-btn" disabled={active} onClick={()=>void run(retry,'prepare')}>تلاش مجدد</button>}
+              {active&&<button className="exo-btn" onClick={()=>{cancel.current=true}}>لغو</button>}
+              {active && <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{status}</span>}
+            </div>
+
+            {progress ? (
+              <div>
+                <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  <span>{progress.phase}</span>
+                  <span className="font-mono-num">{progress.done.toLocaleString('fa-IR')} / {progress.total.toLocaleString('fa-IR')} ({percent.toLocaleString('fa-IR')}٪)</span>
+                </div>
+                <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+                  <div className="h-full rounded-full bg-[#2997d5] transition-all" style={{ width: `${percent}%` }} />
+                </div>
+              </div>
+            ) : (
+              <p role="status" className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{status || 'آماده برای تکمیل'}</p>
+            )}
+
+            <div className="max-h-[36vh] space-y-2 overflow-auto exo-scroll">
+              {rows.slice(page*30,page*30+30).map(p=><article key={p.id} className="rounded-lg p-2.5" style={{ background: 'var(--elevated)', border: '1px solid var(--border)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <b className="text-[12.5px] text-white">{p.title}</b>
+                  <span className={p.review?'text-amber-300':'text-emerald-300'}>{p.review||'مطمئن'}</span>
+                </div>
+                <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}><bdi>{p.source}</bdi></div>
+                {p.changes.map(d=><div key={d.field} className="mt-1 break-words text-[11.5px]">{labels[d.field]} ({d.source==='catalog'?'کاتالوگ محلی':d.source}) · <bdi>{display(d.before)}</bdi> ← <bdi>{display(d.after)}</bdi></div>)}
+                {!p.review && <button disabled={active} className="exo-btn mt-1.5" onClick={()=>void run([p.id],'apply',[p])}>اعمال برای این عنوان</button>}
+              </article>)}
+            </div>
+            {rows.length>30&&<div className="flex items-center gap-2">
+              <button disabled={!page} className="exo-btn" onClick={()=>setPage(page-1)}>قبلی</button>
+              <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>{page+1} از {Math.ceil(rows.length/30)}</span>
+              <button disabled={(page+1)*30>=rows.length} className="exo-btn" onClick={()=>setPage(page+1)}>بعدی</button>
+            </div>}
           </div>
         </div>
-        {open && <div className="mt-3 space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <select aria-label="دامنهٔ تکمیل" className="exo-input rounded-lg px-2.5 py-1.5 text-[12px]" style={{ background: 'var(--elevated)', border: '1px solid var(--border)', color: 'var(--text)' }} value={scope} onChange={e=>{setScope(e.target.value);setRows([]);}}>
-              {scopeLabels.map(([v,t])=><option key={v} value={v}>{t}</option>)}
-            </select>
-            <button className="exo-btn exo-btn-primary" disabled={active||!ids.length} onClick={()=>void run(ids,'automatic')}>
-              تکمیل و اصلاح خودکار ({ids.length})
-            </button>
-            <button className="exo-btn" disabled={active||!ids.length} onClick={()=>void run(ids,'preview')}>
-              بررسی بدون تغییر ({ids.length})
-            </button>
-            <label className="flex items-center gap-1.5 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-              <input type="checkbox" checked={network} onChange={e=>setNetwork(e.target.checked)}/>
-              دریافت کمبودها از TMDb
-            </label>
-            {safe.length>0 && safe.length<=10000 && <button className="exo-btn" disabled={active} onClick={()=>void run(safe.map(p=>p.id),'apply',safe)}>اعمال تغییرات مطمئن ({safe.length})</button>}
-            {retry.length>0&&<button className="exo-btn" disabled={active} onClick={()=>void run(retry,'prepare')}>تلاش مجدد</button>}
-          </div>
-          <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{catalog} · {configured?'TMDb تنظیم شده':'کلید TMDb در دسترس نیست'}</p>
-          <div className="max-h-[42vh] space-y-2 overflow-auto exo-scroll">
-            {rows.slice(page*30,page*30+30).map(p=><article key={p.id} className="rounded-lg p-2.5" style={{ background: 'var(--elevated)', border: '1px solid var(--border)' }}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <b className="text-[12.5px] text-white">{p.title}</b>
-                <span className={p.review?'text-amber-300':'text-emerald-300'}>{p.review||'مطمئن'}</span>
-              </div>
-              <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}><bdi>{p.source}</bdi></div>
-              {p.changes.map(d=><div key={d.field} className="mt-1 break-words text-[11.5px]">{labels[d.field]} ({d.source==='catalog'?'کاتالوگ محلی':d.source}) · <bdi>{display(d.before)}</bdi> ← <bdi>{display(d.after)}</bdi></div>)}
-              {!p.review && <button disabled={active} className="exo-btn mt-1.5" onClick={()=>void run([p.id],'apply',[p])}>اعمال برای این عنوان</button>}
-            </article>)}
-          </div>
-          {rows.length>30&&<div className="flex items-center gap-2">
-            <button disabled={!page} className="exo-btn" onClick={()=>setPage(page-1)}>قبلی</button>
-            <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>{page+1} از {Math.ceil(rows.length/30)}</span>
-            <button disabled={(page+1)*30>=rows.length} className="exo-btn" onClick={()=>setPage(page+1)}>بعدی</button>
-          </div>}
-        </div>}
-      </div>
-    </section>
+      </div>}
+    </>;
   }
   return {panel,schedule,persisted};
 }

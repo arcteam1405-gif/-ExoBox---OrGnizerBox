@@ -476,8 +476,9 @@ pub async fn complete_metadata(
     ids: Vec<String>,
     prepare: bool,
     proofs: Option<HashMap<String, String>>,
+    fields: Option<Vec<String>>,
 ) -> Result<Report, String> {
-    execute(Some(&app), &state, ids, prepare, proofs).await
+    execute(Some(&app), &state, ids, prepare, proofs, fields).await
 }
 
 async fn execute(
@@ -486,6 +487,7 @@ async fn execute(
     ids: Vec<String>,
     prepare: bool,
     proofs: Option<HashMap<String, String>>,
+    fields: Option<Vec<String>>,
 ) -> Result<Report, String> {
     let _guard = SERIAL.lock().await;
     if ids.is_empty() || ids.len() > 10000 || (prepare && proofs.is_some()) {
@@ -705,6 +707,10 @@ async fn execute(
         {
             add(&mut p, &v, "countries", json!(["ایران"]), "inferred");
         }
+        if let Some(allowed) = fields.as_ref() {
+            let set: HashSet<&str> = allowed.iter().map(|value| value.as_str()).collect();
+            p.changes.retain(|delta| set.contains(delta.field.as_str()));
+        }
         let stamps: Vec<_> = p
             .changes
             .iter()
@@ -832,7 +838,7 @@ mod tests {
         }
         media::persist_library(&pool, &items).await.unwrap();
         let ids: Vec<_> = items.iter().map(|m| m.id.clone()).collect();
-        let preview = execute(None, &state, ids.clone(), true, None)
+        let preview = execute(None, &state, ids.clone(), true, None, None)
             .await
             .unwrap();
         assert_eq!(preview.requests, 0);
@@ -854,14 +860,14 @@ mod tests {
             media::load_item(&pool, "dark-1").await.unwrap().overview,
             ""
         );
-        let applied = execute(None, &state, ids.clone(), false, Some(proofs.clone()))
+        let applied = execute(None, &state, ids.clone(), false, Some(proofs.clone()), None)
             .await
             .unwrap();
         assert!(Path::new(&applied.backup.unwrap()).is_file());
-        assert!(execute(None, &state, ids.clone(), false, Some(proofs))
+        assert!(execute(None, &state, ids.clone(), false, Some(proofs), None)
             .await
             .is_err());
-        let again = execute(None, &state, ids, false, None).await.unwrap();
+        let again = execute(None, &state, ids, false, None, None).await.unwrap();
         assert!(again.rows.iter().all(|p| p.changes.is_empty()));
         let saved = media::load_item(&pool, "dark-1").await.unwrap();
         assert_eq!(saved.notes.as_deref(), Some("keep"));
