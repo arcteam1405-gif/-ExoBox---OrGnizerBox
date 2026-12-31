@@ -70,12 +70,16 @@ export function workIdentityKey(item: MediaItem): string {
     const identity = mediaIdentityKeys(item);
     return `series:${identity.episodeKey}`;
   }
+  // Group by title+year first: legacy duplicates sometimes carry a tmdb id on
+  // one row and none on another; they must still become one card.
+  const title = normalizeWorkTitle(item.originalTitle || item.title || '');
+  if (title && item.year) {
+    return `movie:title:${title}|${item.year}`;
+  }
   if (item.tmdbId && item.tmdbId > 0) {
     return `movie:tmdb:${item.tmdbId}`;
   }
-  const title = normalizeWorkTitle(item.originalTitle || item.title || '');
-  if (!title || !item.year) return `movie:file:${item.id}`;
-  return `movie:title:${title}|${item.year ?? ''}`;
+  return `movie:file:${item.id}`;
 }
 
 export function groupLibraryVersions(items: MediaItem[]): LibraryVersionGroup[] {
