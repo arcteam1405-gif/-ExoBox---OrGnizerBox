@@ -1301,7 +1301,9 @@ async fn identify_with_pool(
     // A bare number such as `01.mkv` becomes an episode ONLY with an explicit
     // season folder. Without that context it stays ambiguous.
     if request.episode.is_none() && effective_episode.is_none() && folder_ctx.season.is_some() {
-        if let Some(bare) = normalize::bare_episode_number(raw_name) {
+        if let Some(bare) = normalize::bare_episode_number(raw_name)
+            .or_else(|| normalize::contextual_episode_number(raw_name))
+        {
             effective_episode = Some(bare);
             episode_source = Some("filename_number".to_string());
         }

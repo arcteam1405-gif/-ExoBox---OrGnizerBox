@@ -384,6 +384,36 @@ fn parse_s_token(token: &str) -> Option<i64> {
     (0..=99).contains(&value).then_some(value)
 }
 
+/// Episode number taken from the end of a file name when a Season folder
+/// already supplies context: `ABSHARE JAZEBEH (07).avi`, `Show [12].mkv`,
+/// `Episode-03.mp4` or a trailing number. Years and resolutions are rejected.
+pub fn contextual_episode_number(input: &str) -> Option<i64> {
+    let digits = unify_persian(&latin_digits(input));
+    let stem = strip_extension(digits.trim()).trim();
+    let trimmed = stem.trim_end_matches([')', ']', '}', ' ']);
+    let mut start = trimmed.len();
+    for ch in trimmed.chars().rev() {
+        if ch.is_ascii_digit() {
+            start -= ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if start == trimmed.len() {
+        return None;
+    }
+    let token = &trimmed[start..];
+    if token.len() > 3 {
+        return None;
+    }
+    let value = token.parse::<i64>().ok()?;
+    if (1..=EPISODE_MAX).contains(&value) && !(1888..=2035).contains(&value) {
+        Some(value)
+    } else {
+        None
+    }
+}
+
 /// A file stem that is only a small number (for example `01`). It is used as
 /// an episode number ONLY when an explicit season-folder supplies context.
 pub fn bare_episode_number(input: &str) -> Option<i64> {
