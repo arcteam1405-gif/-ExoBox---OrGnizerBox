@@ -1217,20 +1217,39 @@ async fn transfer_entries_with_volume(
 
 /// پوشه‌های خالی مبدأ را حذف می‌کند؛ هرگز `remove_dir_all` استفاده نمی‌شود.
 fn cleanup_empty_source_dirs(source_root: &Path) {
-    if !source_root.is_dir() {
-        return;
-    }
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    for entry in jwalk::WalkDir::new(source_root).into_iter().flatten() {
-        if entry.file_type().is_dir() {
-            dirs.push(entry.path());
+    if source_root.is_dir() {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for entry in jwalk::WalkDir::new(source_root).into_iter().flatten() {
+            if entry.file_type().is_dir() {
+                dirs.push(entry.path());
+            }
         }
+        dirs.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+        for dir in dirs {
+            let _ = std::fs::remove_dir(&dir);
+        }
+        let _ = std::fs::remove_dir(source_root);
     }
-    dirs.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
-    for dir in dirs {
-        let _ = std::fs::remove_dir(&dir);
+    let mut current = if source_root.is_dir() {
+        source_root.to_path_buf()
+    } else {
+        match source_root.parent() {
+            Some(parent) => parent.to_path_buf(),
+            None => return,
+        }
+    };
+    for _ in 0..12 {
+        let Some(parent) = current.parent().map(|value| value.to_path_buf()) else {
+            break;
+        };
+        if parent.parent().is_none() || parent == current {
+            break;
+        }
+        if std::fs::remove_dir(&current).is_err() {
+            break;
+        }
+        current = parent;
     }
-    let _ = std::fs::remove_dir(source_root);
 }
 
 /// Move verified legacy-mover source files to the internal Trash after the

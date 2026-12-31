@@ -2420,31 +2420,29 @@ async fn process_pending_file(
             return StepResult::Failed{error:"ثبت هش پیش از انتقال ناموفق بود.".into(),copied:0,temp:String::new()};
         }
         if publish_new(&source, &destination).await.is_ok() {
-            match sha256_file(&destination).await {
-                Ok((hash,n)) if n == file.size_bytes && hash==digest => {
-                    return StepResult::Done {
-                        sha: digest,
-                        already: false,
-                    };
-                }
-                _ => {
-                    // Size changed unexpectedly: move the file back so the
-                    // source stays at its original path.
-                    let rollback = publish_new(&destination, &source).await;
-                    return StepResult::Failed {
-                        error: if rollback.is_ok() {
-                            "اندازه فایل پس از جابجایی همان‌والیوم با مبدأ یکسان نیست؛ فایل به مبدأ برگشت.".to_string()
-                        } else {
-                            format!(
-                                "اندازه فایل پس از جابجایی همان‌والیوم با مبدأ یکسان نیست و بازگردانی ناموفق بود؛ فایل در مقصد است: {}",
-                                destination.display()
-                            )
-                        },
-                        copied: 0,
-                        temp: String::new(),
-                    };
-                }
+            // Same-volume publish_new is an atomic rename: content is identical
+            // and we only need a cheap size confirmation (no second full read).
+            let destination_size = std::fs::metadata(&destination).map(|meta| meta.len()).ok();
+            if destination_size == Some(file.size_bytes) {
+                cleanup_empty_source_ancestors(&source);
+                return StepResult::Done {
+                    sha: digest,
+                    already: false,
+                };
             }
+            let rollback = publish_new(&destination, &source).await;
+            return StepResult::Failed {
+                error: if rollback.is_ok() {
+                    "اندازه فایل پس از جابجایی همان‌والیوم با مبدأ یکسان نیست؛ فایل به مبدأ برگشت.".to_string()
+                } else {
+                    format!(
+                        "اندازه فایل پس از جابجایی همان‌والیوم با مبدأ یکسان نیست و بازگردانی ناموفق بود؛ فایل در مقصد است: {}",
+                        destination.display()
+                    )
+                },
+                copied: 0,
+                temp: String::new(),
+            };
         }
         // Rename refused (for example the OS treated it as cross-volume or the
         // file is locked). The source is untouched; continue with the verified
@@ -2855,14 +2853,43 @@ async fn move_verified_source_to_trash(
 }
 
 fn remove_empty_source_dirs(source_root: &Path) {
-    if !source_root.is_dir() {
-        return;
+    if source_root.is_dir() {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        collect_dirs(source_root, &mut dirs);
+        dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+        for dir in dirs {
+            let _ = std::fs::remove_dir(&dir);
+        }
+        let _ = std::fs::remove_dir(source_root);
+        cleanup_empty_source_ancestors(source_root);
+    } else {
+        cleanup_empty_source_ancestors(source_root);
     }
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    collect_dirs(source_root, &mut dirs);
-    dirs.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
-    for dir in dirs {
-        let _ = std::fs::remove_dir(&dir);
+}
+
+/// Remove empty ancestor folders after a file moved away, until the first
+/// non-empty folder or drive root. Never deletes non-empty folders.
+fn cleanup_empty_source_ancestors(path: &Path) {
+    let mut current = if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        match path.parent() {
+            Some(parent) => parent.to_path_buf(),
+            None => return,
+        }
+    };
+    for _ in 0..12 {
+        let Some(parent) = current.parent().map(|value| value.to_path_buf()) else {
+            break;
+        };
+        // Stop before drive root (C:\) or filesystem root.
+        if parent.parent().is_none() || parent == current {
+            break;
+        }
+        if std::fs::remove_dir(&current).is_err() {
+            break;
+        }
+        current = parent;
     }
 }
 
