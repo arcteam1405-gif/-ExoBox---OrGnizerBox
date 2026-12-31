@@ -540,6 +540,16 @@ pub async fn resolve_playback_sources(
                     sources.trailer_path = Some(trailer.to_string_lossy().to_string());
                 }
             }
+            if sources.movie_path.is_some() {
+                sources
+                    .warnings
+                    .retain(|warning| !warning.contains("فایل ویدیویی این اثر پیدا نشد"));
+            }
+            if sources.trailer_path.is_some() || sources.remote_trailer_url.is_some() {
+                sources
+                    .warnings
+                    .retain(|warning| !warning.contains("تریلر موجود نیست"));
+            }
         }
     }
 
