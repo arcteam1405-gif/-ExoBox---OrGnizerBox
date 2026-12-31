@@ -41,6 +41,7 @@ interface AppSidebarProps {
     animation: number;
     animationMovie: number;
     animationSeries: number;
+    kids: number;
     favorites: number;
     incomplete: number;
   };
@@ -91,6 +92,7 @@ const GROUPS: NavGroup[] = [
       { key: 'library:series', label: 'سریال‌ها', icon: Tv, target: { type: 'library', section: 'series' } },
       { key: 'library:animation_movie', label: 'انیمیشن سینمایی', icon: Shapes, target: { type: 'library', section: 'animation_movie' } },
       { key: 'library:animation_series', label: 'انیمیشن سریالی', icon: ListVideo, target: { type: 'library', section: 'animation_series' } },
+      { key: 'library:kids', label: 'کودکان', icon: Star, target: { type: 'library', section: 'kids' } },
       { key: 'library:favorites', label: 'علاقه‌مندی‌ها', icon: Star, target: { type: 'library', section: 'favorites' } },
       { key: 'health', label: 'سلامت کتابخانه', icon: ShieldCheck, target: { type: 'workspace', mode: 'health' } },
       { key: 'recovery', label: 'بازیابی کتابخانه', icon: FolderInput, target: { type: 'workspace', mode: 'recovery' } },
@@ -177,6 +179,7 @@ export function AppSidebar({
     if (item.key === 'library:series') return counts.series;
     if (item.key === 'library:animation_movie') return counts.animationMovie;
     if (item.key === 'library:animation_series') return counts.animationSeries;
+    if (item.key === 'library:kids') return counts.kids;
     if (item.key === 'library:favorites') return counts.favorites;
     if (item.key === 'incomplete') return counts.incomplete;
     if (item.key === 'actors') return actorsCount;

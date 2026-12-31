@@ -473,6 +473,7 @@ export default function App() {
           i.mediaType === 'animation' &&
           (i.animationFormat === 'series' || (i.seasons && i.seasons.length > 0))
       ).length,
+      kids: cards.filter((i) => Boolean(i.isKids)).length,
       incomplete: incompleteCount,
       complete: cards.length - incompleteCount,
     };
@@ -593,6 +594,9 @@ export default function App() {
         }
         if (activeFilter === 'animation_series') {
           if (item.mediaType !== 'animation' || !isAnimSeriesItem) return false;
+        }
+        if (activeFilter === 'kids') {
+          if (!item.isKids) return false;
         }
         if (activeFilter === 'incomplete' && !isItemIncomplete(item)) return false;
         if (activeFilter === 'complete' && isItemIncomplete(item)) return false;
@@ -1115,6 +1119,8 @@ export default function App() {
       ? 'انیمیشن‌های سینمایی'
       : activeFilter === 'animation_series'
       ? 'انیمیشن‌های سریالی'
+      : activeFilter === 'kids'
+      ? 'کودکان'
       : activeFilter === 'complete'
       ? 'کامل‌شده‌ها'
       : 'نیازمند تکمیل';
@@ -1135,6 +1141,8 @@ export default function App() {
         ? 'library:animation_movie'
         : activeFilter === 'animation_series'
         ? 'library:animation_series'
+        : activeFilter === 'kids'
+        ? 'library:kids'
         : 'library:all'
       : workspaceMode;
 
@@ -1144,7 +1152,8 @@ export default function App() {
         activeFilter === 'series' ||
         activeFilter === 'animation' ||
         activeFilter === 'animation_movie' ||
-        activeFilter === 'animation_series'
+        activeFilter === 'animation_series' ||
+        activeFilter === 'kids'
     ? activeFilter
     : 'all';
 
@@ -1227,6 +1236,7 @@ export default function App() {
             animation: counts.animation,
             animationMovie: counts.animationMovie,
             animationSeries: counts.animationSeries,
+            kids: counts.kids,
             favorites: favoriteIds.size,
             incomplete: counts.incomplete,
           }}
@@ -1257,6 +1267,7 @@ export default function App() {
                 animation: counts.animation,
                 animationMovie: counts.animationMovie,
                 animationSeries: counts.animationSeries,
+                kids: counts.kids,
                 favorites: favoriteIds.size,
                 incomplete: counts.incomplete,
               }}

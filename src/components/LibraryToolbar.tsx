@@ -68,6 +68,7 @@ const SECTIONS: Array<{ id: LibrarySection; label: string }> = [
   { id: 'series', label: 'سریال‌ها' },
   { id: 'animation_movie', label: 'انیمیشن سینمایی' },
   { id: 'animation_series', label: 'انیمیشن سریالی' },
+  { id: 'kids', label: 'کودکان' },
   { id: 'favorites', label: 'علاقه‌مندی‌ها' },
 ];
 
