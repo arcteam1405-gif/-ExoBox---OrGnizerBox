@@ -764,7 +764,19 @@ export function buildMediaItem(
 ): MediaItem | null {
   const title = entry.chosen;
   if (!title) return null;
-  const isSeries = title.kind === 'series';
+  // Structural evidence from the folder/file name confirms a series even when
+  // the catalog entry is missing or typed as a movie (common for animation).
+  const technical = parseTech(
+    entry.file.fileName,
+    entry.result,
+    entry.file.relativePath || entry.file.path,
+    entry.decision
+  );
+  const seasonEvidence =
+    /(?:^|[\/])season[ ._-]*\d+/i.test(entry.file.relativePath || entry.file.path) ||
+    entry.result?.parsedSeason != null ||
+    entry.result?.parsedEpisode != null;
+  const isSeries = title.kind === 'series' || (seasonEvidence && technical.mediaRole !== 'extra');
   const animation = isAnimationTitle(title);
   const mediaType: MediaItem['mediaType'] = animation ? 'animation' : isSeries ? 'series' : 'movie';
   const tech = parseTech(
