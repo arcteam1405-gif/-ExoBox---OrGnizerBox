@@ -572,16 +572,28 @@ export function OrganizerWorkspace({
     try {
       const scan = await scanOrganizerSources(roots, excludes);
       setScanInfo(scan);
-      const base: OrganizerRawEntry[] = scan.files.map((file) => ({
-        file,
-        result: null,
-        error: null,
-        decision: decisionsRef.current[normalizePath(file.path)] ?? null,
-        queuedJobId: null,
-        queueError: null,
-      }));
+      const previous = new Map(
+        rawEntries.map((entry) => [normalizePath(entry.file.path), entry])
+      );
+      const base: OrganizerRawEntry[] = scan.files.map((file) => {
+        const prev = previous.get(normalizePath(file.path));
+        const unchanged =
+          prev &&
+          prev.result &&
+          prev.file.sizeBytes === file.sizeBytes &&
+          (file.modifiedMs === null || prev.file.modifiedMs === file.modifiedMs);
+        return {
+          file,
+          result: unchanged ? prev.result : null,
+          error: unchanged ? prev.error : null,
+          decision: decisionsRef.current[normalizePath(file.path)] ?? null,
+          queuedJobId: prev?.queuedJobId ?? null,
+          queueError: null,
+        };
+      });
       setRawEntries(base);
-      setIdentifyProgress({ done: 0, total: base.length });
+      const needsIdentify = base.filter((entry) => !entry.result);
+      setIdentifyProgress({ done: base.length - needsIdentify.length, total: base.length });
       if (base.length === 0) {
         setNotice(
           scan.errors[0] ||
@@ -590,15 +602,15 @@ export function OrganizerWorkspace({
         return;
       }
       let catalogMessage = '';
-      for (let offset = 0; offset < scan.files.length; offset += CHUNK_SIZE) {
+      for (let offset = 0; offset < needsIdentify.length; offset += CHUNK_SIZE) {
         if (cancelRef.current || scanRuntime.cancel || scan.cancelled) break;
-        const chunk = scan.files.slice(offset, offset + CHUNK_SIZE);
+        const chunk = needsIdentify.slice(offset, offset + CHUNK_SIZE);
         const outcome = await identifyOrganizerBatch(
-          chunk.map((file) => ({
-            path: file.path,
-            fileName: file.fileName,
-            root: file.root,
-            relativePath: file.relativePath,
+          chunk.map((entry) => ({
+            path: entry.file.path,
+            fileName: entry.file.fileName,
+            root: entry.file.root,
+            relativePath: entry.file.relativePath,
           }))
         );
         catalogMessage = outcome.catalogAvailable ? '' : outcome.message;
@@ -610,9 +622,12 @@ export function OrganizerWorkspace({
             return { ...entry, result: found.result, error: found.error };
           })
         );
-        scanRuntime.done = Math.min(offset + CHUNK_SIZE, scan.files.length);
-        scanRuntime.total = scan.files.length;
-        setIdentifyProgress({ done: scanRuntime.done, total: scanRuntime.total });
+        scanRuntime.done = Math.min(offset + CHUNK_SIZE, needsIdentify.length);
+        scanRuntime.total = needsIdentify.length;
+        setIdentifyProgress({
+          done: base.length - needsIdentify.length + scanRuntime.done,
+          total: base.length,
+        });
       }
       if (catalogMessage) setNotice(catalogMessage);
       if (cancelRef.current || scanRuntime.cancel || scan.cancelled) {
@@ -1015,15 +1030,11 @@ export function OrganizerWorkspace({
             organizationStatus: 'ready',
           };
           const storedId = await upsertLibraryItem(item);
-          // The record must keep its own identity; merging into another record
-          // would send the file to a destination the user did not preview.
-          if (!storedId || storedId !== item.id) {
-            throw new Error(
-              'رکورد کتابخانه با شناسه دیگری ادغام شد؛ انتقال متوقف شد و نیاز به بررسی دوباره پیش‌نمایش است.'
-            );
+          if (!storedId) {
+            throw new Error('ثبت رکورد کتابخانه ناموفق بود؛ انتقال متوقف شد.');
           }
           const job = await enqueueTransferJob({
-            mediaId: item.id,
+            mediaId: storedId,
             driveId: drive.id,
             deleteSource,
             sourcePath: row.entry.file.path,
