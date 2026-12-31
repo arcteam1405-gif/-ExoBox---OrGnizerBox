@@ -419,6 +419,84 @@ async fn verify_trailer_clip_cached(pool: &SqlitePool, path: &Path) -> bool {
         && info.duration_secs.is_some_and(|seconds| seconds > 0.0 && seconds <= 300.0)
 }
 
+/// برای ردیف‌های تکراری قدیمی که مسیرشان دیگر روی دیسک نیست، فایل واقعی همان
+/// اثر را از سایر ردیف‌های کتابخانه پیدا می‌کند (فیلم + تریلر).
+async fn duplicate_media_paths(
+    state: &AppState,
+    item: &MediaItem,
+) -> Option<(Option<PathBuf>, Option<PathBuf>)> {
+    let rows = sqlx::query(
+        "SELECT target_folder_path, source_path, primary_file_path, trailer_path \
+         FROM media_items WHERE id <> ? AND ( \
+             (tmdb_id IS NOT NULL AND tmdb_id = ?) OR \
+             lower(title) = lower(?) OR \
+             (original_title IS NOT NULL AND lower(original_title) = lower(?)) \
+         ) LIMIT 40",
+    )
+    .bind(&item.id)
+    .bind(item.tmdb_id.unwrap_or(-1))
+    .bind(&item.title)
+    .bind(item.original_title.as_deref().unwrap_or(&item.title))
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let mut movie: Option<PathBuf> = None;
+    let mut trailer: Option<PathBuf> = None;
+    for row in rows {
+        use sqlx::Row;
+        let candidates = [
+            row.try_get::<Option<String>, _>("primary_file_path").ok().flatten(),
+            row.try_get::<Option<String>, _>("source_path").ok().flatten(),
+        ];
+        for raw in candidates.into_iter().flatten() {
+            let raw = raw.trim().to_string();
+            if raw.is_empty() {
+                continue;
+            }
+            let path = PathBuf::from(&raw);
+            if path.is_file() && crate::fsutil::is_video_file(&raw) {
+                if movie.is_none() && !has_trailer_marker(&raw) {
+                    movie = Some(path);
+                }
+                continue;
+            }
+            if path.is_dir() {
+                if movie.is_none() {
+                    if let Some(found) = video_in_folder(&path, None) {
+                        movie = Some(found);
+                    }
+                }
+                if trailer.is_none() {
+                    trailer = trailer_in_folder(&path);
+                }
+            }
+        }
+        if movie.is_some() && trailer.is_some() {
+            break;
+        }
+        if movie.is_some() {
+            if let Some(raw) = row
+                .try_get::<Option<String>, _>("trailer_path")
+                .ok()
+                .flatten()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+            {
+                let path = PathBuf::from(raw);
+                if path.is_file() && has_trailer_marker(&path.to_string_lossy()) {
+                    trailer = Some(path);
+                }
+            }
+        }
+    }
+    if movie.is_none() && trailer.is_none() {
+        None
+    } else {
+        Some((movie, trailer))
+    }
+}
+
 /// مسیرهای واقعی فیلم و تریلر یک اثر را برمی‌گرداند (بررسی دیسک روی ترد مسدودکننده).
 #[tauri::command]
 pub async fn resolve_playback_sources(
@@ -442,26 +520,24 @@ pub async fn resolve_playback_sources(
     .await
     .map_err(|error| format!("بررسی فایل‌های قابل پخش ناموفق بود: {error}"))?;
 
-    // Only when no local trailer was found, ask the catalog for trailer files.
-    if sources.trailer_path.is_none() {
-        if let Some(dir) = dir_for_sources.as_deref() {
-            let trailers = super::backfill::catalog_trailer_candidates(dir, &item).await;
-            if !trailers.is_empty() {
-                let item_for_candidates = item.clone();
-                let dir_owned = dir.to_path_buf();
-                if let Ok(found) = tauri::async_runtime::spawn_blocking(move || {
-                    collect_sources_excluding(
-                        &item_for_candidates,
-                        Some(&dir_owned),
-                        &trailers,
-                        &HashSet::new(),
-                    )
-                })
-                .await
-                {
-                    if found.trailer_path.is_some() {
-                        sources = found;
-                    }
+    // Fallback for legacy duplicate rows: if this row's paths are missing,
+    // reuse the real file from another library row of the same work.
+    if sources.movie_path.is_none() || sources.trailer_path.is_none() {
+        if let Some((movie, trailer)) = duplicate_media_paths(&state, &item).await {
+            if sources.movie_path.is_none() {
+                if let Some(movie) = movie {
+                    sources.movie_path = Some(movie.to_string_lossy().to_string());
+                    sources.folder_path = movie
+                        .parent()
+                        .map(|value| value.to_string_lossy().to_string());
+                    sources.movie_file_name = movie
+                        .file_name()
+                        .map(|value| value.to_string_lossy().to_string());
+                }
+            }
+            if sources.trailer_path.is_none() {
+                if let Some(trailer) = trailer {
+                    sources.trailer_path = Some(trailer.to_string_lossy().to_string());
                 }
             }
         }
