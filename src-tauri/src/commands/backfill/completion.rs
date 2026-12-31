@@ -466,6 +466,33 @@ async fn apply(pool: &SqlitePool, items: &[MediaItem], plans: &[Proposal]) -> Re
     tx.commit().await.map_err(db_error)
 }
 
+static CATALOG_CACHE: std::sync::OnceLock<
+    tokio::sync::Mutex<Option<(String, u64, Vec<super::CatalogTitle>)>>,
+> = std::sync::OnceLock::new();
+
+/// Cache the parsed catalog between completion batches; invalidated when the
+/// catalog file path or modification time changes.
+async fn cached_catalog(root: &Path) -> Result<Vec<super::CatalogTitle>, String> {
+    let db = root.join(CATALOG_DB);
+    let stamp = std::fs::metadata(&db)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    let key = db.to_string_lossy().to_string();
+    let mutex = CATALOG_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    let mut guard = mutex.lock().await;
+    if let Some((cached_key, cached_stamp, titles)) = guard.as_ref() {
+        if *cached_key == key && *cached_stamp == stamp {
+            return Ok(titles.clone());
+        }
+    }
+    let titles = load_catalog(root, false).await?;
+    *guard = Some((key, stamp, titles.clone()));
+    Ok(titles)
+}
+
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// A preview never writes. Optional provider preparation only fills the private
 /// cache. Applying a selection regenerates the plan with networking disabled.
@@ -501,7 +528,7 @@ async fn execute(
     let root = organizer::resolve_catalog_dir(&state.app_dir, &settings)?;
     let pool = crate::commands::catalog::open_catalog_ro(&root.join(CATALOG_DB)).await?;
     let cols = organizer::load_title_columns(&pool).await?;
-    let titles = load_catalog(&root, false).await?;
+    let titles = cached_catalog(&root).await?;
     let matches = resolve_rows(&titles, &rows);
     let by_id: HashMap<_, _> = titles
         .iter()

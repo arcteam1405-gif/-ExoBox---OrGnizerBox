@@ -120,20 +120,26 @@ export function useCompletion(
       if (mode!=='apply') {
         const previews:Proposal[]=[];
         let requests=0,hits=0;
-        for(let i=0;i<ids.length;i+=500) {
+        for(let i=0;i<ids.length;) {
           if(cancel.current) break;
-          const batch=ids.slice(i,i+500);
           const online=(automatic || mode==='prepare') && configured===true && network && !cancel.current;
+          const step=online ? 5 : 30;
+          const batch=ids.slice(i,i+step);
           setStatus((online?'بررسی محلی و دریافت کمبودها از TMDb':'بررسی اطلاعات محلی')+' · '+i+' / '+ids.length);
-          setProgress({ done: i, total: ids.length, phase: 'بررسی اطلاعات' });
+          setProgress({ done: i, total: ids.length, phase: online ? 'بررسی محلی و TMDb' : 'بررسی اطلاعات محلی' });
           const result=await complete(batch,online,undefined,fieldList());
           previews.push(...result.rows);
           requests+=result.requests;
           hits+=result.cacheHits;
+          proposals=previews.filter(p=>p.review||p.changes.length);
+          setRows(proposals);
+          setPage(Math.floor(Math.max(0, proposals.length-1)/30));
+          i+=step;
+          setProgress({ done: Math.min(i, ids.length), total: ids.length, phase: online ? 'بررسی محلی و TMDb' : 'بررسی اطلاعات محلی' });
         }
         counters=' · '+requests+' درخواست · '+hits+' استفاده از حافظه';
         proposals=previews.filter(p=>p.review||p.changes.length);
-        if (!automatic) setRows(proposals);
+        setRows(proposals);
       }
       if(cancel.current){setStatus('لغو شد'); setRetry(ids); return;}
       const safe=proposals.filter(p=>p.changes.length && (!p.review || (automatic && p.review.includes('ناموفق'))));
@@ -145,12 +151,12 @@ export function useCompletion(
         const original=new Map(start.map(item=>[item.id,item]));
         let expected:MediaItem[]=start;
         let backupVerified=false;
-        for (let offset=0; offset<safe.length; offset+=500) {
+        for (let offset=0; offset<safe.length; offset+=20) {
           if (cancel.current) { cancelledDuringApply=true; break; }
           // فقط تغییرات خودمان از دور قبل مجاز است؛ هر ویرایش بیرونی متوقف می‌شود.
           if (expected!==current.current) throw new Error('کتابخانه تغییر کرد. بررسی مجدد لازم است.');
-          const chunk=safe.slice(offset,offset+500);
-          setStatus('اعمال تغییرات مطمئن · '+Math.min(offset+500,safe.length)+' / '+safe.length);
+          const chunk=safe.slice(offset,offset+20);
+          setStatus('اعمال تغییرات مطمئن · '+Math.min(offset+40,safe.length)+' / '+safe.length);
           setProgress({ done: offset, total: safe.length, phase: 'اعمال تغییرات امن' });
           const result=await complete(chunk.map(p=>p.id),false,Object.fromEntries(chunk.map(p=>[p.id,p.proof])),fieldList());
           const byId=new Map(result.rows.map(p=>[p.id,p]));
@@ -164,7 +170,7 @@ export function useCompletion(
           });
           if (holder.list) expected=holder.list;
           for (const id of byId.keys()) appliedIds.add(id);
-          setRows(prev=>prev.filter(p=>!byId.has(p.id)));
+          setProgress({ done: Math.min(offset+20, safe.length), total: safe.length, phase: 'اعمال تغییرات امن' });
           if (result.backup) backupVerified=true;
         }
         if (backupVerified) counters+=' · پشتیبان تأیید شد';
@@ -263,7 +269,7 @@ export function useCompletion(
       {open && <div
         dir="rtl"
         className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-        onClick={() => { if (!active) setOpen(false); }}
+        onClick={() => setOpen(false)}
       >
         <div
           role="dialog"
@@ -282,7 +288,6 @@ export function useCompletion(
             <button
               type="button"
               className="exo-btn h-8 py-0 text-[11.5px]"
-              disabled={active}
               onClick={() => setOpen(false)}
             >
               بستن
