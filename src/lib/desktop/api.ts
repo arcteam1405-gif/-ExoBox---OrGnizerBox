@@ -267,6 +267,30 @@ export async function downloadTrailerForMedia(mediaId: string): Promise<TrailerR
   return invokeCommand<TrailerResult>('download_trailer_for_media', { mediaId });
 }
 
+export interface DuplicateVersionRow {
+  id: string;
+  title: string;
+  year: number | null;
+  filePath: string;
+  fileName: string;
+  size: number;
+  keep: boolean;
+}
+
+export interface DuplicateCleanupReport {
+  dryRun: boolean;
+  groups: DuplicateVersionRow[];
+  trashed: string[];
+  failed: string[];
+}
+
+export async function cleanupDuplicateVersions(dryRun: boolean): Promise<DuplicateCleanupReport> {
+  if (!isDesktop()) {
+    return { dryRun, groups: [], trashed: [], failed: [] };
+  }
+  return invokeCommand<DuplicateCleanupReport>('cleanup_duplicate_versions', { dryRun });
+}
+
 export interface CopyMediaReport {
   folder: string | null;
   copied: string[];

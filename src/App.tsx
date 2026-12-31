@@ -29,6 +29,7 @@ import { InboxWorkspace } from './components/InboxWorkspace';
 import { MediaGrid } from './components/MediaGrid';
 import { MetadataVerification } from './components/MetadataVerification';
 import { CopyMediaModal } from './components/CopyMediaModal';
+import { cleanupDuplicateVersions } from './lib/desktop/api';
 import { MovieTheater } from './components/MovieTheater';
 import { NetworkToolsModal } from './components/NetworkToolsModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -661,6 +662,7 @@ export default function App() {
   }, [gridGroups]);
 
   const [copyItem, setCopyItem] = useState<MediaItem | null>(null);
+  const [dedupeBusy, setDedupeBusy] = useState(false);
   const selectedItem = useMemo(
     () => library.find((item) => item.id === selectedId) ?? null,
     [library, selectedId]
@@ -794,6 +796,37 @@ export default function App() {
   };
 
   /** کپی عنوان و مسیر اثر در کلیپ‌بورد. */
+  const handleCleanupDuplicates = async () => {
+    if (!isDesktop() || dedupeBusy) return;
+    setDedupeBusy(true);
+    try {
+      const preview = await cleanupDuplicateVersions(true);
+      const redundant = preview.groups.filter((row) => !row.keep);
+      if (redundant.length === 0) {
+        setActionNotice('نسخهٔ تکراری با حجم و محتوای یکسان پیدا نشد.');
+        window.setTimeout(() => setActionNotice(null), 3000);
+        return;
+      }
+      const confirmed = window.confirm(
+        `${redundant.length.toLocaleString('fa-IR')} فایل تکراری پیدا شد (هم‌حجم و هم‌محتوا). فایل‌های اضافی به سطل بازیافت منتقل و رکوردشان حذف می‌شود. ادامه؟`
+      );
+      if (!confirmed) return;
+      const result = await cleanupDuplicateVersions(false);
+      const removedIds = new Set(redundant.map((row) => row.id));
+      setLibrary((prev) => prev.filter((item) => !removedIds.has(item.id)));
+      setActionNotice(
+        `${result.trashed.length.toLocaleString('fa-IR')} نسخهٔ تکراری به سطل بازیافت منتقل شد` +
+          (result.failed.length ? `؛ ${result.failed.length.toLocaleString('fa-IR')} مورد ناموفق` : '')
+      );
+      window.setTimeout(() => setActionNotice(null), 4000);
+    } catch (error) {
+      setActionNotice(toDisplayError(error, 'پاک‌سازی تکراری‌ها ناموفق بود.'));
+      window.setTimeout(() => setActionNotice(null), 4000);
+    } finally {
+      setDedupeBusy(false);
+    }
+  };
+
   const handleCopyItem = (item: MediaItem) => {
     if (!isDesktop()) {
       setActionNotice('کپی فایل فقط در نسخه دسکتاپ در دسترس است.');
@@ -1450,6 +1483,8 @@ export default function App() {
               onViewModeChange={setViewMode}
               onPosterSizeChange={setPosterSize}
               onFiltersChange={setLibraryFilters}
+              onCleanupDuplicates={() => void handleCleanupDuplicates()}
+              dedupeBusy={dedupeBusy}
               onClearFilters={() => {
                 setLibraryFilters(EMPTY_LIBRARY_FILTERS);
                 setSelectedGenre(null);

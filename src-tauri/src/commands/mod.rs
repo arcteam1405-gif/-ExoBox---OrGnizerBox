@@ -5,6 +5,7 @@ pub mod build_info;
 pub mod catalog;
 pub mod copy_media;
 pub mod data_manager;
+pub mod dedupe;
 pub mod library_health;
 pub mod library_scanner;
 pub mod disk_identity;
