@@ -114,12 +114,39 @@ fn source_key(item: &MediaItem) -> Option<String> {
         item.media_files.as_ref()?.source_path_hint.as_deref()))
 }
 
-/// Same movie work regardless of source path (avoids duplicate rows for a
-/// film that was imported/transferred several times). Series episodes never
-/// use this relaxed match.
+/// Lower-cased base name of the row's physical file: the source path first,
+/// then the primary file name. Two rows whose files differ are two records.
+fn movie_file_name(item: &MediaItem) -> Option<String> {
+    let basename = |value: &str| -> Option<String> {
+        value
+            .rsplit(['/', '\'])
+            .next()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_lowercase)
+    };
+    if let Some(path) = source_key(item) {
+        if let Some(name) = basename(&path) {
+            return Some(name);
+        }
+    }
+    item.media_files
+        .as_ref()
+        .and_then(|meta| meta.primary_file_name.as_deref())
+        .and_then(basename)
+}
+
+/// Same movie work AND the same physical file (avoids duplicate rows for a
+/// film that was imported/transferred several times, while a different
+/// release of the same title/year — 1080p vs 720p, film vs UHD — keeps its
+/// own record). Series episodes never use this relaxed match.
 fn same_movie_work(left: &MediaItem, right: &MediaItem) -> bool {
     if is_series_like(left) || is_series_like(right) {
         return false;
+    }
+    match (movie_file_name(left), movie_file_name(right)) {
+        (Some(a), Some(b)) if a == b => {}
+        _ => return false,
     }
     if matches!((left.tmdb_id, right.tmdb_id), (Some(a), Some(b)) if a > 0 && b > 0) {
         return left.tmdb_id == right.tmdb_id;
