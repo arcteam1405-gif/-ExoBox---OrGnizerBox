@@ -148,6 +148,20 @@ fn same_movie_work(left: &MediaItem, right: &MediaItem) -> bool {
         (Some(a), Some(b)) if a == b => {}
         _ => return false,
     }
+    // The base name alone does not prove one physical file: two files with the
+    // same name on different drives or folders can be different content. When
+    // both rows know their size, the sizes must agree.
+    let size = |v: &MediaItem| {
+        v.media_files
+            .as_ref()
+            .and_then(|meta| meta.total_size_bytes)
+            .filter(|bytes| *bytes > 0)
+    };
+    if let (Some(a), Some(b)) = (size(left), size(right)) {
+        if a != b {
+            return false;
+        }
+    }
     if matches!((left.tmdb_id, right.tmdb_id), (Some(a), Some(b)) if a > 0 && b > 0) {
         return left.tmdb_id == right.tmdb_id;
     }
