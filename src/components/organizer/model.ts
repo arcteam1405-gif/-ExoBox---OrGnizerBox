@@ -924,6 +924,11 @@ export function mediaIdentityKeys(item: MediaItem): MediaIdentityKeys {
   return { seriesKey, seasonKey, episodeKey, fileKey };
 }
 
+/** Compatibility export; delegates to the shared canonical helper. */
+export function isSeriesMediaItem(item: MediaItem): boolean {
+  return isSeriesLike(item);
+}
+
 export function aggregateSeries(items: MediaItem[]): SeriesTree[] {
   const trees = new Map<string, SeriesTree>();
   const seasons = new Map<string, SeriesTreeSeason>();
