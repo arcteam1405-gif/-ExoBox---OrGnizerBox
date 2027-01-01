@@ -270,6 +270,7 @@ export function OrganizerWorkspace({
             });
           }
           setRawEntries(restored);
+          setScanProgress(restored.length);
         }
       }
       setHydrated(true);
@@ -572,6 +573,7 @@ export function OrganizerWorkspace({
     try {
       const scan = await scanOrganizerSources(roots, excludes);
       setScanInfo(scan);
+      setScanProgress(scan.files.length);
       const base: OrganizerRawEntry[] = scan.files.map((file) => ({
         file,
         result: null,
@@ -1419,7 +1421,7 @@ export function OrganizerWorkspace({
 
         <div className="exo-surface flex flex-wrap items-center justify-between gap-2 p-3.5">
           <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-            مسیر پیشنهادی: اسکن منابع ← شناسایی و تطبیق ← مدیریت نسخه‌ها ← پیش‌نمایش ← اجرا و گزارش.
+            مسیر پیشنهادی: اسکن منابع ← شناسایی و تطبیق ← پیش‌نمایش ← اجرا و گزارش.
             {' '}هیچ عملیاتی بدون تأیید شما اجرا نمی‌شود.
           </p>
           <div className="flex gap-1.5">
@@ -2309,6 +2311,59 @@ export function OrganizerWorkspace({
       ? renderPreview()
       : renderReport();
 
+  const scanStatusVisible = scanning || scanInfo !== null || stats.scanned > 0;
+  const identifyPercent =
+    identifyProgress.total > 0
+      ? Math.max(0, Math.min(100, Math.round((identifyProgress.done / identifyProgress.total) * 100)))
+      : 0;
+  const scanStatusBar = scanStatusVisible ? (
+    <div
+      className="exo-surface mb-3 px-3.5 py-2.5"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          {scanning ? (
+            <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" style={{ color: 'var(--accent)' }} />
+          ) : (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--success, #4ade80)' }} />
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="text-[12px] font-medium">
+              {scanning ? 'اسکن و شناسایی در حال اجرا است' : 'وضعیت آخرین اسکن'}
+            </p>
+            <p className="mt-0.5 font-mono-num text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              {scanProgress.toLocaleString('fa-IR')} فایل اسکن شد
+              {identifyProgress.total > 0
+                ? ` · شناسایی ${identifyProgress.done.toLocaleString('fa-IR')} از ${identifyProgress.total.toLocaleString('fa-IR')}`
+                : ''}
+            </p>
+            {scanning && identifyProgress.total > 0 ? (
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--border)' }}>
+                <div
+                  className="h-full rounded-full transition-[width]"
+                  style={{ width: `${identifyPercent}%`, background: 'var(--accent)' }}
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {scanning ? (
+            <button type="button" className="exo-btn" onClick={handleCancelScan}>
+              توقف اسکن
+            </button>
+          ) : section !== 'scan' ? (
+            <button type="button" className="exo-btn" onClick={() => onSectionChange('scan')}>
+              مشاهده اسکن
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className="exo-scroll min-h-0 flex-1 overflow-y-auto" style={{ background: 'var(--bg)' }}>
       <div className="mx-auto max-w-[1400px] px-5 py-5 lg:px-7">
@@ -2316,7 +2371,7 @@ export function OrganizerWorkspace({
           <div>
             <h1 className="text-[19px] font-semibold">سازمان‌دهنده هوشمند</h1>
             <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-              اتصال واقعی به کاتالوگ آفلاین: شناسایی، بازبینی دستی، مدیریت نسخه‌ها، پیش‌نمایش و اجرای امن با موتور انتقال
+              اتصال واقعی به کاتالوگ آفلاین: شناسایی، بازبینی دستی، پیش‌نمایش و اجرای امن با موتور انتقال
             </p>
           </div>
           <nav className="flex flex-wrap items-center gap-1.5">
@@ -2348,20 +2403,7 @@ export function OrganizerWorkspace({
           </nav>
         </div>
 
-        {scanning ? (
-          <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-[#2997d5]/30 bg-[#2997d5]/10 px-3 py-2 text-[12px]" dir="rtl">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2997d5]" />
-            <span>
-              اسکن و شناسایی در جریان است: {scanProgress.toLocaleString('fa-IR')} فایل اسکن شد
-              {identifyProgress.total > 0
-                ? ` · شناسایی ${identifyProgress.done.toLocaleString('fa-IR')} از ${identifyProgress.total.toLocaleString('fa-IR')}`
-                : ''}
-            </span>
-            <button type="button" className="exo-btn" onClick={handleCancelScan}>
-              توقف اسکن
-            </button>
-          </div>
-        ) : null}
+        {scanStatusBar}
 
         {notice ? (
           <div className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-100">
