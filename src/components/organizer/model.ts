@@ -7,7 +7,7 @@ import type {
 } from '../../lib/desktop/types';
 import type { MediaItem } from '../../types/media';
 
-export type OrganizerSection = 'dashboard' | 'scan' | 'review' | 'versions' | 'preview' | 'report';
+export type OrganizerSection = 'dashboard' | 'scan' | 'review' | 'preview' | 'report';
 
 export type Classification =
   | 'identified'

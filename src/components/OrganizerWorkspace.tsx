@@ -161,8 +161,6 @@ function sectionIcon(id: OrganizerSection) {
       return ScanSearch;
     case 'review':
       return CircleHelp;
-    case 'versions':
-      return Layers;
     case 'preview':
       return PlayCircle;
     default:
@@ -270,6 +268,7 @@ export function OrganizerWorkspace({
             });
           }
           setRawEntries(restored);
+          setScanProgress(restored.length);
         }
       }
       setHydrated(true);
@@ -572,6 +571,7 @@ export function OrganizerWorkspace({
     try {
       const scan = await scanOrganizerSources(roots, excludes);
       setScanInfo(scan);
+      setScanProgress(scan.files.length);
       const base: OrganizerRawEntry[] = scan.files.map((file) => ({
         file,
         result: null,
@@ -714,7 +714,6 @@ export function OrganizerWorkspace({
     };
   }, [entries, identifiedEntries, counts]);
 
-  const versionData = useMemo(() => analyzeVersions(entries), [entries]);
   const seriesTrees = useMemo(() => seriesTreesFromEntries(entries), [entries]);
   const legacyGroups = useMemo(
     () => legacyFolderGroups(entries, manualGroups).filter(shouldDisplayLegacyGroup),
@@ -1123,7 +1122,6 @@ export function OrganizerWorkspace({
     dashboard: stats.ready,
     scan: entries.length,
     review: stats.needsReview + stats.unmatched,
-    versions: versionData.groups.length,
     preview: pendingRows.length,
     report: reportRows.length,
   };
@@ -1419,7 +1417,7 @@ export function OrganizerWorkspace({
 
         <div className="exo-surface flex flex-wrap items-center justify-between gap-2 p-3.5">
           <p className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-            مسیر پیشنهادی: اسکن منابع ← شناسایی و تطبیق ← مدیریت نسخه‌ها ← پیش‌نمایش ← اجرا و گزارش.
+            مسیر پیشنهادی: اسکن منابع ← شناسایی و تطبیق ← پیش‌نمایش ← اجرا و گزارش.
             {' '}هیچ عملیاتی بدون تأیید شما اجرا نمی‌شود.
           </p>
           <div className="flex gap-1.5">
@@ -1804,109 +1802,6 @@ export function OrganizerWorkspace({
         />
       </div>
       </div>
-    </div>
-  );
-
-  const renderVersions = () => (
-    <div className="space-y-3">
-      <div className="exo-surface p-3.5 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-        نسخه‌های مختلف یک فیلم یا قسمت کنار هم نمایش داده می‌شوند. هیچ نسخه‌ای فقط به دلیل شباهت عنوان حذف نمی‌شود؛
-        موارد تکراری واقعی (کیفیت و زبان یکسان برای یک قسمت) فقط علامت‌گذاری می‌شوند.
-        {' '}گروه‌ها: <span className="font-mono-num">{versionData.groups.length.toLocaleString('fa-IR')}</span>
-        {' '}· نسخه‌های اضافی تکراری: <span className="font-mono-num">{versionData.duplicateCount.toLocaleString('fa-IR')}</span>
-      </div>
-      {versionData.groups.length === 0 ? (
-        <div className="exo-surface p-6 text-center text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
-          هنوز اثر شناسایی‌شده‌ای برای مقایسه نسخه‌ها نیست.
-        </div>
-      ) : (
-        versionData.groups.map((group) => (
-          <div key={group.key} className="exo-surface overflow-hidden">
-            <div className="flex flex-wrap items-center gap-3 border-b p-3" style={{ borderColor: 'var(--border)' }}>
-              <CatalogPoster
-                path={group.title.posterPath}
-                title={group.title.titleFa || group.title.titleEn}
-                kind={group.title.kind}
-                className="h-[68px] w-[46px] shrink-0 rounded object-cover"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold">
-                  {group.title.titleFa || group.title.titleEn}
-                  {group.title.year ? <span className="font-mono-num text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>{group.title.year}</span> : null}
-                  <span className="exo-badge">{group.title.kind === 'series' ? 'سریال' : 'فیلم'}</span>
-                  {group.season !== null ? (
-                    <span className="font-mono-num exo-badge exo-badge-accent">
-                      فصل {group.season}{group.episode !== null ? ` · قسمت ${group.episode}` : ''}
-                    </span>
-                  ) : null}
-                  {group.hasDuplicates ? (
-                    <span className="exo-badge exo-badge-warning">نسخه تکراری دارد</span>
-                  ) : group.qualities.length > 1 || group.audios.length > 1 ? (
-                    <span className="exo-badge exo-badge-success">چند نسخه متفاوت</span>
-                  ) : null}
-                </p>
-                <p className="mt-0.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                  کیفیت‌های موجود در فایل‌ها: {group.qualities.length ? group.qualities.map((q) => `${q}p`).join('، ') : 'نامشخص'}
-                  {' · '}زبان‌ها: {group.audios.map((audio) => AUDIO_LABELS[audio]).join('، ')}
-                  {group.title.qualities.length ? ` · کیفیت کاتالوگ: ${group.title.qualities.map((q) => `${q}p`).join('، ')}` : ''}
-                </p>
-              </div>
-            </div>
-            <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-              {group.items.map((item) => (
-                <div key={item.entry.file.path} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[12px] font-medium" dir="ltr">{item.entry.file.fileName}</p>
-                    <p className="mt-0.5 flex flex-wrap gap-x-2.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                      <span>{item.quality ? `${item.quality}p` : 'کیفیت نامشخص'}</span>
-                      <span>{AUDIO_LABELS[item.audio]}</span>
-                      <span className="font-mono-num">{humanBytes(item.entry.file.sizeBytes)}</span>
-                      <span className={`exo-badge ${STATUS_TONES[item.entry.status]}`}>{STATUS_LABELS[item.entry.status]}</span>
-                      {item.entry.fileState !== 'available' ? (
-                        <span className={`exo-badge ${PATH_STATE_TONES[item.entry.fileState]}`}>{PATH_STATE_LABELS[item.entry.fileState]}</span>
-                      ) : null}
-                      {item.entry.queuedJobId ? <span className="exo-badge exo-badge-accent">در صف انتقال</span> : null}
-                      {item.duplicate ? <span className="exo-badge exo-badge-warning">کیفیت/زبان یکسان (نیازمند بررسی هش)</span> : null}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      className="exo-btn"
-                      onClick={() => {
-                        setStatusFilter('all');
-                        setOnlyInvalid(false);
-                        setOnlyRemaining(false);
-                        setSelectedPath(item.entry.file.path);
-                        onSectionChange('review');
-                      }}
-                    >
-                      بررسی تطبیق
-                    </button>
-                    {!item.entry.decision || item.entry.decision.action !== 'ignore' ? (
-                      <button
-                        type="button"
-                        className="exo-btn"
-                        onClick={() => updateDecision(item.entry.file.path, { action: 'ignore', at: Date.now() })}
-                      >
-                        نادیده گرفتن
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="exo-btn"
-                        onClick={() => updateDecision(item.entry.file.path, null)}
-                      >
-                        بازگردانی
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))
-      )}
     </div>
   );
 
@@ -2309,6 +2204,59 @@ export function OrganizerWorkspace({
       ? renderPreview()
       : renderReport();
 
+  const scanStatusVisible = scanning || scanInfo !== null || stats.scanned > 0;
+  const identifyPercent =
+    identifyProgress.total > 0
+      ? Math.max(0, Math.min(100, Math.round((identifyProgress.done / identifyProgress.total) * 100)))
+      : 0;
+  const scanStatusBar = scanStatusVisible ? (
+    <div
+      className="exo-surface mb-3 px-3.5 py-2.5"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          {scanning ? (
+            <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" style={{ color: 'var(--accent)' }} />
+          ) : (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--success, #4ade80)' }} />
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="text-[12px] font-medium">
+              {scanning ? 'اسکن و شناسایی در حال اجرا است' : 'وضعیت آخرین اسکن'}
+            </p>
+            <p className="mt-0.5 font-mono-num text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              {scanProgress.toLocaleString('fa-IR')} فایل اسکن شد
+              {identifyProgress.total > 0
+                ? ` · شناسایی ${identifyProgress.done.toLocaleString('fa-IR')} از ${identifyProgress.total.toLocaleString('fa-IR')}`
+                : ''}
+            </p>
+            {scanning && identifyProgress.total > 0 ? (
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--border)' }}>
+                <div
+                  className="h-full rounded-full transition-[width]"
+                  style={{ width: `${identifyPercent}%`, background: 'var(--accent)' }}
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {scanning ? (
+            <button type="button" className="exo-btn" onClick={handleCancelScan}>
+              توقف اسکن
+            </button>
+          ) : section !== 'scan' ? (
+            <button type="button" className="exo-btn" onClick={() => onSectionChange('scan')}>
+              مشاهده اسکن
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className="exo-scroll min-h-0 flex-1 overflow-y-auto" style={{ background: 'var(--bg)' }}>
       <div className="mx-auto max-w-[1400px] px-5 py-5 lg:px-7">
@@ -2316,7 +2264,7 @@ export function OrganizerWorkspace({
           <div>
             <h1 className="text-[19px] font-semibold">سازمان‌دهنده هوشمند</h1>
             <p className="mt-1 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-              اتصال واقعی به کاتالوگ آفلاین: شناسایی، بازبینی دستی، مدیریت نسخه‌ها، پیش‌نمایش و اجرای امن با موتور انتقال
+              اتصال واقعی به کاتالوگ آفلاین: شناسایی، بازبینی دستی، پیش‌نمایش و اجرای امن با موتور انتقال
             </p>
           </div>
           <nav className="flex flex-wrap items-center gap-1.5">
@@ -2348,20 +2296,7 @@ export function OrganizerWorkspace({
           </nav>
         </div>
 
-        {scanning ? (
-          <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-[#2997d5]/30 bg-[#2997d5]/10 px-3 py-2 text-[12px]" dir="rtl">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2997d5]" />
-            <span>
-              اسکن و شناسایی در جریان است: {scanProgress.toLocaleString('fa-IR')} فایل اسکن شد
-              {identifyProgress.total > 0
-                ? ` · شناسایی ${identifyProgress.done.toLocaleString('fa-IR')} از ${identifyProgress.total.toLocaleString('fa-IR')}`
-                : ''}
-            </span>
-            <button type="button" className="exo-btn" onClick={handleCancelScan}>
-              توقف اسکن
-            </button>
-          </div>
-        ) : null}
+        {scanStatusBar}
 
         {notice ? (
           <div className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-100">

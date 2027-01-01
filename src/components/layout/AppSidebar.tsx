@@ -11,7 +11,6 @@ import {
   FolderInput,
   HardDrive,
   History,
-  Layers,
   LayoutDashboard,
   ListChecks,
   ListVideo,

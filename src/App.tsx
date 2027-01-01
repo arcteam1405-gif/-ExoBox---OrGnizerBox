@@ -1134,8 +1134,6 @@ export default function App() {
                 ? 'اسکن منابع'
                 : organizerSection === 'review'
                 ? 'شناسایی و تطبیق'
-                : organizerSection === 'versions'
-                ? 'مدیریت نسخه‌ها'
                 : organizerSection === 'preview'
                 ? 'پیش‌نمایش سازمان‌دهی'
                 : 'اجرا و گزارش',
