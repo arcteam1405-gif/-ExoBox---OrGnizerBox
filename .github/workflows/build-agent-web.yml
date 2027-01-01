@@ -1,15 +1,23 @@
 name: Windows Agent Web Build
 
-# Builds, tests and publishes a PRE-RELEASE for every push to an agent/web/**
-# branch. It never touches the rolling `windows-latest` prerelease. The release
-# step is disabled for doc-only handoff commits that carry [skip ci].
+# Builds and tests every push to an agent/web/** branch. Pushing never
+# publishes a release: a pre-release is created only by a manual
+# workflow_dispatch run that sets the `publish` input to true. It never touches
+# the rolling `windows-latest` prerelease.
 on:
   push:
     branches:
       - 'agent/web/**'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a web agent pre-release after the build succeeds'
+        type: boolean
+        default: false
 
+# Least privilege by default; only the publish job can write a release.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: web-build-${{ github.ref }}
@@ -24,7 +32,7 @@ env:
 
 jobs:
   build:
-    name: Build, test and publish agent web prerelease
+    name: Build and test agent web prerelease
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -308,6 +316,26 @@ jobs:
           path: release/*
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    name: Publish agent web prerelease
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout exact pushed commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 20
+
+      - name: Download release files
+        uses: actions/download-artifact@v4
+        with:
+          name: web-build-${{ github.run_number }}
+          path: release
 
       - name: Publish agent web prerelease
         shell: pwsh
