@@ -185,7 +185,7 @@ def parse_detail(html: str, url: str, base_url: str) -> dict[str, Any]:
         except ValueError:
             imdb_rating = None
 
-    country_raw = _field(intro_text, ("کشور سازنده", "کشور", "محصول"))
+    country_raw = _field(intro_text, ("کشور سازنده", "محصول کشور", "کشور", "محصول"))
     countries = []
     for part in re.split(r"[,،/]| و ", country_raw):
         part = clean_text(part)
@@ -392,7 +392,7 @@ _CUT = ("دوست داشتم", "دوست نداشتم", "پخش تریلر", "ب
 
 
 def _field(text: str, labels: tuple[str, ...]) -> str:
-    stop = ("زبان", "کشور سازنده", "اکران", "انتشار", "مدت", "کیفیت", "انکودر",
+    stop = ("زبان", "کشور سازنده", "محصول کشور", "اکران", "انتشار", "مدت", "کیفیت", "انکودر",
             "تعداد قسمت‌ها", "میانگین حجم", "IMDb", "امتیاز", "بازیگران", "کارگردان",
             "نویسنده", "ژانر") + _CUT
     for label in labels:

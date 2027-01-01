@@ -154,14 +154,17 @@ def parse_detail(html: str, url: str, base_url: str) -> dict[str, Any]:
     url_animated = bool(re.search(r"/(?:anime|animation)(?:/|$)", urlparse(url).path.lower()))
     is_anime_genre = "انیمه" in genres or url_animated
     is_animation_genre = is_anime_genre or "انیمیشن" in genres
-    country_raw = _value_after(info_text or text, ("محصول", "کشور"))
+    country_labels = ("کشور سازنده", "محصول کشور", "کشور", "محصول")
+    country_raw = _value_after(info_text, country_labels)
+    if not country_raw:
+        country_raw = _value_after(text, country_labels)
     countries = [
         {"fa": clean_text(part), "iso": country_to_iso(clean_text(part))}
         for part in re.split(r"[,،/]| و ", country_raw)
-        if clean_text(part)
+        if clean_text(part) and len(clean_text(part)) <= 40
     ]
     if not countries and info_text:
-        warnings.append("country not mapped to ISO")
+        warnings.append("country label missing")
     languages = [
         language_fa(clean_text(part))
         for part in re.split(r"[,،/]| و ", _value_after(info_text, ("زبان",)))
@@ -536,15 +539,19 @@ def _dedupe_people(people: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _value_after(text: str, labels: tuple[str, ...]) -> str:
-    stop = ("محصول", "کشور", "زبان", "سال", "مدت", "رده سنی", "ژانر", "امتیاز", "IMDb",
-            "بازیگران", "کارگردان", "نویسنده", "زیرنویس", "دوبله", "خلاصه")
-    stop_pattern = "|".join(re.escape(word) for word in stop)
-    for label in labels:
+    stop = ("کشور سازنده", "محصول کشور", "محصول", "کشور", "زبان", "سال", "مدت",
+            "رده سنی", "ژانر", "امتیاز", "IMDb", "بازیگران", "کارگردان", "نویسنده",
+            "زیرنویس", "دوبله", "خلاصه")
+    stop_pattern = "|".join(re.escape(word) for word in sorted(stop, key=len, reverse=True))
+    for label in sorted(labels, key=len, reverse=True):
         match = re.search(
-            rf"{label}\s*[:：]?\s*(.+?)(?=\s*(?:{stop_pattern})\s*[:：]|\s(?:{stop_pattern})\b|$)",
+            rf"{re.escape(label)}(?![\w\u200c])\s*[:：]?\s*(.+?)"
+            rf"(?=[\s–—|,·-]*(?:{stop_pattern})\s*[:：]|[\s–—|·]+(?:{stop_pattern})\b|\s*[|–—·]|$)",
             text)
         if match:
-            return clean_text(match.group(1))[:80]
+            value = clean_text(match.group(1)).strip(" .،,|-–—·")
+            if value and value not in {"--", "—", "-"}:
+                return value[:80]
     return ""
 
 
