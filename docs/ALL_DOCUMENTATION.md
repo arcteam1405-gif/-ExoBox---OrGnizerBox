@@ -1748,7 +1748,7 @@ trailer_path, qualities, has_poster, has_banner, has_trailer, no_trailer, is_com
 | `CATALOG_DIR` | پوشه کاتالوگ/دیتابیس/رسانه (پیش‌فرض `<root>/catalog`) |
 | `STATE_DIR` | پوشه وضعیت/کوکی/لاگ (پیش‌فرض `<root>/state`) |
 | `CATALOG_SITES` | مسیر `sites.yaml` (پیش‌فرض `catalog_scraper/sites.yaml`) |
-| `F2M_USERNAME`, `F2M_PASSWORD` | اعتبارنامه Film2Media؛ در سورس پیش‌فرض‌هایی دارد (حساس؛ مقادیر نقل نشد) |
+| `FILM2MEDIA_USERNAME`, `FILM2MEDIA_PASSWORD` (نام‌های قدیمی `F2M_USERNAME`/`F2M_PASSWORD` هم پذیرفته می‌شوند) | اعتبارنامه Film2Media؛ در کد هیچ مقدار پیش‌فرضی ندارد |
 | `CATALOG_DELAY_MIN`, `CATALOG_DELAY_MAX` | تأخیر بین درخواست‌ها (پیش‌فرض 1.2 / 2.8 ثانیه) |
 | `CATALOG_MAX_RETRIES` | حداکثر تلاش HTTP (پیش‌فرض 4) |
 | `CATALOG_TIMEOUT` | timeout درخواست (پیش‌فرض 40 ثانیه) |

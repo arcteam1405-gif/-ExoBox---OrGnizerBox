@@ -213,7 +213,7 @@ python -m pytest catalog_scraper/tests -q
 | مشکل | راه‌حل |
 |---|---|
 | `GEO_BLOCKED` | فیلترشکن خاموش؛ اجرا از IP ایران (بقیه سایت‌ها ادامه می‌دهند) |
-| `login failed` / کپچا | کد ۵ رقمی تازه؛ حداکثر ۵ تلاش. کاربر `hddi2` است نه `hddi1` |
+| `login failed` / کپچا | کد ۵ رقمی تازه؛ حداکثر ۵ تلاش. کاربر و رمز از `FILM2MEDIA_USERNAME` و `FILM2MEDIA_PASSWORD` خوانده می‌شوند (پیش‌فرضی در کد نیست) |
 | صف خالی ماند | `sitemap.xml` باز نبود؛ `discover` از لیست‌ها استفاده می‌کند (`--max-pages`) |
 | UI دسکتاپ پیشرفت را نمی‌بیند | `state/catalog_status.json` و `catalog_run.log` را ببینید؛ `CATALOG_ROOT` را بررسی کنید |
 | تریلر دانلود نشد | ffmpeg/ffprobe نصب نیست یا فایل بزرگ‌تر از ۳۰۰MB بود (رد شده) |

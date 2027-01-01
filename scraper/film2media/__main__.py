@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 from .auth import LoginError
 from .captcha import build_solver
 from .compressor import check_environment as check_toolchain
-from .config import Settings
+from .config import CredentialsMissing, Settings
 from .http_client import HttpClient, RequestsClient
 from .scraper import Film2MediaScraper, ScrapeAborted
 from .utils import setup_logging
@@ -29,8 +29,8 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     auth = parser.add_argument_group("login")
-    auth.add_argument("--username", help="site username (default: env F2M_USERNAME or hddi1)")
-    auth.add_argument("--password", help="site password (default: env F2M_PASSWORD)")
+    auth.add_argument("--username", help="site username (default: env FILM2MEDIA_USERNAME)")
+    auth.add_argument("--password", help="site password (default: env FILM2MEDIA_PASSWORD)")
     auth.add_argument("--base-url", help="site base URL")
     auth.add_argument("--login-url", help="login page URL")
     auth.add_argument("--captcha-code", help="solve the first captcha with this code (non-interactive)")
@@ -181,6 +181,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check_env:
         return check_environment(settings, args)
+
+    try:
+        settings.require_credentials()
+    except CredentialsMissing as exc:
+        logger.error("%s", exc)
+        return 1
 
     logger.info("Output folder : %s", settings.output_dir)
     logger.info("JSON library : %s", settings.library_path)

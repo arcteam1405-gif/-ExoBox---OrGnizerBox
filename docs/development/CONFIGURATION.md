@@ -11,7 +11,7 @@
 | `CATALOG_DIR` | پوشه کاتالوگ/دیتابیس/رسانه (پیش‌فرض `<root>/catalog`) |
 | `STATE_DIR` | پوشه وضعیت/کوکی/لاگ (پیش‌فرض `<root>/state`) |
 | `CATALOG_SITES` | مسیر `sites.yaml` (پیش‌فرض `catalog_scraper/sites.yaml`) |
-| `F2M_USERNAME`, `F2M_PASSWORD` | اعتبارنامه Film2Media با پیش‌فرض خالی |
+| `FILM2MEDIA_USERNAME`, `FILM2MEDIA_PASSWORD` (نام‌های قدیمی `F2M_USERNAME`/`F2M_PASSWORD` هم پذیرفته می‌شوند) | اعتبارنامه Film2Media با پیش‌فرض خالی |
 | `CATALOG_DELAY_MIN`, `CATALOG_DELAY_MAX` | تأخیر بین درخواست‌ها (پیش‌فرض 1.2 / 2.8 ثانیه) |
 | `CATALOG_MAX_RETRIES` | حداکثر تلاش HTTP (پیش‌فرض 4) |
 | `CATALOG_TIMEOUT` | timeout درخواست (پیش‌فرض 40 ثانیه) |
@@ -76,7 +76,7 @@
 
 ## ورود پس از بازبینی امنیتی
 
-مقادیر پیش‌فرض حذف شدند. برای ورود تازه، `F2M_USERNAME` و `F2M_PASSWORD` را در محیط فرایند یا فایل محلی
+مقادیر پیش‌فرض حذف شدند. برای ورود تازه، `FILM2MEDIA_USERNAME` و `FILM2MEDIA_PASSWORD` را در محیط فرایند یا فایل محلی
 `catalog_scraper/.env` قرار دهید. اولویت بارگذاری با محیط، سپس فایل ریشه و سپس فایل بسته است.
 برای فایل‌ها `python-dotenv` لازم است. نشست معتبر همچنان قابل استفاده است. بدون اطلاعات لازم،
 `FatalLoginError` پیش از درخواست کپچا صادر می‌شود. در صورت استفاده از مقادیر قدیمی، مالک حساب باید آن‌ها را تغییر دهد.

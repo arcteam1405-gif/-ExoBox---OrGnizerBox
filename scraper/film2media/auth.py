@@ -272,6 +272,11 @@ class LoginManager:
         return self.login()
 
     def login(self) -> bool:
+        if not (self.settings.username or "").strip() or not self.settings.password:
+            raise FatalLoginError(
+                "Set FILM2MEDIA_USERNAME and FILM2MEDIA_PASSWORD (environment variables "
+                "or .env) or pass --username/--password before signing in"
+            )
         attempts = max(1, self.settings.captcha_retries)
         last_message = ""
 

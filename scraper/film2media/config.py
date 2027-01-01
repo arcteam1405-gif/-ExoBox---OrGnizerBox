@@ -37,12 +37,26 @@ def _float(value: str | None, default: float) -> float:
         return default
 
 
+class CredentialsMissing(RuntimeError):
+    """Raised when the Film2Media login credentials were not configured."""
+
+
+def _env(env, *names: str, default: str = "") -> str:
+    """Return the first non-empty value among ``names``."""
+    for name in names:
+        value = env.get(name)
+        if value:
+            return value
+    return default
+
+
 @dataclass
 class Settings:
     """Runtime settings.
 
-    Defaults follow the requested values: username ``hddi1``,
-    password ``27723398`` and the Film2Media domain.
+    Credentials are never hard-coded: ``FILM2MEDIA_USERNAME`` and
+    ``FILM2MEDIA_PASSWORD`` are read from the environment (the legacy
+    ``F2M_*`` aliases still work) or passed on the command line.
     """
 
     # --- site / auth -------------------------------------------------
@@ -53,8 +67,8 @@ class Settings:
     # Login page (form #authform). Empty means ``{base}/login``.
     login_url: str = ""
     profile_url: str = "{base}/profile/"
-    username: str = "hddi2"
-    password: str = "27723398"
+    username: str = ""
+    password: str = ""
     # Number of captcha attempts before giving up.
     captcha_retries: int = 5
     # How many times a single HTTP request is retried.
@@ -170,6 +184,23 @@ class Settings:
             folder.mkdir(parents=True, exist_ok=True)
         return self
 
+    def require_credentials(self) -> None:
+        """Fail fast (naming the variables, never their values) when login is impossible."""
+        missing = [
+            name
+            for name, value in (
+                ("FILM2MEDIA_USERNAME", self.username),
+                ("FILM2MEDIA_PASSWORD", self.password),
+            )
+            if not (value or "").strip()
+        ]
+        if missing:
+            raise CredentialsMissing(
+                "Missing Film2Media credentials: set "
+                + " and ".join(missing)
+                + " (environment variables or .env, or pass --username/--password)"
+            )
+
     # ---------------------------------------------------------------
     @classmethod
     def from_env(cls) -> "Settings":
@@ -183,12 +214,16 @@ class Settings:
 
         env = os.environ
         settings = cls()
-        settings.base_url = env.get("F2M_BASE_URL", settings.base_url)
+        settings.base_url = _env(
+            env, "FILM2MEDIA_BASE_URL", "F2M_BASE_URL", default=settings.base_url
+        )
         settings.start_url = env.get("F2M_START_URL", settings.start_url)
-        settings.login_url = env.get("F2M_LOGIN_URL", settings.login_url)
+        settings.login_url = _env(
+            env, "FILM2MEDIA_LOGIN_URL", "F2M_LOGIN_URL", default=settings.login_url
+        )
         settings.profile_url = env.get("F2M_PROFILE_URL", settings.profile_url)
-        settings.username = env.get("F2M_USERNAME", settings.username)
-        settings.password = env.get("F2M_PASSWORD", settings.password)
+        settings.username = _env(env, "FILM2MEDIA_USERNAME", "F2M_USERNAME")
+        settings.password = _env(env, "FILM2MEDIA_PASSWORD", "F2M_PASSWORD")
         settings.captcha_retries = _int(env.get("F2M_CAPTCHA_RETRIES"), settings.captcha_retries)
         settings.max_retries = _int(env.get("F2M_MAX_RETRIES"), settings.max_retries)
         settings.max_pages = _int(env.get("F2M_MAX_PAGES"), settings.max_pages)
