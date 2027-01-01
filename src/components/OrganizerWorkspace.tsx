@@ -161,8 +161,6 @@ function sectionIcon(id: OrganizerSection) {
       return ScanSearch;
     case 'review':
       return CircleHelp;
-    case 'versions':
-      return Layers;
     case 'preview':
       return PlayCircle;
     default:
@@ -716,7 +714,6 @@ export function OrganizerWorkspace({
     };
   }, [entries, identifiedEntries, counts]);
 
-  const versionData = useMemo(() => analyzeVersions(entries), [entries]);
   const seriesTrees = useMemo(() => seriesTreesFromEntries(entries), [entries]);
   const legacyGroups = useMemo(
     () => legacyFolderGroups(entries, manualGroups).filter(shouldDisplayLegacyGroup),
@@ -1125,7 +1122,6 @@ export function OrganizerWorkspace({
     dashboard: stats.ready,
     scan: entries.length,
     review: stats.needsReview + stats.unmatched,
-    versions: versionData.groups.length,
     preview: pendingRows.length,
     report: reportRows.length,
   };
@@ -1806,109 +1802,6 @@ export function OrganizerWorkspace({
         />
       </div>
       </div>
-    </div>
-  );
-
-  const renderVersions = () => (
-    <div className="space-y-3">
-      <div className="exo-surface p-3.5 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-        نسخه‌های مختلف یک فیلم یا قسمت کنار هم نمایش داده می‌شوند. هیچ نسخه‌ای فقط به دلیل شباهت عنوان حذف نمی‌شود؛
-        موارد تکراری واقعی (کیفیت و زبان یکسان برای یک قسمت) فقط علامت‌گذاری می‌شوند.
-        {' '}گروه‌ها: <span className="font-mono-num">{versionData.groups.length.toLocaleString('fa-IR')}</span>
-        {' '}· نسخه‌های اضافی تکراری: <span className="font-mono-num">{versionData.duplicateCount.toLocaleString('fa-IR')}</span>
-      </div>
-      {versionData.groups.length === 0 ? (
-        <div className="exo-surface p-6 text-center text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
-          هنوز اثر شناسایی‌شده‌ای برای مقایسه نسخه‌ها نیست.
-        </div>
-      ) : (
-        versionData.groups.map((group) => (
-          <div key={group.key} className="exo-surface overflow-hidden">
-            <div className="flex flex-wrap items-center gap-3 border-b p-3" style={{ borderColor: 'var(--border)' }}>
-              <CatalogPoster
-                path={group.title.posterPath}
-                title={group.title.titleFa || group.title.titleEn}
-                kind={group.title.kind}
-                className="h-[68px] w-[46px] shrink-0 rounded object-cover"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold">
-                  {group.title.titleFa || group.title.titleEn}
-                  {group.title.year ? <span className="font-mono-num text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>{group.title.year}</span> : null}
-                  <span className="exo-badge">{group.title.kind === 'series' ? 'سریال' : 'فیلم'}</span>
-                  {group.season !== null ? (
-                    <span className="font-mono-num exo-badge exo-badge-accent">
-                      فصل {group.season}{group.episode !== null ? ` · قسمت ${group.episode}` : ''}
-                    </span>
-                  ) : null}
-                  {group.hasDuplicates ? (
-                    <span className="exo-badge exo-badge-warning">نسخه تکراری دارد</span>
-                  ) : group.qualities.length > 1 || group.audios.length > 1 ? (
-                    <span className="exo-badge exo-badge-success">چند نسخه متفاوت</span>
-                  ) : null}
-                </p>
-                <p className="mt-0.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                  کیفیت‌های موجود در فایل‌ها: {group.qualities.length ? group.qualities.map((q) => `${q}p`).join('، ') : 'نامشخص'}
-                  {' · '}زبان‌ها: {group.audios.map((audio) => AUDIO_LABELS[audio]).join('، ')}
-                  {group.title.qualities.length ? ` · کیفیت کاتالوگ: ${group.title.qualities.map((q) => `${q}p`).join('، ')}` : ''}
-                </p>
-              </div>
-            </div>
-            <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-              {group.items.map((item) => (
-                <div key={item.entry.file.path} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[12px] font-medium" dir="ltr">{item.entry.file.fileName}</p>
-                    <p className="mt-0.5 flex flex-wrap gap-x-2.5 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                      <span>{item.quality ? `${item.quality}p` : 'کیفیت نامشخص'}</span>
-                      <span>{AUDIO_LABELS[item.audio]}</span>
-                      <span className="font-mono-num">{humanBytes(item.entry.file.sizeBytes)}</span>
-                      <span className={`exo-badge ${STATUS_TONES[item.entry.status]}`}>{STATUS_LABELS[item.entry.status]}</span>
-                      {item.entry.fileState !== 'available' ? (
-                        <span className={`exo-badge ${PATH_STATE_TONES[item.entry.fileState]}`}>{PATH_STATE_LABELS[item.entry.fileState]}</span>
-                      ) : null}
-                      {item.entry.queuedJobId ? <span className="exo-badge exo-badge-accent">در صف انتقال</span> : null}
-                      {item.duplicate ? <span className="exo-badge exo-badge-warning">کیفیت/زبان یکسان (نیازمند بررسی هش)</span> : null}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      className="exo-btn"
-                      onClick={() => {
-                        setStatusFilter('all');
-                        setOnlyInvalid(false);
-                        setOnlyRemaining(false);
-                        setSelectedPath(item.entry.file.path);
-                        onSectionChange('review');
-                      }}
-                    >
-                      بررسی تطبیق
-                    </button>
-                    {!item.entry.decision || item.entry.decision.action !== 'ignore' ? (
-                      <button
-                        type="button"
-                        className="exo-btn"
-                        onClick={() => updateDecision(item.entry.file.path, { action: 'ignore', at: Date.now() })}
-                      >
-                        نادیده گرفتن
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="exo-btn"
-                        onClick={() => updateDecision(item.entry.file.path, null)}
-                      >
-                        بازگردانی
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))
-      )}
     </div>
   );
 
