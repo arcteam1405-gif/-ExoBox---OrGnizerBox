@@ -184,6 +184,14 @@ export function Film2MediaWorkspace({ initialQuery = '' }: { initialQuery?: stri
       if (catalogResult.status === 'fulfilled') setCatalog(catalogResult.value);
       if (storageResult.status === 'fulfilled') setStorage(storageResult.value);
       if (errorsResult.status === 'fulfilled') setErrorsState(errorsResult.value);
+      const results = [statusResult, catalogResult, storageResult, errorsResult];
+      const firstRejected = results.find(
+        (result): result is PromiseRejectedResult => result.status === 'rejected'
+      );
+      if (firstRejected) {
+        const reason = firstRejected.reason;
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
       return statusResult.status === 'fulfilled' ? statusResult.value : null;
     } finally {
       setErrorLoading(false);
