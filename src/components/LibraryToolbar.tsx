@@ -38,6 +38,8 @@ export type PosterSize = 'sm' | 'md' | 'lg';
 
 interface LibraryToolbarProps {
   section: LibrarySection;
+  animationSubFilter: 'all' | 'movie' | 'series';
+  onAnimationSubFilterChange: (value: 'all' | 'movie' | 'series') => void;
   searchQuery: string;
   sortField: SortField;
   sortDirection: SortDirection;
@@ -64,13 +66,22 @@ const SECTIONS: Array<{ id: LibrarySection; label: string }> = [
   { id: 'all', label: 'همه' },
   { id: 'movie', label: 'فیلم‌ها' },
   { id: 'series', label: 'سریال‌ها' },
+  { id: 'animation', label: 'انیمیشن‌ها' },
   { id: 'animation_movie', label: 'انیمیشن سینمایی' },
   { id: 'animation_series', label: 'انیمیشن سریالی' },
   { id: 'favorites', label: 'علاقه‌مندی‌ها' },
 ];
 
+const ANIMATION_SUB_FILTERS: Array<{ id: 'all' | 'movie' | 'series'; label: string }> = [
+  { id: 'all', label: 'همه' },
+  { id: 'movie', label: 'سینمایی' },
+  { id: 'series', label: 'سریالی' },
+];
+
 export function LibraryToolbar({
   section,
+  animationSubFilter,
+  onAnimationSubFilterChange,
   searchQuery,
   sortField,
   sortDirection,
@@ -133,6 +144,33 @@ export function LibraryToolbar({
               );
             })}
           </div>
+          {section === 'animation' ? (
+            <div
+              className="flex items-center gap-0.5 rounded-md border p-0.5"
+              style={{ borderColor: 'var(--border)' }}
+              role="group"
+              aria-label="نوع انیمیشن"
+            >
+              {ANIMATION_SUB_FILTERS.map((entry) => {
+                const active = animationSubFilter === entry.id;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => onAnimationSubFilterChange(entry.id)}
+                    className="rounded px-2 py-0.5 text-[11px] font-medium transition-colors"
+                    style={
+                      active
+                        ? { background: 'var(--accent-soft)', color: '#8fd0f4' }
+                        : { color: 'var(--text-secondary)' }
+                    }
+                  >
+                    {entry.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
           <span className="font-mono-num text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
             {resultCount.toLocaleString('fa-IR')} از {totalCount.toLocaleString('fa-IR')}
           </span>

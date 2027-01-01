@@ -17,6 +17,7 @@ import {
   type PlaybackSources,
 } from '../lib/desktop/playback';
 import { ensureLocalTrailer } from '../lib/desktop/api';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 import { parseTrailerUrl } from '../utils/trailer';
 import { artworkSource, PosterImage } from './PosterImage';
 
@@ -39,7 +40,7 @@ function formatRuntime(minutes: number | null | undefined): string | null {
 function mediaTypeLabel(item: MediaItem): string {
   if (item.mediaType === 'series') return 'سریال';
   if (item.mediaType === 'animation') {
-    return item.animationFormat === 'series' ? 'انیمیشن سریالی' : 'انیمیشن سینمایی';
+    return isSeriesLike(item) ? 'انیمیشن سریالی' : 'انیمیشن سینمایی';
   }
   return 'فیلم';
 }

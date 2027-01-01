@@ -1,6 +1,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { Film, Loader2, Search } from 'lucide-react';
 import type { F2mItem } from '../lib/desktop/types';
+import { hasAnimationGenre } from '../lib/desktop/mediaKind';
 
 interface CatalogSearchResultsProps {
   query: string;
@@ -85,6 +86,11 @@ export function CatalogSearchResults({
                 <span className="absolute top-1 right-1 rounded bg-black/70 px-1 py-0.5 text-[9.5px] text-white/80">
                   {siteLabel(item.site)}
                 </span>
+                {item.isAnimation || hasAnimationGenre(item.genres) ? (
+                  <span className="absolute top-1 left-1 rounded bg-fuchsia-500/80 px-1 py-0.5 text-[9.5px] text-white">
+                    انیمیشن
+                  </span>
+                ) : null}
               </div>
               <div className="space-y-0.5 p-1.5">
                 <p className="truncate text-[11.5px] font-medium text-white" title={item.title}>

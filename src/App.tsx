@@ -96,6 +96,7 @@ import {
   persistSiteProfiles,
 } from './lib/desktop/persistence';
 import { isDesktop, listenDesktopEvent, toDisplayError } from './lib/desktop/tauri';
+import { isSeriesLike } from './lib/desktop/mediaKind';
 
 const STORAGE_KEY = 'cinemamac_library_v1';
 
@@ -462,15 +463,10 @@ export default function App() {
       series: cards.filter((i) => i.mediaType === 'series').length,
       animation: cards.filter((i) => i.mediaType === 'animation').length,
       animationMovie: cards.filter(
-        (i) =>
-          i.mediaType === 'animation' &&
-          i.animationFormat !== 'series' &&
-          !(i.seasons && i.seasons.length > 0)
+        (i) => i.mediaType === 'animation' && !isSeriesLike(i)
       ).length,
       animationSeries: cards.filter(
-        (i) =>
-          i.mediaType === 'animation' &&
-          (i.animationFormat === 'series' || (i.seasons && i.seasons.length > 0))
+        (i) => i.mediaType === 'animation' && isSeriesLike(i)
       ).length,
       incomplete: incompleteCount,
       complete: cards.length - incompleteCount,
@@ -576,26 +572,22 @@ export default function App() {
       if (libraryFilters.assetGap === 'no_poster' && posterInfo(item).usable) return false;
       if (libraryFilters.assetGap === 'no_banner' && backdropInfo(item).usable) return false;
 
-      if (!activeGenre && !actorFilterKey) {
-        if (activeFilter === 'movie' && item.mediaType !== 'movie') return false;
-        if (activeFilter === 'series' && item.mediaType !== 'series') return false;
-        const isAnimSeriesItem =
-          item.animationFormat === 'series' ||
-          (item.seasons && item.seasons.length > 0);
-        if (activeFilter === 'animation') {
-          if (item.mediaType !== 'animation') return false;
-          if (animationSubFilter === 'movie' && isAnimSeriesItem) return false;
-          if (animationSubFilter === 'series' && !isAnimSeriesItem) return false;
-        }
-        if (activeFilter === 'animation_movie') {
-          if (item.mediaType !== 'animation' || isAnimSeriesItem) return false;
-        }
-        if (activeFilter === 'animation_series') {
-          if (item.mediaType !== 'animation' || !isAnimSeriesItem) return false;
-        }
-        if (activeFilter === 'incomplete' && !isItemIncomplete(item)) return false;
-        if (activeFilter === 'complete' && isItemIncomplete(item)) return false;
+      if (activeFilter === 'movie' && item.mediaType !== 'movie') return false;
+      if (activeFilter === 'series' && item.mediaType !== 'series') return false;
+      const isAnimSeriesItem = isSeriesLike(item);
+      if (activeFilter === 'animation') {
+        if (item.mediaType !== 'animation') return false;
+        if (animationSubFilter === 'movie' && isAnimSeriesItem) return false;
+        if (animationSubFilter === 'series' && !isAnimSeriesItem) return false;
       }
+      if (activeFilter === 'animation_movie') {
+        if (item.mediaType !== 'animation' || isAnimSeriesItem) return false;
+      }
+      if (activeFilter === 'animation_series') {
+        if (item.mediaType !== 'animation' || !isAnimSeriesItem) return false;
+      }
+      if (activeFilter === 'incomplete' && !isItemIncomplete(item)) return false;
+      if (activeFilter === 'complete' && isItemIncomplete(item)) return false;
 
       if (q) {
         const haystack = [
@@ -1428,6 +1420,8 @@ export default function App() {
             {completionPanel(library,filteredItems,selectedId)}
             <LibraryToolbar
               section={activeLibrarySection}
+              animationSubFilter={animationSubFilter}
+              onAnimationSubFilterChange={setAnimationSubFilter}
               searchQuery={searchQuery}
               sortField={sortField}
               sortDirection={sortDirection}

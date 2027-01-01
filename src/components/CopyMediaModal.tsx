@@ -3,14 +3,7 @@ import { Copy, Loader2, X } from 'lucide-react';
 import type { MediaItem } from '../types/media';
 import { copyMediaToFolder } from '../lib/desktop/api';
 import { toDisplayError } from '../lib/desktop/tauri';
-
-function isSeries(item: MediaItem): boolean {
-  return (
-    item.mediaType === 'series' ||
-    (item.mediaType === 'animation' && item.animationFormat === 'series') ||
-    (item.seasons?.length ?? 0) > 0
-  );
-}
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 
 function episodePaths(item: MediaItem): Array<{ seasonKey: string; seasonNumber: number; label: string; path: string }> {
   const result: Array<{ seasonKey: string; seasonNumber: number; label: string; path: string }> = [];
@@ -37,7 +30,7 @@ interface CopyMediaModalProps {
 }
 
 export function CopyMediaModal({ item, onClose, onDone }: CopyMediaModalProps) {
-  const series = isSeries(item);
+  const series = isSeriesLike(item);
   const episodes = useMemo(() => (series ? episodePaths(item) : []), [series, item]);
   const seasonNumbers = useMemo(
     () => Array.from(new Set(episodes.map((entry) => entry.seasonNumber))).sort((a, b) => a - b),

@@ -89,6 +89,7 @@ const GROUPS: NavGroup[] = [
       { key: 'library:all', label: 'همه آثار', icon: Clapperboard, target: { type: 'library', section: 'all' } },
       { key: 'library:movie', label: 'فیلم‌ها', icon: Film, target: { type: 'library', section: 'movie' } },
       { key: 'library:series', label: 'سریال‌ها', icon: Tv, target: { type: 'library', section: 'series' } },
+      { key: 'library:animation', label: 'انیمیشن‌ها', icon: Shapes, target: { type: 'library', section: 'animation' } },
       { key: 'library:animation_movie', label: 'انیمیشن سینمایی', icon: Shapes, target: { type: 'library', section: 'animation_movie' } },
       { key: 'library:animation_series', label: 'انیمیشن سریالی', icon: ListVideo, target: { type: 'library', section: 'animation_series' } },
       { key: 'library:favorites', label: 'علاقه‌مندی‌ها', icon: Star, target: { type: 'library', section: 'favorites' } },
@@ -175,6 +176,7 @@ export function AppSidebar({
     if (item.key === 'library:all') return counts.all;
     if (item.key === 'library:movie') return counts.movie;
     if (item.key === 'library:series') return counts.series;
+    if (item.key === 'library:animation') return counts.animation;
     if (item.key === 'library:animation_movie') return counts.animationMovie;
     if (item.key === 'library:animation_series') return counts.animationSeries;
     if (item.key === 'library:favorites') return counts.favorites;

@@ -4,6 +4,7 @@ import type {
   LibraryHealthRun,
   LibraryHealthSummary,
 } from '../../lib/desktop/types';
+import { isSeriesLike } from '../../lib/desktop/mediaKind';
 
 export type HealthFilterKey =
   | 'all'
@@ -272,7 +273,7 @@ export function fileDisplayPath(file: LibraryHealthFile): string {
 }
 
 export function recordTypeLabel(record: LibraryHealthRecord): string {
-  if (record.mediaRole === 'episode' || record.mediaType === 'series') {
+  if (record.mediaRole === 'episode' || isSeriesLike(record)) {
     if (record.seasonNumber !== null || record.episodeNumber !== null) {
       const season = record.seasonNumber !== null ? `S${String(record.seasonNumber).padStart(2, '0')}` : '';
       const episode = record.episodeNumber !== null ? `E${String(record.episodeNumber).padStart(2, '0')}` : '';

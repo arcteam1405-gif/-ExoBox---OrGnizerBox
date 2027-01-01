@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { MediaItem, TmdbDetailsResult, TmdbSearchResult } from '../types/media';
 import { fetchTmdbDetails, searchTmdb } from '../lib/desktop/api';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 
 interface MetadataVerificationProps {
   library: MediaItem[];
@@ -70,13 +71,6 @@ function overlapRatio(left: string[], right: string[]): number {
   let shared = 0;
   for (const value of a) if (b.has(value)) shared += 1;
   return shared / Math.min(a.size, b.size);
-}
-
-function isSeriesLike(item: MediaItem): boolean {
-  return (
-    item.mediaType === 'series' ||
-    (item.mediaType === 'animation' && item.animationFormat === 'series')
-  );
 }
 
 function buildChecks(item: MediaItem, details: TmdbDetailsResult): FieldCheck[] {

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertCircle, Film, Loader2, Search, Shapes, Sparkles, Tv, X } from 'lucide-react';
 import type { MediaItem, MediaType, TmdbDetailsResult, TmdbSearchResult } from '../types/media';
 import { fetchTmdbDetails, searchTmdb } from '../lib/desktop/api';
+import { hasAnimationGenre, isSeriesLike } from '../lib/desktop/mediaKind';
 import { PosterImage } from './PosterImage';
 
 interface TmdbModalProps {
@@ -35,7 +36,7 @@ export function TmdbModal({
       setErrorMsg(null);
       if (targetItem) {
         setQuery(targetItem.originalTitle || targetItem.title);
-        setSearchType(targetItem.mediaType === 'series' ? 'tv' : 'movie');
+        setSearchType(isSeriesLike(targetItem) ? 'tv' : 'movie');
         setYear(targetItem.year ? String(targetItem.year) : '');
       } else {
         setQuery('');
@@ -96,7 +97,7 @@ export function TmdbModal({
         result.tmdbId
       );
 
-      const isAnimation = details.genres.some((g) => /انیمیشن|animation/i.test(g));
+      const isAnimation = hasAnimationGenre(details.genres);
       const resolvedMediaType: MediaType = isAnimation ? 'animation' : details.mediaType;
       const resolvedAnimationFormat =
         resolvedMediaType === 'animation'
@@ -108,8 +109,10 @@ export function TmdbModal({
       if (targetItem) {
         const merged: MediaItem = {
           ...targetItem,
-          mediaType: resolvedMediaType,
-          animationFormat: resolvedAnimationFormat ?? targetItem.animationFormat,
+          mediaType: targetItem.classificationOverride ? targetItem.mediaType : resolvedMediaType,
+          animationFormat: targetItem.classificationOverride
+            ? targetItem.animationFormat
+            : resolvedAnimationFormat,
           title: details.title || targetItem.title,
           originalTitle: details.originalTitle || targetItem.originalTitle,
           year: details.year ?? targetItem.year,

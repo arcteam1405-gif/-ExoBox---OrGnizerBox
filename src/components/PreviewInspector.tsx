@@ -30,6 +30,7 @@ import type {
   StorageDrive,
 } from '../types/media';
 import { getCompletionPercent, getMissingFields } from '../utils/completeness';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 import { computeRoutingPlan } from '../utils/driveOrganizer';
 import { formatFileSize } from '../utils/mediaScanner';
 import {
@@ -472,6 +473,7 @@ export function PreviewInspector({
                           nextType === 'animation'
                             ? draft.animationFormat || 'movie'
                             : undefined,
+                        classificationOverride: true,
                       });
                     }}
                     className="w-full rounded-lg border border-white/[0.1] bg-[#181a20] px-3 py-2 text-[13px] text-white focus:border-[#2997d5] focus:outline-none"
@@ -480,6 +482,11 @@ export function PreviewInspector({
                     <option value="series">سریال</option>
                     <option value="animation">انیمیشن</option>
                   </select>
+                  {draft.classificationOverride ? (
+                    <p className="mt-1 text-[10.5px] text-white/40">
+                      نوع اثر دستی انتخاب شده است.
+                    </p>
+                  ) : null}
                 </div>
                 {draft.mediaType === 'animation' ? (
                   <div>
@@ -491,6 +498,7 @@ export function PreviewInspector({
                         setDraft({
                           ...draft,
                           animationFormat: fmt,
+                          classificationOverride: true,
                           seasons:
                             fmt === 'series'
                               ? draft.seasons && draft.seasons.length > 0
@@ -560,11 +568,7 @@ export function PreviewInspector({
                 </div>
               </div>
 
-              {draft.mediaType === 'series' ||
-              (draft.mediaType === 'animation' &&
-                (draft.animationFormat === 'series' ||
-                  (draft.seasons && draft.seasons.length > 0) ||
-                  Boolean(draft.seasonsCount))) ? (
+              {isSeriesLike(draft) ? (
                 <SeasonEpisodesEditor
                   seasons={draft.seasons}
                   seasonsCount={draft.seasonsCount}
@@ -804,7 +808,7 @@ export function PreviewInspector({
                         {item.mediaType === 'series'
                           ? 'سریال'
                           : item.mediaType === 'animation'
-                          ? item.animationFormat === 'series'
+                          ? isSeriesLike(item)
                             ? 'انیمیشن سریالی'
                             : 'انیمیشن سینمایی'
                           : 'فیلم'}

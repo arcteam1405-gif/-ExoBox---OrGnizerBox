@@ -336,6 +336,7 @@ export interface F2mItem {
   overview: string;
   genres: string[];
   countries: string[];
+  isAnimation?: boolean;
   posterPath?: string | null;
   posterUrl?: string | null;
   backdropPath?: string | null;
@@ -1131,6 +1132,7 @@ export interface LibraryHealthRecord {
   mediaId: string;
   title: string;
   mediaType: string;
+  animationFormat?: string | null;
   mediaRole: string | null;
   seriesId: string | null;
   seasonNumber: number | null;

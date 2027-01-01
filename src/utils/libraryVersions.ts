@@ -10,7 +10,8 @@
  * version; they are never merged or deleted here.
  */
 import type { MediaItem } from '../types/media';
-import { isSeriesMediaItem, mediaIdentityKeys } from '../components/organizer/model';
+import { mediaIdentityKeys } from '../components/organizer/model';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 import { posterInfo, trailerInfo } from './mediaState';
 
 export interface LibraryVersionGroup {
@@ -66,7 +67,7 @@ export function versionDisplayName(item: MediaItem): string {
 }
 
 export function workIdentityKey(item: MediaItem): string {
-  if (isSeriesMediaItem(item)) {
+  if (isSeriesLike(item)) {
     const identity = mediaIdentityKeys(item);
     return `series:${identity.episodeKey}`;
   }

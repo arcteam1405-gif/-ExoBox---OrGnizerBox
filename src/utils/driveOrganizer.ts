@@ -1,5 +1,6 @@
 import { moveMediaToDriveNative } from '../lib/desktop/media';
 import { isDesktop } from '../lib/desktop/tauri';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 import {
   buildPlanForDrive,
   getCategoryLabelFa,
@@ -381,16 +382,13 @@ export async function executeBrowserDriveTransfer(params: {
     }
 
     let movedCount = 0;
-    const isSeriesLike =
-      item.mediaType === 'series' ||
-      (item.mediaType === 'animation' && item.animationFormat === 'series');
 
     for (let idx = 0; idx < files.length; idx++) {
       const file = files[idx];
       onProgress?.(Math.round((idx / files.length) * 100), file.name);
 
       let writeDir = targetRootDir;
-      if (isSeriesLike) {
+      if (isSeriesLike(item)) {
         const rel =
           (file as File & { relativeFolderPath?: string }).relativeFolderPath ||
           file.webkitRelativePath ||

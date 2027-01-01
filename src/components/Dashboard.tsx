@@ -10,12 +10,14 @@ import {
   PlayCircle,
   Plus,
   RefreshCw,
+  Shapes,
   Tv,
   UploadCloud,
 } from 'lucide-react';
 import type { ActorProfile, MediaItem, StorageDrive } from '../types/media';
 import { getStorageOverview, listTransferJobs, type StorageOverview, type TransferJobView } from '../lib/desktop/api';
 import { isDesktop } from '../lib/desktop/tauri';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 import { isItemIncomplete } from '../utils/completeness';
 import type { NavTarget } from './layout/navigation';
 import { PosterImage } from './PosterImage';
@@ -81,7 +83,13 @@ export function Dashboard({
 
   const stats = useMemo(() => {
     const movies = library.filter((item) => item.mediaType === 'movie').length;
-    const series = library.filter((item) => item.mediaType === 'series' || (item.mediaType === 'animation' && item.animationFormat === 'series')).length;
+    const series = library.filter((item) => item.mediaType === 'series').length;
+    const animationMovies = library.filter(
+      (item) => item.mediaType === 'animation' && !isSeriesLike(item)
+    ).length;
+    const animationSeries = library.filter(
+      (item) => item.mediaType === 'animation' && isSeriesLike(item)
+    ).length;
     const files = library.reduce((total, item) => {
       const episodes = (item.seasons || []).reduce((sum, season) => sum + (season.episodeFiles?.length || season.episodeCount || 0), 0);
       return total + Math.max(episodes, item.mediaFiles?.primaryFileName ? 1 : 0);
@@ -90,7 +98,7 @@ export function Dashboard({
     const recent = [...library].sort((a, b) => b.createdAt - a.createdAt).slice(0, 6);
     const activeJobs = jobs.filter((job) => ['running', 'queued', 'paused', 'finalizing'].includes(job.state));
     const offlineDrives = overview ? overview.drives.filter((drive) => !drive.online).length : 0;
-    return { movies, series, files, incomplete, recent, activeJobs, offlineDrives };
+    return { movies, series, animationMovies, animationSeries, files, incomplete, recent, activeJobs, offlineDrives };
   }, [library, jobs, overview]);
 
   const totalStorage = overview?.totalCapacityOnlineBytes ?? 0;
@@ -108,9 +116,16 @@ export function Dashboard({
     {
       label: 'سریال‌ها',
       value: stats.series.toLocaleString('fa-IR'),
-      hint: 'سریال و انیمیشن سریالی',
+      hint: 'در کتابخانه',
       icon: Tv,
       onClick: () => onNavigate({ type: 'library', section: 'series' }),
+    },
+    {
+      label: 'انیمیشن',
+      value: (stats.animationMovies + stats.animationSeries).toLocaleString('fa-IR'),
+      hint: `${stats.animationMovies.toLocaleString('fa-IR')} سینمایی · ${stats.animationSeries.toLocaleString('fa-IR')} سریالی`,
+      icon: Shapes,
+      onClick: () => onNavigate({ type: 'library', section: 'animation' }),
     },
     {
       label: 'کل فایل‌ها',

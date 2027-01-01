@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { MediaItem, SortField, ViewMode } from '../types/media';
 import { isItemIncomplete } from '../utils/completeness';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 import { PosterImage } from './PosterImage';
 import {
   groupLibraryVersions,
@@ -313,7 +314,7 @@ export function MediaGrid({
                             {item.mediaType === 'series'
                               ? 'سریال'
                               : item.mediaType === 'animation'
-                              ? item.animationFormat === 'series'
+                              ? isSeriesLike(item)
                                 ? 'انیمیشن سریالی'
                                 : 'انیمیشن سینمایی'
                               : 'فیلم'}
@@ -524,7 +525,7 @@ export function MediaGrid({
                     {item.mediaType === 'series'
                       ? 'سریال'
                       : item.mediaType === 'animation'
-                      ? item.animationFormat === 'series'
+                      ? isSeriesLike(item)
                         ? 'انیمیشن سریالی'
                         : 'انیمیشن سینمایی'
                       : 'فیلم'}
