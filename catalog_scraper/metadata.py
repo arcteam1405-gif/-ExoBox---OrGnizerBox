@@ -71,6 +71,22 @@ COUNTRY_CANON = {
     "CZ": ("چک", "CZ"), "HU": ("مجارستان", "HU"), "FI": ("فنلاند", "FI"),
     "PT": ("پرتغال", "PT"), "GR": ("یونان", "GR"), "UA": ("اوکراین", "UA"),
     "RO": ("رومانی", "RO"), "BG": ("بلغارستان", "BG"),
+    "MY": ("مالزی", "MY"), "ID": ("اندونزی", "ID"), "KE": ("کنیا", "KE"),
+    "ZA": ("آفریقای جنوبی", "ZA"), "CO": ("کلمبیا", "CO"), "SG": ("سنگاپور", "SG"),
+    "LU": ("لوکزامبورگ", "LU"), "IS": ("ایسلند", "IS"), "CL": ("شیلی", "CL"),
+    "RS": ("صربستان", "RS"), "MA": ("مراکش", "MA"), "LT": ("لیتوانی", "LT"),
+    "HR": ("کرواسی", "HR"), "MT": ("مالت", "MT"), "SK": ("اسلواکی", "SK"),
+    "CY": ("قبرس", "CY"), "LV": ("لتونی", "LV"), "JO": ("اردن", "JO"),
+    "EE": ("استونی", "EE"), "SI": ("اسلوونی", "SI"), "GE": ("گرجستان", "GE"),
+    "NG": ("نیجریه", "NG"), "LB": ("لبنان", "LB"), "TN": ("تونس", "TN"),
+    "PE": ("پرو", "PE"), "DZ": ("الجزایر", "DZ"), "KZ": ("قزاقستان", "KZ"),
+    "BA": ("بوسنی و هرزگوین", "BA"), "DO": ("جمهوری دومینیکن", "DO"),
+    "KH": ("کامبوج", "KH"), "SN": ("سنگال", "SN"), "PR": ("پورتوریکو", "PR"),
+    "MK": ("مقدونیه شمالی", "MK"), "UY": ("اروگوئه", "UY"), "PS": ("فلسطین", "PS"),
+    "PA": ("پاناما", "PA"), "MD": ("مولداوی", "MD"), "EC": ("اکوادور", "EC"),
+    "SY": ("سوریه", "SY"), "MN": ("مغولستان", "MN"), "BD": ("بنگلادش", "BD"),
+    "BY": ("بلاروس", "BY"), "XK": ("کوسوو", "XK"), "LY": ("لیبی", "LY"),
+    "BS": ("باهاما", "BS"), "KP": ("کره شمالی", "KP"),
 }
 
 # مسیر URL فقط وقتی نشانه انیمه/انیمیشن است که قطعه کامل باشد، نه بخشی از نام انگلیسی.
@@ -192,6 +208,50 @@ def is_iranian_countries(countries: list[dict[str, Any]]) -> bool:
     return False
 
 
+_IRAN_MARKER_RE = re.compile(
+    r"(?:^|[\s\-،,.(])(?:ایران|ایرانی|Iranian)(?:$|[\s\-،,.)])",
+    re.IGNORECASE,
+)
+
+
+def infer_iran_country(
+    result: dict[str, Any], countries: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], int]:
+    """Infer Iran only from explicit production-origin evidence.
+
+    Explicit countries always win. Persian display text alone is not proof of
+    origin (Iranian sites translate foreign titles), so only explicit Iranian
+    markers or a Persian language value trigger the inferred flag.
+    """
+    if countries:
+        return countries, 0
+    texts: list[str] = []
+    for key in ("title_fa", "title_en", "plot_fa", "synopsis_full", "synopsis_short"):
+        value = result.get(key)
+        if isinstance(value, str) and value:
+            texts.append(value)
+    aliases = result.get("aka")
+    if isinstance(aliases, str):
+        try:
+            aliases = json.loads(aliases)
+        except (TypeError, json.JSONDecodeError):
+            aliases = [aliases]
+    if isinstance(aliases, list):
+        texts.extend(str(alias) for alias in aliases if alias)
+    languages = result.get("languages")
+    if isinstance(languages, str):
+        try:
+            languages = json.loads(languages)
+        except (TypeError, json.JSONDecodeError):
+            languages = [languages]
+    language_text = " ".join(str(item) for item in (languages or []))
+    explicit = any(_IRAN_MARKER_RE.search(text) for text in texts)
+    persian_language = "فارسی" in language_text or "persian" in language_text.lower()
+    if explicit or persian_language:
+        return [{"fa": "ایران", "iso": "IR"}], 1
+    return countries, 0
+
+
 # ---------------------------------------------------------------------------
 # derivation
 # ---------------------------------------------------------------------------
@@ -233,6 +293,7 @@ def derive_fields(result: dict[str, Any]) -> dict[str, Any]:
     kind = _type_of(result)
     genres = _raw_genres(result)
     countries = normalize_countries(result.get("countries"))
+    countries, country_inferred = infer_iran_country(result, countries)
     # تشخیص انیمه/انیمیشن فقط از نشانه‌های مطمئن: ژانر منبع، مسیر URL یا عنوان.
     # متن کامل صفحه شامل منوی سایت است و هرگز نباید ملاک باشد.
     url = str(result.get("url") or "")
@@ -263,6 +324,7 @@ def derive_fields(result: dict[str, Any]) -> dict[str, Any]:
         "genres_fa": genres,
         "genres": genres,
         "countries": countries,
+        "country_inferred": country_inferred,
         "plot_fa": plot,
         "is_iranian": int(is_iranian_countries(countries)),
     }
@@ -281,6 +343,7 @@ def enrich_result(result: dict[str, Any]) -> dict[str, Any]:
     result["is_iranian"] = derived["is_iranian"]
     result["genres_fa"] = derived["genres_fa"]
     result["countries"] = derived["countries"]
+    result["country_inferred"] = derived["country_inferred"]
     if "synopsis_full" in result or "plot_fa" in result:
         result["plot_fa"] = derived["plot_fa"]
         if not result.get("synopsis_full"):
