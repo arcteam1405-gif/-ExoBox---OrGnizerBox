@@ -22,10 +22,51 @@ export interface PlaybackSources extends NativePlaybackSources {
 }
 
 /**
+ * نتیجه resolve برای همان آیتم و همان مسیرها کوتاه‌مدت نگه داشته می‌شود تا
+ * بستن و باز کردن دوباره پنجره پخش، همان انتظار طولانی resolve را تکرار نکند.
+ */
+const CACHE_TTL_MS = 60_000;
+
+interface CachedSources {
+  mediaId: string;
+  sources: PlaybackSources;
+  expiresAt: number;
+}
+
+const cache = new Map<string, CachedSources>();
+const inFlight = new Map<string, Promise<PlaybackSources>>();
+
+function cacheKey(item: MediaItem): string {
+  return [
+    item.id,
+    item.sourcePath ?? '',
+    item.targetFolderPath ?? '',
+    item.mediaFiles?.primaryFilePath ?? '',
+    item.mediaFiles?.trailerPath ?? '',
+    item.trailerUrl?.trim() ?? '',
+  ].join('|');
+}
+
+/** پاک کردن نتیجه‌های نگهداری‌شده؛ برای یک آیتم یا همه. */
+export function invalidatePlaybackSources(mediaId?: string): void {
+  if (!mediaId) {
+    cache.clear();
+    inFlight.clear();
+    return;
+  }
+  for (const [key, entry] of cache) {
+    if (entry.mediaId === mediaId) cache.delete(key);
+  }
+}
+
+/**
  * مسیر واقعی فیلم و تریلر را از Rust می‌گیرد و به URL قابل پخش تبدیل می‌کند.
  * در نسخه وب فقط تریلر اینترنتی در دسترس است.
  */
-export async function resolvePlaybackSources(item: MediaItem): Promise<PlaybackSources> {
+export async function resolvePlaybackSources(
+  item: MediaItem,
+  options?: { fresh?: boolean }
+): Promise<PlaybackSources> {
   if (!isDesktop()) {
     const remote = item.trailerUrl?.trim() ?? '';
     return {
@@ -40,6 +81,34 @@ export async function resolvePlaybackSources(item: MediaItem): Promise<PlaybackS
     };
   }
 
+  const key = cacheKey(item);
+  if (!options?.fresh) {
+    const hit = cache.get(key);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.sources;
+    }
+    const pending = inFlight.get(key);
+    if (pending) {
+      return pending;
+    }
+  }
+
+  const request = fetchPlaybackSources(item).then(
+    (sources) => {
+      inFlight.delete(key);
+      cache.set(key, { mediaId: item.id, sources, expiresAt: Date.now() + CACHE_TTL_MS });
+      return sources;
+    },
+    (error: unknown) => {
+      inFlight.delete(key);
+      throw error;
+    }
+  );
+  inFlight.set(key, request);
+  return request;
+}
+
+async function fetchPlaybackSources(item: MediaItem): Promise<PlaybackSources> {
   try {
     const native = await invokeCommand<NativePlaybackSources>('resolve_playback_sources', {
       mediaId: item.id,
