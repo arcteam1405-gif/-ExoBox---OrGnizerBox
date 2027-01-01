@@ -63,7 +63,7 @@ python -m film2media --engine playwright --no-headless
 ## ۲) اجرا
 
 ```bash
-# اجرای معمولی (نام کاربری/رمز پیش‌فرض: hddi2 / 27723398)
+# اجرای معمولی (نام کاربری و رمز را در FILM2MEDIA_USERNAME / FILM2MEDIA_PASSWORD بگذارید)
 python -m film2media --max-pages 2
 
 # یا

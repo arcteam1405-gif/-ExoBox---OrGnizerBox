@@ -226,9 +226,15 @@ class Settings:
         if site_key == "f2m" and (self.f2m_username or self.f2m_password):
             return self.f2m_username, self.f2m_password
         prefix = site_key.upper()
+        prefixes = ["FILM2MEDIA", prefix] if site_key == "f2m" else [prefix]
+        for name in prefixes:
+            username = os.environ.get(f"{name}_USERNAME", "")
+            password = os.environ.get(f"{name}_PASSWORD", "")
+            if username or password:
+                return username, password
         return (
-            os.environ.get(f"{prefix}_USERNAME", "") or getattr(self, f"{site_key}_username", ""),
-            os.environ.get(f"{prefix}_PASSWORD", "") or getattr(self, f"{site_key}_password", ""),
+            getattr(self, f"{site_key}_username", ""),
+            getattr(self, f"{site_key}_password", ""),
         )
 
     def has_credentials(self, site_key: str) -> bool:
@@ -267,8 +273,12 @@ class Settings:
         if env.get("STATE_DIR"):
             settings.state_dir = Path(env["STATE_DIR"]).expanduser()
         settings.sites_file = Path(env.get("CATALOG_SITES", str(PACKAGE_DIR / "sites.yaml")))
-        settings.f2m_username = env.get("F2M_USERNAME", settings.f2m_username)
-        settings.f2m_password = env.get("F2M_PASSWORD", settings.f2m_password)
+        settings.f2m_username = env.get("FILM2MEDIA_USERNAME") or env.get(
+            "F2M_USERNAME", settings.f2m_username
+        )
+        settings.f2m_password = env.get("FILM2MEDIA_PASSWORD") or env.get(
+            "F2M_PASSWORD", settings.f2m_password
+        )
         settings.delay_min = _float(env.get("CATALOG_DELAY_MIN"), settings.delay_min)
         settings.delay_max = _float(env.get("CATALOG_DELAY_MAX"), settings.delay_max)
         settings.max_retries = _int(env.get("CATALOG_MAX_RETRIES"), settings.max_retries)
