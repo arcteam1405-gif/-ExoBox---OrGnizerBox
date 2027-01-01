@@ -1,7 +1,8 @@
 name: Integration Checks (read-only)
 
-# Read-only test gate for the `integration` branch and pull requests into it.
-# It never creates releases, never pushes commits and never needs write scopes.
+# Read-only test gate for the `integration` branch and pull requests into
+# `integration` or `main`. It never creates releases, never pushes commits and
+# never needs write scopes.
 on:
   push:
     branches:
@@ -9,6 +10,7 @@ on:
   pull_request:
     branches:
       - integration
+      - main
 
 permissions:
   contents: read
@@ -130,7 +132,7 @@ jobs:
           cargo test --manifest-path src-tauri/transfer_engine/Cargo.toml --locked --target x86_64-pc-windows-gnu
           if ($LASTEXITCODE -ne 0) { throw "transfer_engine tests failed with exit code $LASTEXITCODE" }
 
-      - name: Rust library tests (playback, backfill, completion, media, organizer, isolation)
+      - name: Rust library tests (playback, backfill, completion, media, organizer, provider, isolation)
         shell: pwsh
         run: |
           $filters = @(
@@ -138,6 +140,7 @@ jobs:
             'commands::backfill::',
             'commands::media::',
             'commands::organizer::',
+            'provider_tests::',
             'debug_isolation::'
           )
           foreach ($filter in $filters) {
