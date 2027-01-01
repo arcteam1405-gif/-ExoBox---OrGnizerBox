@@ -186,10 +186,15 @@ pub fn strip_trailing_separators(raw: &str) -> String {
     let trimmed = raw.trim();
     let stripped = trimmed.trim_end_matches(['\\', '/']);
     if stripped.is_empty() {
-        trimmed.to_string()
-    } else {
-        stripped.to_string()
+        return trimmed.to_string();
     }
+    // A bare drive root such as `J:` must keep a separator so Path::join stays
+    // absolute instead of producing a drive-relative `J:folder` path.
+    let bytes = stripped.as_bytes();
+    if bytes.len() == 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        return format!("{}\\", stripped);
+    }
+    stripped.to_string()
 }
 
 #[cfg(test)]

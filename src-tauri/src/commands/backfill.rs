@@ -54,6 +54,7 @@ pub struct BackfillPlan {
     pub changes: Vec<BackfillChange>,
 }
 
+#[derive(Clone)]
 struct CatalogTitle {
     id: String,
     is_series: bool,

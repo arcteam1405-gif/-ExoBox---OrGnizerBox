@@ -58,6 +58,8 @@ interface LibraryToolbarProps {
   onPosterSizeChange: (size: PosterSize) => void;
   onFiltersChange: (filters: LibraryFilters) => void;
   onClearFilters: () => void;
+  onCleanupDuplicates?: () => void;
+  dedupeBusy?: boolean;
 }
 
 const SECTIONS: Array<{ id: LibrarySection; label: string }> = [
@@ -66,6 +68,7 @@ const SECTIONS: Array<{ id: LibrarySection; label: string }> = [
   { id: 'series', label: 'سریال‌ها' },
   { id: 'animation_movie', label: 'انیمیشن سینمایی' },
   { id: 'animation_series', label: 'انیمیشن سریالی' },
+  { id: 'kids', label: 'کودکان' },
   { id: 'favorites', label: 'علاقه‌مندی‌ها' },
 ];
 
@@ -91,6 +94,8 @@ export function LibraryToolbar({
   onPosterSizeChange,
   onFiltersChange,
   onClearFilters,
+  onCleanupDuplicates,
+  dedupeBusy,
 }: LibraryToolbarProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
@@ -159,6 +164,17 @@ export function LibraryToolbar({
                 </button>
               ) : null}
             </div>
+            {onCleanupDuplicates ? (
+              <button
+                type="button"
+                onClick={onCleanupDuplicates}
+                disabled={dedupeBusy}
+                title="حذف نسخه‌های تکراری با حجم و محتوای یکسان (انتقال به سطل بازیافت)"
+                className="exo-btn h-8 px-2.5 py-0 text-[11px]"
+              >
+                {dedupeBusy ? 'در حال بررسی…' : 'پاک‌سازی تکراری‌ها'}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => setAdvancedOpen((value) => !value)}

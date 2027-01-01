@@ -114,6 +114,65 @@ fn source_key(item: &MediaItem) -> Option<String> {
         item.media_files.as_ref()?.source_path_hint.as_deref()))
 }
 
+/// Lower-cased base name of the row's physical file: the source path first,
+/// then the primary file name. Two rows whose files differ are two records.
+fn movie_file_name(item: &MediaItem) -> Option<String> {
+    let basename = |value: &str| -> Option<String> {
+        value
+            .rsplit(['/', '\'])
+            .next()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_lowercase)
+    };
+    if let Some(path) = source_key(item) {
+        if let Some(name) = basename(&path) {
+            return Some(name);
+        }
+    }
+    item.media_files
+        .as_ref()
+        .and_then(|meta| meta.primary_file_name.as_deref())
+        .and_then(basename)
+}
+
+/// Same movie work AND the same physical file (avoids duplicate rows for a
+/// film that was imported/transferred several times, while a different
+/// release of the same title/year — 1080p vs 720p, film vs UHD — keeps its
+/// own record). Series episodes never use this relaxed match.
+fn same_movie_work(left: &MediaItem, right: &MediaItem) -> bool {
+    if is_series_like(left) || is_series_like(right) {
+        return false;
+    }
+    match (movie_file_name(left), movie_file_name(right)) {
+        (Some(a), Some(b)) if a == b => {}
+        _ => return false,
+    }
+    // The base name alone does not prove one physical file: two files with the
+    // same name on different drives or folders can be different content. When
+    // both rows know their size, the sizes must agree.
+    let size = |v: &MediaItem| {
+        v.media_files
+            .as_ref()
+            .and_then(|meta| meta.total_size_bytes)
+            .filter(|bytes| *bytes > 0)
+    };
+    if let (Some(a), Some(b)) = (size(left), size(right)) {
+        if a != b {
+            return false;
+        }
+    }
+    if matches!((left.tmdb_id, right.tmdb_id), (Some(a), Some(b)) if a > 0 && b > 0) {
+        return left.tmdb_id == right.tmdb_id;
+    }
+    if matches!((left.year, right.year), (Some(a), Some(b)) if a != b) {
+        return false;
+    }
+    let left_title = normalize_title(left.original_title.as_deref().unwrap_or(&left.title));
+    let right_title = normalize_title(right.original_title.as_deref().unwrap_or(&right.title));
+    !left_title.is_empty() && left_title == right_title
+}
+
 fn identity_matches(left: &MediaItem, right: &MediaItem) -> bool {
     if is_series_like(left) != is_series_like(right) { return false; }
     if matches!((left.tmdb_id, right.tmdb_id), (Some(a), Some(b)) if a>0 && b>0 && a!=b) {
@@ -1346,6 +1405,16 @@ pub async fn upsert_item(pool: &SqlitePool, item: &MediaItem) -> Result<String, 
     query.push_bind(&item.id);
     if let Some(path) = source {
         query.push(r" OR lower(replace(rtrim(source_path, '/\'), '\', '/')) = ").push_bind(path);
+        // Movie rows with no exact id/source match still merge into an existing
+        // record of the same work (prevents duplicate cards on repeated moves).
+        if !is_series_like(item) {
+            if let Some(provider) = item.tmdb_id.filter(|n| *n > 0) {
+                query.push(" OR (tmdb_id = ").push_bind(provider).push(")");
+            }
+            if let Some(year) = item.year {
+                query.push(" OR (year = ").push_bind(year).push(" AND lower(title) = lower(").push_bind(item.title.clone()).push("))");
+            }
+        }
     } else {
         if let Some(provider) = item.tmdb_id.filter(|n| *n>0) {
             query.push(" OR tmdb_id = ").push_bind(provider);
@@ -1374,7 +1443,13 @@ pub async fn upsert_item(pool: &SqlitePool, item: &MediaItem) -> Result<String, 
         attach_relations_on(&mut tx, std::slice::from_mut(&mut base)).await?;
         target = merge_media(&base, item);
     } else if exact.is_none() {
-        let mut candidates = rows.iter().map(row_to_media).filter(|base|identity_matches(base,item));
+        let mut candidates = rows.iter().map(row_to_media).filter(|base| {
+            if is_series_like(item) || is_series_like(base) {
+                identity_matches(base, item)
+            } else {
+                same_movie_work(base, item)
+            }
+        });
         if let Some(mut base) = candidates.next() {
             if candidates.next().is_some() {
                 return Err("چند رکورد سازگار پیدا شد. انتخاب فایل به بررسی دستی نیاز دارد.".into());

@@ -283,7 +283,7 @@ pub fn full_display_path(root_label: &str, relative: &str) -> String {
     if tail.is_empty() {
         root
     } else {
-        format!("{root}{separator}{tail}")
+        format!("{}{separator}{tail}", root.trim_end_matches(['\\', '/']))
     }
 }
 

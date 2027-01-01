@@ -293,6 +293,7 @@ pub fn run() {
             commands::files::inspect_paths,
             commands::files::reveal_path,
             commands::copy_media::copy_media_to_folder,
+            commands::dedupe::cleanup_duplicate_versions,
             commands::files::open_external_url,
             commands::files::reconcile_moved_status,
             // پروکسی محلی VLESS

@@ -1850,6 +1850,50 @@ async fn intelligence_provider_is_kind_scoped_and_never_chooses_arbitrary_releas
 }
 
 #[tokio::test]
+async fn same_file_name_with_different_content_stays_separate_and_a_move_still_merges() {
+    let dir = TempDir::new("file-identity");
+    let pool = pool_for(&dir).await;
+    let mut first = sample_item("film-a", "Dune");
+    first.year = Some(2021);
+    {
+        let meta = first.media_files.as_mut().unwrap();
+        meta.primary_file_name = Some("Dune.2021.mkv".into());
+        meta.total_size_bytes = Some(4_000_000);
+    }
+    first.source_path = Some("J:/Movies/Dune.2021.mkv".into());
+    assert_eq!(media::upsert_item(&pool, &first).await.unwrap(), "film-a");
+
+    // Same name, same title and year, different drive and different size:
+    // a different release, so it must stay its own record.
+    let mut other_drive = first.clone();
+    other_drive.id = "film-b".into();
+    other_drive.source_path = Some("K:/Movies/Dune.2021.mkv".into());
+    {
+        let meta = other_drive.media_files.as_mut().unwrap();
+        meta.source_path_hint = Some("K:/Movies/Dune.2021.mkv".into());
+        meta.total_size_bytes = Some(9_000_000);
+    }
+    assert_eq!(
+        media::upsert_item(&pool, &other_drive).await.unwrap(),
+        "film-b",
+        "the same file name on another drive with a different size is not the same file"
+    );
+
+    // The same physical file (same name and size) imported from a new folder
+    // still merges into the existing record.
+    let mut moved = first.clone();
+    moved.id = "film-c".into();
+    moved.source_path = Some("J:/Archive/Dune.2021.mkv".into());
+    moved.media_files.as_mut().unwrap().source_path_hint = Some("J:/Archive/Dune.2021.mkv".into());
+    assert_eq!(
+        media::upsert_item(&pool, &moved).await.unwrap(),
+        "film-a",
+        "a moved copy of the same file merges into the existing record"
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
 async fn intelligence_multi_episode_sqlite_roundtrip() {
     let dir=TempDir::new("multiple-episodes");
     let pool=pool_for(&dir).await;
