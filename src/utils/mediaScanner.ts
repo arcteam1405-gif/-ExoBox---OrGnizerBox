@@ -1,6 +1,7 @@
 import type { AnimationFormat, MediaFileMeta, MediaType, SeasonInfo } from '../types/media';
 import { cleanMediaTitle } from './htmlParser';
 import { syncSeriesSeasons } from './seasons';
+import { isAnimationName } from '../lib/desktop/mediaKind';
 
 const VIDEO_EXTENSIONS = new Set([
   'mp4',
@@ -171,7 +172,7 @@ export function scanMediaFilesList(rawFiles: File[]): ScannedVideoScanResult | n
     const synced = syncSeriesSeasons(rawSeasons);
     const fallbackTitleSource = rootName || folderNames[0] || 'سریال جدید';
     const cleaned = cleanMediaTitle(fallbackTitleSource);
-    const isAnimation = /anime|animation|انیمیشن|انیمه/i.test(fallbackTitleSource);
+    const isAnimation = isAnimationName(fallbackTitleSource);
 
     const primaryExt = videoFiles[0].name.split('.').pop()?.toUpperCase() || 'VIDEO';
 
@@ -206,7 +207,7 @@ export function scanMediaFilesList(rawFiles: File[]): ScannedVideoScanResult | n
     primaryEntry.segments.length >= 2 ? primaryEntry.segments[0] : primaryFile.name;
   const cleaned = cleanMediaTitle(folderOrFileName);
   const ext = primaryFile.name.split('.').pop()?.toUpperCase() || 'VIDEO';
-  const isAnimation = /anime|animation|انیمیشن|انیمه/i.test(folderOrFileName);
+  const isAnimation = isAnimationName(folderOrFileName);
 
   // If user selected a folder of 1 movie that clearly has multiple episode files (e.g., S01E01, E02...)
   const looksEpisodicFlat =

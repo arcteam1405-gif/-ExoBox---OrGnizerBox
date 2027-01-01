@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { getOrganizerCatalogInfo } from '../lib/desktop/api';
 import { invokeCommand, isDesktop } from '../lib/desktop/tauri';
 import type { MediaItem } from '../types/media';
-import { isSeriesMediaItem } from './organizer/model';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 
 interface Delta { field: string; before: unknown; after: unknown; source: string }
 interface Proposal {
@@ -213,8 +213,8 @@ export function useCompletion(
     const subset=!open ? [] : scope==='filtered'?filtered:library.filter(item=>{
       switch(scope){
         case 'selected':return item.id===selected;
-        case 'movie':return !isSeriesMediaItem(item);
-        case 'series':return isSeriesMediaItem(item);
+        case 'movie':return !isSeriesLike(item);
+        case 'series':return isSeriesLike(item);
         case 'animation':return item.mediaType==='animation';
         case 'poster':return !item.mediaFiles?.posterPath && !item.posterUrl;
         case 'banner':return !item.backdropUrl;

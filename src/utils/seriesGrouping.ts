@@ -1,17 +1,12 @@
 import type { MediaItem, SeasonInfo } from '../types/media';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 
 export interface SeriesCardGroup {
   card: MediaItem;
   episodes: MediaItem[];
 }
 
-function isSeriesRow(item: MediaItem): boolean {
-  return (
-    item.mediaType === 'series' ||
-    (item.mediaType === 'animation' &&
-      (item.animationFormat === 'series' || (item.seasons?.length ?? 0) > 0))
-  );
-}
+const isSeriesRow = (item: MediaItem): boolean => isSeriesLike(item);
 
 function seriesKey(item: MediaItem): string {
   const explicit = item.seriesId?.trim();

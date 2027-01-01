@@ -5,6 +5,7 @@ import {
   HardDrive,
   ListChecks,
   Search,
+  Shapes,
   Star,
   Tv,
   UploadCloud,
@@ -14,6 +15,7 @@ import {
 import type { ActorProfile, MediaItem, StorageDrive } from '../../types/media';
 import type { TransferJobView } from '../../lib/desktop/api';
 import { isItemIncomplete } from '../../utils/completeness';
+import { isSeriesLike } from '../../lib/desktop/mediaKind';
 
 interface GlobalSearchProps {
   open: boolean;
@@ -96,14 +98,32 @@ export function GlobalSearch({
       if (!haystack.includes(q)) continue;
       seenMedia.add(item.id);
       const isFileMatch = filePaths.toLowerCase().includes(q) && !item.title.toLowerCase().includes(q);
+      const seriesLike = isSeriesLike(item);
+      const isAnimation = item.mediaType === 'animation';
       out.push({
         id: `media-${item.id}`,
-        group: isItemIncomplete(item) ? 'موارد ناقص' : item.mediaType === 'series' ? 'سریال‌ها' : 'کتابخانه',
+        group: isItemIncomplete(item)
+          ? 'موارد ناقص'
+          : isAnimation
+          ? 'انیمیشن‌ها'
+          : seriesLike
+          ? 'سریال‌ها'
+          : 'کتابخانه',
         title: item.title,
-        subtitle: [item.originalTitle, item.year, item.mediaType === 'series' ? 'سریال' : 'فیلم']
+        subtitle: [
+          item.originalTitle,
+          item.year,
+          isAnimation
+            ? seriesLike
+              ? 'انیمیشن سریالی'
+              : 'انیمیشن سینمایی'
+            : seriesLike
+            ? 'سریال'
+            : 'فیلم',
+        ]
           .filter(Boolean)
           .join(' · '),
-        icon: isFileMatch ? Folder : item.mediaType === 'series' ? Tv : Film,
+        icon: isFileMatch ? Folder : isAnimation ? Shapes : seriesLike ? Tv : Film,
         onPick: () => {
           onSelectMedia(item);
           onClose();

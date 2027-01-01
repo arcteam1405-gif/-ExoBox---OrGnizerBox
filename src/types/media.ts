@@ -115,6 +115,8 @@ export interface MediaItem {
   episodeDate?: string | null;
   episodeTitle?: string | null;
   mediaRole?: string | null;
+  /** کاربر نوع اثر را دستی تعیین کرده؛ بازبینی خودکار نباید آن را بازنویسی کند. */
+  classificationOverride?: boolean;
   createdAt: number;
 }
 

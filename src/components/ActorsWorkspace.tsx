@@ -19,6 +19,7 @@ import {
 import type { ActorProfile, MediaItem, TmdbPersonResult } from '../types/media';
 import { getWorksForActor, normalizeActorKey } from '../utils/actors';
 import { fetchTmdbPerson, searchTmdbPerson } from '../lib/desktop/api';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 import { PosterImage } from './PosterImage';
 
 interface ActorsWorkspaceProps {
@@ -837,7 +838,7 @@ export function ActorsWorkspace({
                       );
                       const typeLabel =
                         work.mediaType === 'animation'
-                          ? work.animationFormat === 'series'
+                          ? isSeriesLike(work)
                             ? 'انیمیشن سریالی'
                             : 'انیمیشن سینمایی'
                           : work.mediaType === 'series'

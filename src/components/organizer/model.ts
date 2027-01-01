@@ -6,6 +6,7 @@ import type {
   PathStatus,
 } from '../../lib/desktop/types';
 import type { MediaItem } from '../../types/media';
+import { hasAnimationGenre, isSeriesLike } from '../../lib/desktop/mediaKind';
 
 export type OrganizerSection = 'dashboard' | 'scan' | 'review' | 'versions' | 'preview' | 'report';
 
@@ -611,7 +612,7 @@ export function titleIsInLibrary(title: OrganizerIdentifiedTitle | null, library
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
   return library.some((item) => {
-    if (isSeriesMediaItem(item) !== (title.kind === 'series')) return false;
+    if (isSeriesLike(item) !== (title.kind === 'series')) return false;
     if (item.seriesId && title.kind === 'series') return item.seriesId === title.id;
     if (item.tmdbId && title.tmdbId) return String(item.tmdbId) === title.tmdbId;
     if (!title.year || title.year !== item.year) return false;
@@ -632,8 +633,6 @@ export function recognitionBand(entry: Entry) {
   return 'نامشخص';
 }
 
-const ANIMATION_GENRE_PATTERN = /انیمیشن|انیمه|animation|anime/i;
-
 /** True when the catalog (or already-persisted genres) marks this title as animation. */
 export function isAnimationTitle(
   title: Pick<OrganizerIdentifiedTitle, 'isAnimation' | 'animationType' | 'genres'> | null | undefined
@@ -644,7 +643,7 @@ export function isAnimationTitle(
   if (animationType === 'animation_movie' || animationType === 'animation_series' || animationType === 'animation') {
     return true;
   }
-  return (title.genres ?? []).some((genre) => ANIMATION_GENRE_PATTERN.test(genre));
+  return hasAnimationGenre(title.genres);
 }
 
 /**
@@ -908,7 +907,7 @@ export function fileIdentityOfItem(item: MediaItem): string {
 
 export function mediaIdentityKeys(item: MediaItem): MediaIdentityKeys {
   const fileKey = fileIdentityOfItem(item);
-  if (!isSeriesMediaItem(item)) {
+  if (!isSeriesLike(item)) {
     return { seriesKey: null, seasonKey: null, episodeKey: `file:${fileKey}`, fileKey };
   }
   const seriesKey = seriesIdentityOf(item);
@@ -925,11 +924,9 @@ export function mediaIdentityKeys(item: MediaItem): MediaIdentityKeys {
   return { seriesKey, seasonKey, episodeKey, fileKey };
 }
 
+/** Compatibility export; delegates to the shared canonical helper. */
 export function isSeriesMediaItem(item: MediaItem): boolean {
-  return (
-    item.mediaType === 'series' ||
-    (item.mediaType === 'animation' && item.animationFormat === 'series')
-  );
+  return isSeriesLike(item);
 }
 
 export function aggregateSeries(items: MediaItem[]): SeriesTree[] {
@@ -937,7 +934,7 @@ export function aggregateSeries(items: MediaItem[]): SeriesTree[] {
   const seasons = new Map<string, SeriesTreeSeason>();
   const episodes = new Map<string, SeriesTreeEpisode>();
   for (const item of items) {
-    if (!isSeriesMediaItem(item)) continue;
+    if (!isSeriesLike(item)) continue;
     const seriesId = seriesIdentityOf(item);
     let tree = trees.get(seriesId);
     if (!tree) {
@@ -1680,7 +1677,7 @@ export function seriesTransferBlockReason(
   item: MediaItem,
   tech: { season: number | null; episode: number | null; mediaRole: string }
 ): string | null {
-  if (!isSeriesMediaItem(item)) return null;
+  if (!isSeriesLike(item)) return null;
   const seriesId = item.seriesId?.trim() || '';
   if (!seriesId) {
     return 'هویت سریال از کاتالوگ مشخص نیست؛ انتقال خودکار متوقف شد و نیاز به تأیید دستی دارد.';

@@ -24,6 +24,7 @@ import type {
   OrganizationStatus,
   StorageDrive,
 } from '../types/media';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 import {
   computeRoutingPlan,
   executeBrowserDriveTransfer,
@@ -1537,7 +1538,7 @@ export function DrivesWorkspace({
                           منتقل شد ✓ — باز کردن پوشه
                         </button>
                         {isDesktop() &&
-                        (item.mediaType === 'series' || item.animationFormat === 'series') ? (
+                        isSeriesLike(item) ? (
                           <button
                             type="button"
                             disabled={addingEpisodesId === item.id}

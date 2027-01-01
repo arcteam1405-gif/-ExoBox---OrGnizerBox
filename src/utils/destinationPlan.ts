@@ -6,10 +6,11 @@
  * `commands/organizer/series.rs`, `fsutil::sanitize_path_part`).
  */
 import type { DriveCategoryKey, MediaItem, RoutingPlan, StorageDrive } from '../types/media';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 
 export function getDriveCategoryKey(item: Pick<MediaItem, 'mediaType' | 'animationFormat'>): DriveCategoryKey {
   if (item.mediaType === 'animation') {
-    return item.animationFormat === 'series' ? 'animation_series' : 'animation_movie';
+    return isSeriesLike(item) ? 'animation_series' : 'animation_movie';
   }
   return item.mediaType;
 }
@@ -93,7 +94,7 @@ export function buildPlanForDrive(
 
   const subtypeFolder =
     item.mediaType === 'animation'
-      ? item.animationFormat === 'series'
+      ? isSeriesLike(item)
         ? 'انیمیشن سریالی'
         : 'انیمیشن سینمایی'
       : '';
@@ -103,9 +104,7 @@ export function buildPlanForDrive(
     typeof item.year === 'number' && item.year > 0 ? `${baseTitle} (${item.year})` : baseTitle;
 
   const template = drive?.pathTemplate || '{type}/{subtype}/{country}/{title}';
-  const seriesLike =
-    item.mediaType === 'series' ||
-    (item.mediaType === 'animation' && item.animationFormat === 'series');
+  const seriesLike = isSeriesLike(item);
   const seasonFolder =
     seriesLike && typeof item.seasonNumber === 'number' && item.seasonNumber > 0
       ? `Season ${String(item.seasonNumber).padStart(2, '0')}`

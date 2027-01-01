@@ -45,6 +45,7 @@ import type {
 } from '../types/media';
 import type { SiteProfile } from '../types/siteProfile';
 import { getCompletionPercent, getMissingFields, isItemIncomplete } from '../utils/completeness';
+import { isSeriesLike } from '../lib/desktop/mediaKind';
 import { enqueueTransferJob, fetchTmdbDetails, searchTmdb, startTransferQueue } from '../lib/desktop/api';
 import { nativeScanToScannedResult, pickAndScanMedia } from '../lib/desktop/media';
 import type { MediaEnrichment } from '../lib/desktop/types';
@@ -275,13 +276,7 @@ export function IncompleteOrganizer({
       '';
     const cleaned = cleanMediaTitle(baseName);
     setTmdbQuery(cleaned.title);
-    setTmdbType(
-      selectedLibraryItem.mediaType === 'series' ||
-        (selectedLibraryItem.mediaType === 'animation' &&
-          selectedLibraryItem.animationFormat === 'series')
-        ? 'tv'
-        : 'movie'
-    );
+    setTmdbType(isSeriesLike(selectedLibraryItem) ? 'tv' : 'movie');
     setRawFolderInput(
       selectedLibraryItem.folderName ||
         selectedLibraryItem.originalTitle ||
@@ -1095,7 +1090,7 @@ export function IncompleteOrganizer({
                             {activeItem.mediaType === 'series'
                               ? 'سریال'
                               : activeItem.mediaType === 'animation'
-                              ? activeItem.animationFormat === 'series'
+                              ? isSeriesLike(activeItem)
                                 ? 'انیمیشن سریالی'
                                 : 'انیمیشن سینمایی'
                               : 'فیلم'}
@@ -1910,6 +1905,7 @@ export function IncompleteOrganizer({
                                     t === 'animation'
                                       ? activeItem.animationFormat || 'movie'
                                       : undefined,
+                                  classificationOverride: true,
                                 })
                               }
                               className={`rounded-md py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap ${
@@ -1922,6 +1918,11 @@ export function IncompleteOrganizer({
                             </button>
                           ))}
                         </div>
+                        {activeItem.classificationOverride ? (
+                          <p className="mt-1 text-[10.5px] text-white/40">
+                            نوع اثر دستی انتخاب شده است.
+                          </p>
+                        ) : null}
                       </div>
 
                       <div>
@@ -1960,6 +1961,7 @@ export function IncompleteOrganizer({
                                 onClick={() =>
                                   handlePatch({
                                     animationFormat: opt.id,
+                                    classificationOverride: true,
                                     seasons:
                                       opt.id === 'series'
                                         ? activeItem.seasons && activeItem.seasons.length > 0
@@ -1988,11 +1990,7 @@ export function IncompleteOrganizer({
                       </div>
                     ) : null}
 
-                    {activeItem.mediaType === 'series' ||
-                    (activeItem.mediaType === 'animation' &&
-                      (activeItem.animationFormat === 'series' ||
-                        (activeItem.seasons && activeItem.seasons.length > 0) ||
-                        Boolean(activeItem.seasonsCount))) ? (
+                    {isSeriesLike(activeItem) ? (
                       <SeasonEpisodesEditor
                         seasons={activeItem.seasons}
                         seasonsCount={activeItem.seasonsCount}
