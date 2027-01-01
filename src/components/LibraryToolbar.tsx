@@ -20,6 +20,7 @@ export interface LibraryFilters {
   driveId: string;
   genre: string;
   archiveStatus: 'all' | 'complete' | 'incomplete';
+  assetGap: 'all' | 'no_poster' | 'no_banner';
 }
 
 export const EMPTY_LIBRARY_FILTERS: LibraryFilters = {
@@ -30,6 +31,7 @@ export const EMPTY_LIBRARY_FILTERS: LibraryFilters = {
   driveId: '',
   genre: '',
   archiveStatus: 'all',
+  assetGap: 'all',
 };
 
 export type PosterSize = 'sm' | 'md' | 'lg';
@@ -62,7 +64,8 @@ const SECTIONS: Array<{ id: LibrarySection; label: string }> = [
   { id: 'all', label: 'همه' },
   { id: 'movie', label: 'فیلم‌ها' },
   { id: 'series', label: 'سریال‌ها' },
-  { id: 'animation', label: 'انیمیشن و مستند' },
+  { id: 'animation_movie', label: 'انیمیشن سینمایی' },
+  { id: 'animation_series', label: 'انیمیشن سریالی' },
   { id: 'favorites', label: 'علاقه‌مندی‌ها' },
 ];
 
@@ -103,59 +106,14 @@ export function LibraryToolbar({
     filters.driveId,
     filters.genre,
     filters.archiveStatus !== 'all' ? filters.archiveStatus : '',
+    filters.assetGap !== 'all' ? filters.assetGap : '',
   ].filter(Boolean).length;
 
   return (
     <div className="shrink-0 border-b" style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
-      <div className="mx-auto max-w-[1700px] px-5 pt-4 lg:px-7">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-[19px] font-semibold tracking-tight">کتابخانه</h1>
-            <p className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-              {resultCount.toLocaleString('fa-IR')} عنوان از {totalCount.toLocaleString('fa-IR')} مورد
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
-              <input
-                value={searchQuery}
-                onChange={(event) => onSearchChange(event.target.value)}
-                placeholder="جست‌وجو در کتابخانه..."
-                className="exo-input h-9 w-full pr-9 pl-8"
-                aria-label="جست‌وجو در کتابخانه"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  onClick={() => onSearchChange('')}
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2"
-                  style={{ color: 'var(--text-muted)' }}
-                  aria-label="پاک کردن جست‌وجو"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              onClick={() => setAdvancedOpen((value) => !value)}
-              className="exo-btn h-9"
-              style={advancedOpen || advancedCount > 0 ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              فیلتر پیشرفته
-              {advancedCount > 0 ? (
-                <span className="font-mono-num rounded px-1 text-[10px]" style={{ background: 'var(--accent-soft)' }}>
-                  {advancedCount}
-                </span>
-              ) : null}
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1">
+      <div className="mx-auto max-w-[1700px] px-4 pb-2 pt-2 lg:px-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-0.5">
             {SECTIONS.map((entry) => {
               const active = section === entry.id;
               return (
@@ -163,7 +121,7 @@ export function LibraryToolbar({
                   key={entry.id}
                   type="button"
                   onClick={() => onSectionChange(entry.id)}
-                  className="rounded-md px-2.5 py-1.5 text-[12px] font-medium transition-colors"
+                  className="rounded-md px-2 py-1 text-[11.5px] font-medium transition-colors"
                   style={
                     active
                       ? { background: 'var(--accent-soft)', color: '#8fd0f4' }
@@ -175,12 +133,50 @@ export function LibraryToolbar({
               );
             })}
           </div>
+          <span className="font-mono-num text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+            {resultCount.toLocaleString('fa-IR')} از {totalCount.toLocaleString('fa-IR')}
+          </span>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="ms-auto flex flex-wrap items-center gap-1.5">
+            <div className="relative w-40 sm:w-52">
+              <Search className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
+              <input
+                value={searchQuery}
+                onChange={(event) => onSearchChange(event.target.value)}
+                placeholder="جست‌وجو..."
+                className="exo-input h-8 w-full pr-8 pl-6 text-[11.5px]"
+                aria-label="جست‌وجو در کتابخانه"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => onSearchChange('')}
+                  className="absolute left-2 top-1/2 -translate-y-1/2"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label="پاک کردن جست‌وجو"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => setAdvancedOpen((value) => !value)}
+              className="exo-btn h-8 px-2.5 py-0 text-[11px]"
+              style={advancedOpen || advancedCount > 0 ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              فیلترها
+              {advancedCount > 0 ? (
+                <span className="font-mono-num rounded px-1 text-[10px]" style={{ background: 'var(--accent-soft)' }}>
+                  {advancedCount}
+                </span>
+              ) : null}
+            </button>
             <select
               value={sortField}
               onChange={(event) => onSortFieldChange(event.target.value as SortField)}
-              className="exo-input h-8 px-2 text-[11.5px]"
+              className="exo-input h-8 px-2 text-[11px]"
               aria-label="مرتب‌سازی"
             >
               <option value="custom">ترتیب دلخواه</option>
@@ -191,7 +187,7 @@ export function LibraryToolbar({
               <option value="director">کارگردان</option>
               <option value="country">کشور</option>
             </select>
-            <button type="button" onClick={onToggleSortDirection} className="exo-btn h-8 px-2.5 py-0 text-[11.5px]" title={sortDirection === 'asc' ? 'صعودی' : 'نزولی'}>
+            <button type="button" onClick={onToggleSortDirection} className="exo-btn h-8 px-2 py-0 text-[11px]" title={sortDirection === 'asc' ? 'صعودی' : 'نزولی'}>
               <ArrowDownUp className="h-3.5 w-3.5" />
               {sortDirection === 'asc' ? 'صعودی' : 'نزولی'}
             </button>
@@ -199,27 +195,24 @@ export function LibraryToolbar({
               <button
                 type="button"
                 onClick={() => onViewModeChange('grid')}
-                className="flex h-7 items-center gap-1 rounded px-2 text-[11px]"
+                className="flex h-7 items-center gap-1 rounded px-1.5 text-[11px]"
                 style={viewMode === 'grid' ? { background: 'var(--elevated)', color: 'var(--text)' } : { color: 'var(--text-muted)' }}
                 title="نمای شبکه‌ای"
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
-                شبکه
               </button>
               <button
                 type="button"
                 onClick={() => onViewModeChange('list')}
-                className="flex h-7 items-center gap-1 rounded px-2 text-[11px]"
+                className="flex h-7 items-center gap-1 rounded px-1.5 text-[11px]"
                 style={viewMode === 'list' ? { background: 'var(--elevated)', color: 'var(--text)' } : { color: 'var(--text-muted)' }}
                 title="نمای فهرستی"
               >
                 <List className="h-3.5 w-3.5" />
-                فهرست
               </button>
             </div>
             {viewMode === 'grid' ? (
-              <div className="flex h-8 items-center gap-1 rounded-md border px-2" style={{ borderColor: 'var(--border)' }}>
-                <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>پوستر</span>
+              <div className="flex h-8 items-center gap-1 rounded-md border px-1.5" style={{ borderColor: 'var(--border)' }}>
                 {(['sm', 'md', 'lg'] as const).map((size) => (
                   <button
                     key={size}
@@ -314,6 +307,18 @@ export function LibraryToolbar({
                 <option value="incomplete">ناقص / نیازمند بازبینی</option>
               </select>
             </label>
+            <label className="flex flex-col gap-1 text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+              رسانه‌های جانبی
+              <select
+                value={filters.assetGap}
+                onChange={(event) => updateFilter('assetGap', event.target.value as LibraryFilters['assetGap'])}
+                className="exo-input h-8 px-2 text-[11.5px]"
+              >
+                <option value="all">همه</option>
+                <option value="no_poster">بدون پوستر</option>
+                <option value="no_banner">بدون بنر</option>
+              </select>
+            </label>
             <div className="col-span-2 flex items-center justify-end md:col-span-3 xl:col-span-6">
               <button type="button" onClick={onClearFilters} className="exo-btn h-8 py-0 text-[11px]">
                 <RotateCcw className="h-3 w-3" />
@@ -324,7 +329,7 @@ export function LibraryToolbar({
         ) : null}
 
         {hasActiveFilters ? (
-          <div className="flex flex-wrap items-center gap-1.5 pb-3 pt-2">
+          <div className="flex flex-wrap items-center gap-1.5 pt-2">
             <span className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>فیلترهای فعال:</span>
             {filters.country ? (
               <button type="button" onClick={() => updateFilter('country', '')} className="exo-badge">
@@ -356,10 +361,13 @@ export function LibraryToolbar({
                 {filters.archiveStatus === 'complete' ? 'کامل' : 'ناقص'} <X className="h-3 w-3" />
               </button>
             ) : null}
+            {filters.assetGap !== 'all' ? (
+              <button type="button" onClick={() => updateFilter('assetGap', 'all')} className="exo-badge">
+                {filters.assetGap === 'no_poster' ? 'بدون پوستر' : 'بدون بنر'} <X className="h-3 w-3" />
+              </button>
+            ) : null}
           </div>
-        ) : (
-          <div className="pb-3" />
-        )}
+        ) : null}
       </div>
     </div>
   );

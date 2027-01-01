@@ -438,6 +438,8 @@ async fn apply(pool: &SqlitePool, items: &[MediaItem], plans: &[Proposal]) -> Re
                 "backdropUrl" => "backdrop_url",
                 "originalTitle" => "original_title",
                 "tmdbId" => "tmdb_id",
+                "mediaType" => "media_type",
+                "animationFormat" => "animation_format",
                 "trailerUrl" => "trailer_url",
                 "seasonsCount" => "seasons_count",
                 "episodesCount" => "episodes_count",
@@ -474,8 +476,9 @@ pub async fn complete_metadata(
     ids: Vec<String>,
     prepare: bool,
     proofs: Option<HashMap<String, String>>,
+    fields: Option<Vec<String>>,
 ) -> Result<Report, String> {
-    execute(Some(&app), &state, ids, prepare, proofs).await
+    execute(Some(&app), &state, ids, prepare, proofs, fields).await
 }
 
 async fn execute(
@@ -484,6 +487,7 @@ async fn execute(
     ids: Vec<String>,
     prepare: bool,
     proofs: Option<HashMap<String, String>>,
+    fields: Option<Vec<String>>,
 ) -> Result<Report, String> {
     let _guard = SERIAL.lock().await;
     if ids.is_empty() || ids.len() > 10000 || (prepare && proofs.is_some()) {
@@ -664,6 +668,49 @@ async fn execute(
                 }
             }
         }
+        // Safe classification repairs: animation type/format and inferred
+        // Iranian country for Persian-original works.
+        let genre_series = series_like(&row.media_type, row.animation_format.as_deref())
+            || !item.seasons.is_empty();
+        if let Some(format) =
+            crate::commands::media::animation_format_from_genres(&item.genres, genre_series)
+        {
+            if item.media_type != crate::models::MediaType::Animation {
+                p.changes.push(Delta {
+                    field: "mediaType".into(),
+                    before: json!(item.media_type.as_str()),
+                    after: json!("animation"),
+                    source: "classification".into(),
+                });
+            }
+            if item.animation_format != Some(format) {
+                p.changes.push(Delta {
+                    field: "animationFormat".into(),
+                    before: json!(item.animation_format.map(|value| value.as_str())),
+                    after: json!(format.as_str()),
+                    source: "classification".into(),
+                });
+            }
+        } else if item.media_type == crate::models::MediaType::Animation
+            && item.animation_format.is_none()
+        {
+            p.changes.push(Delta {
+                field: "animationFormat".into(),
+                before: json!(null),
+                after: json!(if genre_series { "series" } else { "movie" }),
+                source: "classification".into(),
+            });
+        }
+        if item.countries.is_empty()
+            && crate::commands::media::looks_iranian(item)
+            && !has(&p, &v, "countries")
+        {
+            add(&mut p, &v, "countries", json!(["ایران"]), "inferred");
+        }
+        if let Some(allowed) = fields.as_ref() {
+            let set: HashSet<&str> = allowed.iter().map(|value| value.as_str()).collect();
+            p.changes.retain(|delta| set.contains(delta.field.as_str()));
+        }
         let stamps: Vec<_> = p
             .changes
             .iter()
@@ -791,7 +838,7 @@ mod tests {
         }
         media::persist_library(&pool, &items).await.unwrap();
         let ids: Vec<_> = items.iter().map(|m| m.id.clone()).collect();
-        let preview = execute(None, &state, ids.clone(), true, None)
+        let preview = execute(None, &state, ids.clone(), true, None, None)
             .await
             .unwrap();
         assert_eq!(preview.requests, 0);
@@ -813,14 +860,14 @@ mod tests {
             media::load_item(&pool, "dark-1").await.unwrap().overview,
             ""
         );
-        let applied = execute(None, &state, ids.clone(), false, Some(proofs.clone()))
+        let applied = execute(None, &state, ids.clone(), false, Some(proofs.clone()), None)
             .await
             .unwrap();
         assert!(Path::new(&applied.backup.unwrap()).is_file());
-        assert!(execute(None, &state, ids.clone(), false, Some(proofs))
+        assert!(execute(None, &state, ids.clone(), false, Some(proofs), None)
             .await
             .is_err());
-        let again = execute(None, &state, ids, false, None).await.unwrap();
+        let again = execute(None, &state, ids, false, None, None).await.unwrap();
         assert!(again.rows.iter().all(|p| p.changes.is_empty()));
         let saved = media::load_item(&pool, "dark-1").await.unwrap();
         assert_eq!(saved.notes.as_deref(), Some("keep"));

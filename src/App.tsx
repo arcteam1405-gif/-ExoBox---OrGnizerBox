@@ -28,6 +28,7 @@ import { OrganizerWorkspace, type OrganizerSection } from './components/Organize
 import { InboxWorkspace } from './components/InboxWorkspace';
 import { MediaGrid } from './components/MediaGrid';
 import { MetadataVerification } from './components/MetadataVerification';
+import { CopyMediaModal } from './components/CopyMediaModal';
 import { MovieTheater } from './components/MovieTheater';
 import { NetworkToolsModal } from './components/NetworkToolsModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -63,6 +64,7 @@ import type {
 import type { SiteProfile } from './types/siteProfile';
 import { buildActorsFromLibrary, loadActors, normalizeActorKey, saveActors } from './utils/actors';
 import { isItemIncomplete } from './utils/completeness';
+import { backdropInfo, posterInfo, trailerInfo } from './utils/mediaState';
 import {
   enqueueTransferJob,
   listInboxFolders,
@@ -83,6 +85,7 @@ import {
 } from './utils/driveOrganizer';
 import { collectFilesFromDataTransfer } from './utils/htmlParser';
 import { loadSiteProfiles, saveSiteProfiles } from './utils/siteProfiles';
+import { groupSeriesRows } from './utils/seriesGrouping';
 import { getTmdbStatus, listF2mItems, loadActiveLibrary, loadLibraryArchive } from './lib/desktop/api';
 import { resolveItemSourcePath } from './lib/desktop/media';
 import {
@@ -451,14 +454,26 @@ export default function App() {
   }, []);
 
   const counts = useMemo(() => {
-    const incompleteCount = library.filter((i) => isItemIncomplete(i)).length;
+    const cards = groupSeriesRows(library).map((group) => group.card);
+    const incompleteCount = cards.filter((i) => isItemIncomplete(i)).length;
     return {
-      all: library.length,
-      movie: library.filter((i) => i.mediaType === 'movie').length,
-      series: library.filter((i) => i.mediaType === 'series').length,
-      animation: library.filter((i) => i.mediaType === 'animation').length,
+      all: cards.length,
+      movie: cards.filter((i) => i.mediaType === 'movie').length,
+      series: cards.filter((i) => i.mediaType === 'series').length,
+      animation: cards.filter((i) => i.mediaType === 'animation').length,
+      animationMovie: cards.filter(
+        (i) =>
+          i.mediaType === 'animation' &&
+          i.animationFormat !== 'series' &&
+          !(i.seasons && i.seasons.length > 0)
+      ).length,
+      animationSeries: cards.filter(
+        (i) =>
+          i.mediaType === 'animation' &&
+          (i.animationFormat === 'series' || (i.seasons && i.seasons.length > 0))
+      ).length,
       incomplete: incompleteCount,
-      complete: library.length - incompleteCount,
+      complete: cards.length - incompleteCount,
     };
   }, [library]);
 
@@ -558,17 +573,25 @@ export default function App() {
       if (libraryFilters.driveId && item.driveId !== libraryFilters.driveId) return false;
       if (libraryFilters.archiveStatus === 'complete' && isItemIncomplete(item)) return false;
       if (libraryFilters.archiveStatus === 'incomplete' && !isItemIncomplete(item)) return false;
+      if (libraryFilters.assetGap === 'no_poster' && posterInfo(item).usable) return false;
+      if (libraryFilters.assetGap === 'no_banner' && backdropInfo(item).usable) return false;
 
       if (!activeGenre && !actorFilterKey) {
         if (activeFilter === 'movie' && item.mediaType !== 'movie') return false;
         if (activeFilter === 'series' && item.mediaType !== 'series') return false;
+        const isAnimSeriesItem =
+          item.animationFormat === 'series' ||
+          (item.seasons && item.seasons.length > 0);
         if (activeFilter === 'animation') {
           if (item.mediaType !== 'animation') return false;
-          const isAnimSeries =
-            item.animationFormat === 'series' ||
-            (item.seasons && item.seasons.length > 0);
-          if (animationSubFilter === 'movie' && isAnimSeries) return false;
-          if (animationSubFilter === 'series' && !isAnimSeries) return false;
+          if (animationSubFilter === 'movie' && isAnimSeriesItem) return false;
+          if (animationSubFilter === 'series' && !isAnimSeriesItem) return false;
+        }
+        if (activeFilter === 'animation_movie') {
+          if (item.mediaType !== 'animation' || isAnimSeriesItem) return false;
+        }
+        if (activeFilter === 'animation_series') {
+          if (item.mediaType !== 'animation' || !isAnimSeriesItem) return false;
         }
         if (activeFilter === 'incomplete' && !isItemIncomplete(item)) return false;
         if (activeFilter === 'complete' && isItemIncomplete(item)) return false;
@@ -627,6 +650,17 @@ export default function App() {
     libraryFilters,
   ]);
 
+  const gridGroups = useMemo(() => groupSeriesRows(filteredItems), [filteredItems]);
+  const gridItems = useMemo(() => gridGroups.map((group) => group.card), [gridGroups]);
+  const episodeMembers = useMemo(() => {
+    const map = new Map<string, MediaItem[]>();
+    for (const group of gridGroups) {
+      for (const episode of group.episodes) map.set(episode.id, group.episodes);
+    }
+    return map;
+  }, [gridGroups]);
+
+  const [copyItem, setCopyItem] = useState<MediaItem | null>(null);
   const selectedItem = useMemo(
     () => library.find((item) => item.id === selectedId) ?? null,
     [library, selectedId]
@@ -690,7 +724,6 @@ export default function App() {
         'dashboard',
         'scan',
         'review',
-        'versions',
         'preview',
         'report',
       ];
@@ -716,6 +749,18 @@ export default function App() {
     setTheaterMode('trailer');
     setTheaterOpenId(item.id);
     setDetailsOpen(false);
+  };
+
+  /** کلیک روی کارت: تریلر در دسترس را پخش می‌کند، وگرنه فیلم اصلی. */
+  const handleOpenCard = (item: MediaItem) => {
+    const hasTrailer =
+      trailerInfo(item).usable ||
+      Boolean(item.trailerUrl && item.trailerUrl.trim());
+    if (hasTrailer) {
+      handleQuickPlayTrailer(item);
+    } else {
+      handlePlayItem(item);
+    }
   };
 
   /** پخش کامل فیلم/سریال از منوی راست‌کلیک کارت. */
@@ -750,21 +795,12 @@ export default function App() {
 
   /** کپی عنوان و مسیر اثر در کلیپ‌بورد. */
   const handleCopyItem = (item: MediaItem) => {
-    const path = item.targetFolderPath?.trim() || resolveItemSourcePath(item) || '';
-    const text = [
-      item.title,
-      item.year ? `(${item.year})` : '',
-      path ? `\n${path}` : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-    void navigator.clipboard
-      .writeText(text.trim())
-      .then(() => {
-        setActionNotice(`«${item.title}» کپی شد.`);
-        window.setTimeout(() => setActionNotice(null), 2400);
-      })
-      .catch(() => setActionNotice('کپی انجام نشد.'));
+    if (!isDesktop()) {
+      setActionNotice('کپی فایل فقط در نسخه دسکتاپ در دسترس است.');
+      return;
+    }
+    setCopyItem(item);
+    setDetailsOpen(false);
   };
 
   /** افزودن اثر به صف تکمیل افزونه مرورگر. */
@@ -928,22 +964,27 @@ export default function App() {
   };
 
   const handleMoveItem = (id: string, direction: 'up' | 'down') => {
-    const visibleIds = filteredItems.map((i) => i.id);
+    const visibleIds = gridItems.map((i) => i.id);
     const idx = visibleIds.indexOf(id);
     if (idx === -1) return;
     const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
     if (swapIdx < 0 || swapIdx >= visibleIds.length) return;
 
     const targetId = visibleIds[swapIdx];
+    const membersOf = (cardId: string) =>
+      new Set(gridGroups.find((group) => group.card.id === cardId)?.episodes.map((e) => e.id) ?? [cardId]);
+    const idsA = membersOf(id);
+    const idsB = membersOf(targetId);
     setLibrary((prev) => {
-      const itemA = prev.find((i) => i.id === id);
-      const itemB = prev.find((i) => i.id === targetId);
+      const firstOf = (ids: Set<string>) => prev.find((i) => ids.has(i.id));
+      const itemA = firstOf(idsA);
+      const itemB = firstOf(idsB);
       if (!itemA || !itemB) return prev;
       const orderA = itemA.customOrder;
       const orderB = itemB.customOrder;
       return prev.map((i) => {
-        if (i.id === id) return { ...i, customOrder: orderB };
-        if (i.id === targetId) return { ...i, customOrder: orderA };
+        if (idsA.has(i.id)) return { ...i, customOrder: orderB };
+        if (idsB.has(i.id)) return { ...i, customOrder: orderA };
         return i;
       });
     });
@@ -1037,6 +1078,10 @@ export default function App() {
       ? 'سریال‌ها'
       : activeFilter === 'animation'
       ? 'انیمیشن‌ها'
+      : activeFilter === 'animation_movie'
+      ? 'انیمیشن‌های سینمایی'
+      : activeFilter === 'animation_series'
+      ? 'انیمیشن‌های سریالی'
       : activeFilter === 'complete'
       ? 'کامل‌شده‌ها'
       : 'نیازمند تکمیل';
@@ -1053,12 +1098,20 @@ export default function App() {
         ? 'library:series'
         : activeFilter === 'animation'
         ? 'library:animation'
+        : activeFilter === 'animation_movie'
+        ? 'library:animation_movie'
+        : activeFilter === 'animation_series'
+        ? 'library:animation_series'
         : 'library:all'
       : workspaceMode;
 
   const activeLibrarySection: LibrarySection = favoriteOnly
     ? 'favorites'
-    : activeFilter === 'movie' || activeFilter === 'series' || activeFilter === 'animation'
+    : activeFilter === 'movie' ||
+        activeFilter === 'series' ||
+        activeFilter === 'animation' ||
+        activeFilter === 'animation_movie' ||
+        activeFilter === 'animation_series'
     ? activeFilter
     : 'all';
 
@@ -1097,6 +1150,7 @@ export default function App() {
   const hasActiveLibraryFilters =
     Boolean(libraryFilters.country || libraryFilters.genre || libraryFilters.yearFrom || libraryFilters.yearTo || libraryFilters.minRating || libraryFilters.driveId) ||
     libraryFilters.archiveStatus !== 'all' ||
+    libraryFilters.assetGap !== 'all' ||
     Boolean(selectedGenre || selectedActorFilter);
 
   return (
@@ -1138,6 +1192,8 @@ export default function App() {
             movie: counts.movie,
             series: counts.series,
             animation: counts.animation,
+            animationMovie: counts.animationMovie,
+            animationSeries: counts.animationSeries,
             favorites: favoriteIds.size,
             incomplete: counts.incomplete,
           }}
@@ -1166,6 +1222,8 @@ export default function App() {
                 movie: counts.movie,
                 series: counts.series,
                 animation: counts.animation,
+                animationMovie: counts.animationMovie,
+                animationSeries: counts.animationSeries,
                 favorites: favoriteIds.size,
                 incomplete: counts.incomplete,
               }}
@@ -1379,7 +1437,7 @@ export default function App() {
               genres={genres}
               countries={availableCountries}
               drives={drives}
-              resultCount={filteredItems.length}
+              resultCount={gridItems.length}
               totalCount={library.length}
               hasActiveFilters={hasActiveLibraryFilters}
               onSectionChange={(section) => handleNavigate({ type: 'library', section })}
@@ -1410,7 +1468,7 @@ export default function App() {
             />
 
             <MediaGrid
-              items={filteredItems}
+              items={gridItems}
               selectedId={selectedItem?.id ?? null}
               viewMode={viewMode}
               sortField={sortField}
@@ -1418,6 +1476,7 @@ export default function App() {
               favoriteIds={favoriteIds}
               onToggleFavorite={handleToggleFavorite}
               onSelect={handleSelect}
+              onOpenItem={handleOpenCard}
               onMoveItem={handleMoveItem}
               onOpenHtmlImport={() => {
                 setDroppedFilesQueue(null);
@@ -1459,6 +1518,8 @@ export default function App() {
           }}
           versions={selectedVersions}
           onSelectVersion={(version) => setSelectedId(version.id)}
+          episodes={episodeMembers.get(selectedItem.id)}
+          onSelectEpisode={(episode) => setSelectedId(episode.id)}
           onClose={() => setDetailsOpen(false)}
         />
       ) : null}
@@ -1569,6 +1630,21 @@ export default function App() {
         item={trailerModalItem}
         onClose={() => setTrailerModalItem(null)}
       />
+
+      {copyItem ? (
+        <CopyMediaModal
+          item={copyItem}
+          onClose={() => setCopyItem(null)}
+          onDone={(copied, skipped) => {
+            setActionNotice(
+              skipped > 0
+                ? `${copied.toLocaleString('fa-IR')} فایل کپی شد؛ ${skipped.toLocaleString('fa-IR')} فایل ناموفق بود.`
+                : `${copied.toLocaleString('fa-IR')} فایل با موفقیت کپی شد.`
+            );
+            window.setTimeout(() => setActionNotice(null), 3200);
+          }}
+        />
+      ) : null}
 
       {theaterItem ? (
         <MovieTheater

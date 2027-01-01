@@ -34,6 +34,7 @@ interface MediaGridProps {
   favoriteIds?: Set<string>;
   onToggleFavorite?: (id: string) => void;
   onSelect: (id: string) => void;
+  onOpenItem?: (item: MediaItem) => void;
   onMoveItem: (id: string, direction: 'up' | 'down') => void;
   onOpenHtmlImport: () => void;
   onOpenTmdb: () => void;
@@ -55,6 +56,7 @@ export function MediaGrid({
   favoriteIds,
   onToggleFavorite,
   onSelect,
+  onOpenItem,
   onMoveItem,
   onOpenHtmlImport,
   onOpenTmdb,
@@ -374,7 +376,10 @@ export function MediaGrid({
           return (
             <div
               key={group.key}
-              onClick={() => onSelect(item.id)}
+              onClick={() => {
+                onSelect(item.id);
+                onOpenItem?.(item);
+              }}
               onContextMenu={(event) => openContextMenu(item, event)}
               role="button"
               tabIndex={0}
@@ -451,6 +456,20 @@ export function MediaGrid({
                   ) : (
                     <span />
                   )}
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCopyItem(item);
+                    }}
+                    title="کپی اطلاعات فیلم"
+                    aria-label="کپی اطلاعات فیلم"
+                    className="ml-auto flex items-center gap-1 rounded-md bg-black/75 px-2 py-1 text-[10.5px] font-medium text-white backdrop-blur-md hover:bg-[#2997d5]"
+                  >
+                    <Copy className="h-3 w-3" />
+                    <span>کپی</span>
+                  </button>
 
                   {sortField === 'custom' ? (
                     <div

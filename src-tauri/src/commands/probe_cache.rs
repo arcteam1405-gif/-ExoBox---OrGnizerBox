@@ -204,6 +204,12 @@ pub async fn probe_file_full(path: &Path, file_size: u64) -> VideoProbeInfo {
     TEST_PROBES.lock().unwrap().push(path.to_path_buf());
     let mut command = tokio::process::Command::new(ffprobe);
     command.kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     command
         .arg("-v")
         .arg("error")

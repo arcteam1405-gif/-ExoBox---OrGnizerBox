@@ -144,7 +144,7 @@ export type WorkspaceMode =
   | 'health'
   | 'recovery'
   | 'f2m';
-export type SidebarFilter = 'all' | 'movie' | 'series' | 'animation' | 'incomplete' | 'complete';
+export type SidebarFilter = 'all' | 'movie' | 'series' | 'animation' | 'animation_movie' | 'animation_series' | 'incomplete' | 'complete';
 
 export interface TmdbSearchResult {
   tmdbId: number;

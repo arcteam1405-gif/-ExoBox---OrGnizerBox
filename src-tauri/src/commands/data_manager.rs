@@ -322,8 +322,35 @@ where
     }
 }
 
-/// Resolve the single authoritative catalog directory.
-pub fn resolve_catalog(app_dir: &Path, settings: &SettingsFile) -> CatalogLocation {
+const CATALOG_HINT_FILE: &str = "catalog_location.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct CatalogHint {
+    dir: String,
+    #[serde(default)]
+    volume_id: Option<String>,
+}
+
+/// Remember the last user-confirmed catalog location so a later loss of
+/// `settings.json` never forces re-picking the folder.
+fn write_catalog_hint(app_dir: &Path, dir: &Path, volume_id: Option<&str>) {
+    let hint = CatalogHint {
+        dir: dir.to_string_lossy().to_string(),
+        volume_id: volume_id.map(str::to_string),
+    };
+    if let Ok(raw) = serde_json::to_string(&hint) {
+        let _ = std::fs::write(app_dir.join(CATALOG_HINT_FILE), raw);
+    }
+}
+
+fn read_catalog_hint(app_dir: &Path) -> Option<CatalogHint> {
+    let raw = std::fs::read_to_string(app_dir.join(CATALOG_HINT_FILE)).ok()?;
+    serde_json::from_str::<CatalogHint>(&raw)
+        .ok()
+        .filter(|hint| !hint.dir.trim().is_empty())
+}
+
+fn resolve_catalog_with(app_dir: &Path, settings: &SettingsFile) -> CatalogLocation {
     if let Some(configured_dir) = configured_storage_dir(app_dir, settings) {
         let root = volume_root_of(&configured_dir);
         let candidates = remap_candidates(&root);
@@ -341,6 +368,49 @@ pub fn resolve_catalog(app_dir: &Path, settings: &SettingsFile) -> CatalogLocati
             &[],
         )
     }
+}
+
+/// Resolve the single authoritative catalog directory.
+pub fn resolve_catalog(app_dir: &Path, settings: &SettingsFile) -> CatalogLocation {
+    let configured = configured_storage_dir(app_dir, settings);
+    // A durable hint supplies the location when settings.json is missing or
+    // empty; it goes through the same identity checks (including drive-letter
+    // remapping), and never overrides an explicit setting that resolves.
+    let hint = read_catalog_hint(app_dir).and_then(|hint| {
+        let target = PathBuf::from(hint.dir.trim());
+        let already_explicit = configured.as_deref() == Some(target.as_path());
+        if already_explicit && configured.is_some() {
+            return None;
+        }
+        let mut recovered = settings.clone();
+        recovered.storage_dir = Some(target.to_string_lossy().to_string());
+        if recovered.storage_volume_id.is_none() {
+            recovered.storage_volume_id = hint.volume_id.clone();
+        }
+        Some(recovered)
+    });
+    if configured.is_none() {
+        if let Some(recovered) = hint {
+            let retry = resolve_catalog_with(app_dir, &recovered);
+            if retry.state == "ok" {
+                let _ = settings::save_settings(app_dir, &recovered);
+                return retry;
+            }
+        }
+        return resolve_catalog_with(app_dir, settings);
+    }
+    let location = resolve_catalog_with(app_dir, settings);
+    if location.state == "ok" {
+        return location;
+    }
+    if let Some(recovered) = hint {
+        let retry = resolve_catalog_with(app_dir, &recovered);
+        if retry.state == "ok" {
+            let _ = settings::save_settings(app_dir, &recovered);
+            return retry;
+        }
+    }
+    location
 }
 
 fn is_sqlite_header(path: &Path) -> bool {
@@ -589,6 +659,7 @@ pub async fn select_catalog_at(
         None
     };
     settings::save_settings(app_dir, &file)?;
+    write_catalog_hint(app_dir, &catalog_dir, file.storage_volume_id.as_deref());
     Ok(status_at(app_dir, &file, false).await)
 }
 
@@ -606,6 +677,7 @@ pub async fn bind_volume_at(app_dir: &Path) -> Result<DataManagerStatus, String>
     }
     file.storage_volume_id = Some(probe.stable_id);
     settings::save_settings(app_dir, &file)?;
+    write_catalog_hint(app_dir, &location.dir, file.storage_volume_id.as_deref());
     Ok(status_at(app_dir, &file, false).await)
 }
 

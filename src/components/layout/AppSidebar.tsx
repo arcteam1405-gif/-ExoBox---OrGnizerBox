@@ -39,6 +39,8 @@ interface AppSidebarProps {
     movie: number;
     series: number;
     animation: number;
+    animationMovie: number;
+    animationSeries: number;
     favorites: number;
     incomplete: number;
   };
@@ -87,7 +89,8 @@ const GROUPS: NavGroup[] = [
       { key: 'library:all', label: 'همه آثار', icon: Clapperboard, target: { type: 'library', section: 'all' } },
       { key: 'library:movie', label: 'فیلم‌ها', icon: Film, target: { type: 'library', section: 'movie' } },
       { key: 'library:series', label: 'سریال‌ها', icon: Tv, target: { type: 'library', section: 'series' } },
-      { key: 'library:animation', label: 'انیمیشن و مستند', icon: Shapes, target: { type: 'library', section: 'animation' } },
+      { key: 'library:animation_movie', label: 'انیمیشن سینمایی', icon: Shapes, target: { type: 'library', section: 'animation_movie' } },
+      { key: 'library:animation_series', label: 'انیمیشن سریالی', icon: ListVideo, target: { type: 'library', section: 'animation_series' } },
       { key: 'library:favorites', label: 'علاقه‌مندی‌ها', icon: Star, target: { type: 'library', section: 'favorites' } },
       { key: 'health', label: 'سلامت کتابخانه', icon: ShieldCheck, target: { type: 'workspace', mode: 'health' } },
       { key: 'recovery', label: 'بازیابی کتابخانه', icon: FolderInput, target: { type: 'workspace', mode: 'recovery' } },
@@ -100,7 +103,6 @@ const GROUPS: NavGroup[] = [
       { key: 'organizer:dashboard', label: 'داشبورد Organizer', icon: LayoutDashboard, target: { type: 'workspace', mode: 'organizer', section: 'dashboard' } },
       { key: 'organizer:scan', label: 'اسکن منابع', icon: ScanSearch, target: { type: 'workspace', mode: 'organizer', section: 'scan' } },
       { key: 'organizer:review', label: 'شناسایی و تطبیق', icon: CircleHelp, target: { type: 'workspace', mode: 'organizer', section: 'review' } },
-      { key: 'organizer:versions', label: 'مدیریت نسخه‌ها', icon: Layers, target: { type: 'workspace', mode: 'organizer', section: 'versions' } },
       { key: 'organizer:preview', label: 'پیش‌نمایش سازمان‌دهی', icon: PlayCircle, target: { type: 'workspace', mode: 'organizer', section: 'preview' } },
       { key: 'organizer:report', label: 'اجرا و گزارش', icon: ListVideo, target: { type: 'workspace', mode: 'organizer', section: 'report' } },
       { key: 'incomplete', label: 'موارد ناقص و بازبینی', icon: ListChecks, target: { type: 'workspace', mode: 'incomplete' } },
@@ -173,7 +175,8 @@ export function AppSidebar({
     if (item.key === 'library:all') return counts.all;
     if (item.key === 'library:movie') return counts.movie;
     if (item.key === 'library:series') return counts.series;
-    if (item.key === 'library:animation') return counts.animation;
+    if (item.key === 'library:animation_movie') return counts.animationMovie;
+    if (item.key === 'library:animation_series') return counts.animationSeries;
     if (item.key === 'library:favorites') return counts.favorites;
     if (item.key === 'incomplete') return counts.incomplete;
     if (item.key === 'actors') return actorsCount;

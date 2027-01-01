@@ -852,28 +852,37 @@ export function ReadOnlyPreviewPanel({
   ];
   return (
     <div className="space-y-3">
-      <div className="exo-surface p-3.5">
+      <div className="exo-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-[13px] font-semibold">پیش‌نمایش فقط‌خواندنی نتیجه شناسایی</h2>
             <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              این بخش فقط نتیجه اسکن و تصمیم‌های ذخیره‌شده را نمایش می‌دهد؛ هیچ فایل واقعی تغییر نام، جابه‌جا یا کپی نمی‌شود و هیچ رکورد تأییدنشده‌ای در دیتابیس بازنویسی نمی‌شود.
+              فقط نتایج اسکن و تصمیم‌های ذخیره‌شده؛ این بخش هیچ فایلی را تغییر نمی‌دهد.
             </p>
           </div>
           <span className="exo-badge exo-badge-accent">READ ONLY</span>
         </div>
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
           {cards.map(([label, value]) => (
-            <span key={label} className="exo-badge">
-              {label}: <span className="font-mono-num">{value.toLocaleString('fa-IR')}</span>
-            </span>
+            <div
+              key={label}
+              className="rounded-lg px-3 py-2"
+              style={{ background: 'var(--elevated)', border: '1px solid var(--border)' }}
+            >
+              <p className="text-[10.5px] leading-tight" style={{ color: 'var(--text-muted)' }}>{label}</p>
+              <p className="font-mono-num mt-1 text-[17px] font-semibold leading-none">
+                {value.toLocaleString('fa-IR')}
+              </p>
+            </div>
           ))}
         </div>
       </div>
 
       {summary.seriesTrees.length > 0 ? (
-        <div className="exo-surface p-3">
-          <p className="text-[12.5px] font-semibold">سریال‌های شناسایی‌شده</p>
+        <details className="exo-surface p-3">
+          <summary className="cursor-pointer select-none text-[12.5px] font-semibold">
+            سریال‌های شناسایی‌شده ({summary.seriesTrees.length.toLocaleString('fa-IR')})
+          </summary>
           <div className="mt-2 space-y-2">
             {summary.seriesTrees.map((tree) => {
               const paths = Array.from(seriesEntryPaths(tree));
@@ -928,14 +937,14 @@ export function ReadOnlyPreviewPanel({
               );
             })}
           </div>
-        </div>
+        </details>
       ) : null}
 
       {identifiedEntries.length > 0 ? (
-        <div className="exo-surface p-3">
-          <p className="text-[12.5px] font-semibold">
+        <details className="exo-surface p-3">
+          <summary className="cursor-pointer select-none text-[12.5px] font-semibold">
             فایل‌های شناسایی‌شده و اثر متعلق به هر فایل ({identifiedEntries.length.toLocaleString('fa-IR')})
-          </p>
+          </summary>
           <div className="mt-2 space-y-1">
             {identifiedEntries.slice(0, 30).map((entry) => (
               <div key={entry.file.path} className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
@@ -957,12 +966,14 @@ export function ReadOnlyPreviewPanel({
               </p>
             ) : null}
           </div>
-        </div>
+        </details>
       ) : null}
 
       {summary.legacyGroups.length > 0 ? (
-        <div className="exo-surface p-3">
-          <p className="text-[12.5px] font-semibold">گروه‌های پوشه‌ای / سریال‌های قدیمی (فقط‌خواندنی)</p>
+        <details className="exo-surface p-3">
+          <summary className="cursor-pointer select-none text-[12.5px] font-semibold">
+            گروه‌های پوشه‌ای / سریال‌های قدیمی ({summary.legacyGroups.length.toLocaleString('fa-IR')})
+          </summary>
           <div className="mt-2 space-y-2">
             {summary.legacyGroups.map((group) => (
               <div key={group.folderKey} className="rounded-md p-2" style={{ background: 'var(--elevated)' }}>
@@ -1004,12 +1015,14 @@ export function ReadOnlyPreviewPanel({
               </div>
             ))}
           </div>
-        </div>
+        </details>
       ) : null}
 
       {unassigned.length > 0 ? (
-        <div className="exo-surface p-3">
-          <p className="text-[12.5px] font-semibold">فایل‌های نامشخص یا نیازمند تأیید ({unassigned.length.toLocaleString('fa-IR')})</p>
+        <details className="exo-surface p-3">
+          <summary className="cursor-pointer select-none text-[12.5px] font-semibold">
+            فایل‌های نامشخص یا نیازمند تأیید ({unassigned.length.toLocaleString('fa-IR')})
+          </summary>
           <div className="mt-2 space-y-1">
             {unassigned.slice(0, 25).map((entry) => (
               <p key={entry.file.path} className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
@@ -1025,7 +1038,7 @@ export function ReadOnlyPreviewPanel({
               </p>
             ) : null}
           </div>
-        </div>
+        </details>
       ) : null}
     </div>
   );

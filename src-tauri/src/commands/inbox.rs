@@ -265,6 +265,22 @@ fn episode_number_from_name(name: &str) -> Option<u32> {
         .last()
 }
 
+fn episode_slug(raw: &str) -> Option<String> {
+    let slug: String = raw
+        .to_lowercase()
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(".");
+    if slug.is_empty() {
+        None
+    } else {
+        Some(slug)
+    }
+}
+
 fn target_file_name(index: usize, total: usize, source_name: &str) -> String {
     let width = total.to_string().len().max(2);
     let extension = source_name
@@ -507,15 +523,26 @@ fn scan_folder_candidate(root: &Path) -> Result<InboxCandidate, String> {
     }
 
     let mut seasons: Vec<InboxSeason> = merged.into_values().collect();
+    let (title, year) = clean_media_title(&root_name);
+    // نام فایل قسمت‌ها = نام انگلیسی سریال + شماره قسمت، مثلاً badnam.23.mp4
+    let slug = episode_slug(&title).or_else(|| episode_slug(&root_name));
     // شماره‌گذاری دوباره فایل‌ها بعد از ادغام تا ترتیب پیوسته بماند.
     for season in seasons.iter_mut() {
         let total = season.episodes.len();
         for (index, episode) in season.episodes.iter_mut().enumerate() {
-            episode.target_name = target_file_name(index + 1, total, &episode.source_name);
+            if let Some(slug) = slug.as_deref() {
+                let extension = episode
+                    .source_name
+                    .rsplit_once('.')
+                    .map(|(_, ext)| ext.to_lowercase())
+                    .unwrap_or_else(|| "mp4".to_string());
+                episode.target_name =
+                    format!("{slug}.{}.{}", episode.episode_number, extension);
+            } else {
+                episode.target_name = target_file_name(index + 1, total, &episode.source_name);
+            }
         }
     }
-
-    let (title, year) = clean_media_title(&root_name);
     Ok(InboxCandidate {
         id: root.to_string_lossy().to_string(),
         kind: "series_folder".to_string(),
@@ -1115,7 +1142,12 @@ mod tests {
             .iter()
             .map(|episode| episode.target_name.as_str())
             .collect();
-        assert_eq!(names, vec!["01.mkv", "02.mkv", "03.mkv"]);
+        let slug = episode_slug(&candidate.title).expect("slug");
+        let expected: Vec<String> = [1u32, 2, 10]
+            .iter()
+            .map(|n| format!("{slug}.{n}.mkv"))
+            .collect();
+        assert_eq!(names, expected);
         assert_eq!(season.episodes[0].source_name, "Ep01.mkv");
 
         std::fs::remove_dir_all(&dir).ok();

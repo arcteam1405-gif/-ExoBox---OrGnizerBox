@@ -292,6 +292,7 @@ pub fn run() {
             commands::files::inspect_path,
             commands::files::inspect_paths,
             commands::files::reveal_path,
+            commands::copy_media::copy_media_to_folder,
             commands::files::open_external_url,
             commands::files::reconcile_moved_status,
             // پروکسی محلی VLESS
@@ -307,6 +308,7 @@ pub fn run() {
             commands::trailers::ytdlp_status,
             commands::trailers::ytdlp_download,
             commands::trailers::download_trailer_for_media,
+            commands::trailers::ensure_local_trailer,
             commands::trailers::download_trailer_to_path,
             // پل افزونه مرورگر
             commands::extension_bridge::extension_bridge_status,

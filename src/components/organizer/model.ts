@@ -276,7 +276,6 @@ export const SEARCH_SECTIONS: Array<{ id: OrganizerSection; label: string }> = [
   { id: 'dashboard', label: 'داشبورد' },
   { id: 'scan', label: 'اسکن منابع' },
   { id: 'review', label: 'شناسایی و تطبیق' },
-  { id: 'versions', label: 'مدیریت نسخه‌ها' },
   { id: 'preview', label: 'پیش‌نمایش' },
   { id: 'report', label: 'اجرا و گزارش' },
 ];
@@ -744,6 +743,20 @@ export function registerBatch(library: MediaItem[], incoming: MediaItem[]) {
   };
 }
 
+function inferIranCountry(
+  countries: string[] | undefined,
+  titleFa: string | null | undefined,
+  titleEn: string | null | undefined
+): string[] {
+  if (countries && countries.length > 0) return countries;
+  const fa = (titleFa ?? '').trim();
+  const en = (titleEn ?? '').trim();
+  const persian = (value: string) => /[؀-ۿ]/.test(value);
+  const normalize = (value: string) => value.replace(/[\s‌]+/g, ' ').trim();
+  if (persian(fa) && persian(en) && normalize(fa) === normalize(en)) return ['ایران'];
+  return [];
+}
+
 export function buildMediaItem(
   entry: Entry,
   driveId: string | null,
@@ -765,13 +778,13 @@ export function buildMediaItem(
     mediaType,
     animationFormat: animation ? (isSeries ? 'series' : 'movie') : undefined,
     title: title.titleFa || title.titleEn || entry.file.fileName,
-    originalTitle: title.titleEn || title.titleFa || undefined,
+    originalTitle: title.titleEn || undefined,
     year: title.year ?? null,
     rating: title.imdbRating ?? 0,
     director: (title.directors ?? []).join('، '),
     cast: (title.cast ?? []).map((name) => ({ name })),
     genres: title.genres,
-    countries: title.countries,
+    countries: inferIranCountry(title.countries, title.titleFa, title.titleEn),
     overview: title.synopsisShort || title.synopsisFull || '',
     posterUrl: '',
     backdropUrl: title.bannerPath || undefined,

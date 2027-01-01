@@ -1,6 +1,6 @@
 import type { WorkspaceMode } from '../../types/media';
 
-export type LibrarySection = 'all' | 'movie' | 'series' | 'animation' | 'favorites';
+export type LibrarySection = 'all' | 'movie' | 'series' | 'animation' | 'animation_movie' | 'animation_series' | 'favorites';
 
 export type NavTarget =
   | { type: 'workspace'; mode: WorkspaceMode; section?: string }
@@ -11,7 +11,9 @@ export const LIBRARY_SECTION_LABELS: Record<LibrarySection, string> = {
   all: 'همه آثار',
   movie: 'فیلم‌ها',
   series: 'سریال‌ها',
-  animation: 'انیمیشن و مستند',
+  animation: 'انیمیشن',
+  animation_movie: 'انیمیشن سینمایی',
+  animation_series: 'انیمیشن سریالی',
   favorites: 'علاقه‌مندی‌ها',
 };
 
