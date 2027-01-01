@@ -213,6 +213,59 @@ _IRAN_MARKER_RE = re.compile(
     re.IGNORECASE,
 )
 
+_COUNTRY_LABELS = ("کشور سازنده", "محصول کشور", "کشور", "محصول")
+_COUNTRY_STOP_WORDS = (
+    "کشور سازنده", "محصول کشور", "محصول", "کشور", "زبان", "سال", "مدت",
+    "رده سنی", "ژانر", "امتیاز", "IMDb", "بازیگران", "کارگردان", "نویسنده",
+    "زیرنویس", "دوبله", "خلاصه",
+)
+_COUNTRY_STOP_RE = "|".join(
+    re.escape(word) for word in sorted(_COUNTRY_STOP_WORDS, key=len, reverse=True)
+)
+
+
+def extract_countries_from_text(text: str) -> list[dict[str, str]]:
+    """Read a country label from stored page text, preserving unknown names."""
+    if not text:
+        return []
+    labels = sorted(_COUNTRY_LABELS, key=len, reverse=True)
+    for label in labels:
+        match = re.search(
+            rf"{re.escape(label)}(?![\w\u200c])\s*[:：]\s*(.+?)"
+            rf"(?=[\s–—|,·-]*(?:{_COUNTRY_STOP_RE})\s*[:：]|"
+            rf"[\s–—|·]+(?:{_COUNTRY_STOP_RE})\b|\s*[|–—·]|$)",
+            text,
+        )
+        if match:
+            countries = _parse_country_parts(match.group(1))
+            if countries:
+                return countries
+    for label in labels:
+        match = re.search(
+            rf"{re.escape(label)}(?![\w\u200c])\s+([^|–—·\n]{{1,60}})\s*[|–—·]",
+            text,
+        )
+        if match:
+            countries = _parse_country_parts(match.group(1))
+            if countries:
+                return countries
+    return []
+
+
+def _parse_country_parts(raw: str) -> list[dict[str, str]]:
+    raw = clean_text(raw).strip(" .،,|-–—·")
+    if not raw or raw in {"--", "—", "-"}:
+        return []
+    countries: list[dict[str, str]] = []
+    for part in re.split(r"[,،/]| و ", raw):
+        name = clean_text(part).strip(" .،,|-–—·")
+        if not name or len(name) > 30 or name in {"--", "—", "-"}:
+            continue
+        if any(ch.isdigit() for ch in name) or len(name.split()) > 3:
+            continue
+        countries.append({"fa": name, "iso": country_to_iso(name)})
+    return countries
+
 
 def infer_iran_country(
     result: dict[str, Any], countries: list[dict[str, Any]]
@@ -293,6 +346,14 @@ def derive_fields(result: dict[str, Any]) -> dict[str, Any]:
     kind = _type_of(result)
     genres = _raw_genres(result)
     countries = normalize_countries(result.get("countries"))
+    if not countries:
+        stored_meta = _meta_dict(result)
+        for key in ("info_text", "page_text"):
+            countries = normalize_countries(
+                extract_countries_from_text(str(stored_meta.get(key) or ""))
+            )
+            if countries:
+                break
     countries, country_inferred = infer_iran_country(result, countries)
     # تشخیص انیمه/انیمیشن فقط از نشانه‌های مطمئن: ژانر منبع، مسیر URL یا عنوان.
     # متن کامل صفحه شامل منوی سایت است و هرگز نباید ملاک باشد.

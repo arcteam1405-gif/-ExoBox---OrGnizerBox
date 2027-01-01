@@ -112,6 +112,56 @@ def test_inference_does_not_guess_from_persian_text_alone():
     assert derived["country_inferred"] == 0
 
 
+def test_stored_row_extracts_country_from_page_text():
+    derived = metadata.derive_fields(
+        {
+            "type": "movie",
+            "title_fa": "فیلم نمونه",
+            "countries": "[]",
+            "meta_json": '{"page_text": "کشور سازنده: ایران – ژانر: درام"}',
+        }
+    )
+    assert derived["countries"] == [{"fa": "ایران", "iso": "IR"}]
+    assert derived["country_inferred"] == 0
+    assert derived["is_iranian"] == 1
+
+
+def test_stored_row_keeps_unknown_country_name():
+    derived = metadata.derive_fields(
+        {
+            "type": "movie",
+            "title_fa": "نمونه",
+            "countries": "[]",
+            "meta_json": '{"page_text": "کشور سازنده: Atlantis – ژانر: درام"}',
+        }
+    )
+    assert derived["countries"] == [{"fa": "Atlantis", "iso": None}]
+    assert derived["country_inferred"] == 0
+
+
+def test_stored_row_infers_iran_only_with_evidence():
+    inferred = metadata.derive_fields(
+        {
+            "type": "movie",
+            "title_fa": "ایرانی یک تصادف ساده",
+            "countries": "[]",
+            "meta_json": '{"page_text": "داستان بدون برچسب کشور"}',
+        }
+    )
+    assert inferred["countries"] == [{"fa": "ایران", "iso": "IR"}]
+    assert inferred["country_inferred"] == 1
+    noisy = metadata.derive_fields(
+        {
+            "type": "movie",
+            "title_fa": "Noisy",
+            "countries": "[]",
+            "meta_json": '{"page_text": "محصول سال 1394 است و در جشنواره..."}',
+        }
+    )
+    assert noisy["countries"] == []
+    assert noisy["country_inferred"] == 0
+
+
 def test_country_names_are_canonicalised():
     countries = metadata.normalize_countries(
         [
