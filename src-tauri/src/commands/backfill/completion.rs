@@ -94,26 +94,40 @@ fn effective_list(p: &Proposal, field: &str, current: &[String]) -> Vec<String> 
 }
 fn repair_classification(p: &mut Proposal, item: &MediaItem) {
     let genres = effective_list(p, "genres", &item.genres);
-    if let Some((media_type, format)) = media::classify_animation(
-        item.media_type.as_str(),
-        item.animation_format.map(|value| value.as_str()),
-        &genres,
-    ) {
+    if item.classification_override.is_none() {
+        let classification = media::resolve_classification(&media::ClassificationInput {
+            media_type: item.media_type.as_str(),
+            animation_format: item.animation_format.map(|value| value.as_str()),
+            is_anime: item.is_anime,
+            genres: &genres,
+            override_kind: None,
+            ..Default::default()
+        });
         let current_type = item.media_type.as_str();
-        if current_type != "animation" {
+        let desired_type = classification.media_type.as_str();
+        if current_type != desired_type {
             p.changes.push(Delta {
                 field: "mediaType".into(),
                 before: json!(current_type),
-                after: json!("animation"),
+                after: json!(desired_type),
                 source: "classification".into(),
             });
         }
         let current_format = item.animation_format.map(|value| value.as_str());
-        if current_format != Some(format.as_str()) {
+        let desired_format = classification.animation_format.map(|value| value.as_str());
+        if current_format != desired_format {
             p.changes.push(Delta {
                 field: "animationFormat".into(),
                 before: json!(current_format),
-                after: json!(format),
+                after: json!(desired_format),
+                source: "classification".into(),
+            });
+        }
+        if item.is_anime != classification.is_anime {
+            p.changes.push(Delta {
+                field: "isAnime".into(),
+                before: json!(item.is_anime),
+                after: json!(classification.is_anime),
                 source: "classification".into(),
             });
         }
@@ -189,6 +203,9 @@ fn row(item: &MediaItem) -> LibraryRow {
         id: item.id.clone(),
         media_type: item.media_type.as_str().into(),
         animation_format: item.animation_format.map(|a| a.as_str().into()),
+        is_anime: item.is_anime,
+        has_is_anime_column: true,
+        classification_override: item.classification_override,
         title: item.title.clone(),
         original_title: item.original_title.clone(),
         year: item.year,
@@ -498,6 +515,7 @@ async fn apply(pool: &SqlitePool, items: &[MediaItem], plans: &[Proposal]) -> Re
                 "countries" => "countries_json",
                 "mediaType" => "media_type",
                 "animationFormat" => "animation_format",
+                "isAnime" => "is_anime",
                 "title" | "runtime" | "director" | "rating" | "overview" | "year" => {
                     d.field.as_str()
                 }
@@ -505,6 +523,16 @@ async fn apply(pool: &SqlitePool, items: &[MediaItem], plans: &[Proposal]) -> Re
             };
             if d.field == "animationFormat" {
                 let value = d.after.as_str().map(str::to_owned);
+                sqlx::query(&format!("UPDATE media_items SET {column}=? WHERE id=?"))
+                    .bind(value)
+                    .bind(&p.id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_error)?;
+                continue;
+            }
+            if d.field == "isAnime" {
+                let value = i64::from(d.after.as_bool().unwrap_or(false));
                 sqlx::query(&format!("UPDATE media_items SET {column}=? WHERE id=?"))
                     .bind(value)
                     .bind(&p.id)
@@ -937,6 +965,7 @@ mod tests {
                     runtime: None,
                     is_animation: false,
                     animation_series: false,
+                    is_anime: false,
                     year: Some(2017),
                     tmdb_id: Some(i + 1),
                     imdb_id: None,
@@ -1085,6 +1114,35 @@ mod tests {
         };
         repair_classification(&mut p, &plain);
         assert!(p.changes.is_empty(), "plain rows must stay untouched");
+    }
+
+    #[test]
+    fn repair_classification_sets_anime_subtype_and_respects_manual_override() {
+        let mut media = item();
+        media.media_type = crate::models::MediaType::Series;
+        media.genres = vec!["Anime".into()];
+        let mut p = proposal();
+        repair_classification(&mut p, &media);
+        let anime = p.changes.iter().find(|d| d.field == "isAnime").unwrap();
+        assert_eq!(anime.after, json!(true));
+        let format = p.changes.iter().find(|d| d.field == "animationFormat").unwrap();
+        assert_eq!(format.after, json!("series"));
+
+        let mut overridden = item();
+        overridden.genres = vec!["انیمیشن".into()];
+        overridden.classification_override = Some(crate::models::MediaKind::LiveActionMovie);
+        let mut p = proposal();
+        repair_classification(&mut p, &overridden);
+        assert!(p.changes.is_empty(), "manual override must not be reclassified");
+
+        let mut sticky = item();
+        sticky.media_type = crate::models::MediaType::Animation;
+        sticky.animation_format = Some(crate::models::AnimationFormat::Movie);
+        sticky.is_anime = true;
+        sticky.genres = Vec::new();
+        let mut p = proposal();
+        repair_classification(&mut p, &sticky);
+        assert!(p.changes.is_empty(), "stored anime must stay sticky without genres");
     }
 }
 

@@ -4448,7 +4448,7 @@ mod tests {
 
     #[tokio::test]
     async fn database_migration_backs_up_previous_version_and_keeps_tables() {
-        assert_eq!(crate::db::SCHEMA_VERSION, 6);
+        assert_eq!(crate::db::SCHEMA_VERSION, 7);
         let dir = temp_root("migration");
         let pool = crate::db::init(&dir).await.unwrap();
         // Simulate a previous schema version 4 database without health tables.

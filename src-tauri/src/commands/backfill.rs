@@ -17,7 +17,7 @@ use serde::Serialize;
 use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::{Row, SqlitePool};
 
-use crate::models::{AnimationFormat, MediaItem, MediaType};
+use crate::models::{AnimationFormat, MediaItem, MediaKind, MediaType};
 use crate::state::{db_error, AppState};
 
 pub mod completion;
@@ -60,6 +60,7 @@ struct CatalogTitle {
     runtime: Option<i64>,
     is_animation: bool,
     animation_series: bool,
+    is_anime: bool,
     year: Option<i64>,
     tmdb_id: Option<i64>,
     imdb_id: Option<String>,
@@ -75,6 +76,9 @@ struct LibraryRow {
     id: String,
     media_type: String,
     animation_format: Option<String>,
+    is_anime: bool,
+    has_is_anime_column: bool,
+    classification_override: Option<crate::models::MediaKind>,
     title: String,
     original_title: Option<String>,
     year: Option<i64>,
@@ -164,12 +168,15 @@ async fn load_catalog(catalog_dir: &Path, with_assets: bool) -> Result<Vec<Catal
 
     let sql = format!(
         "SELECT CAST(id AS TEXT) AS id, CAST(type AS TEXT) AS type, {} AS is_animation, \
-                {} AS animation_type, {} AS title_fa, {} AS title_en, {} AS title_en_norm, \
+                {} AS animation_type, {} AS is_anime, {} AS anime_type, {} AS title_fa, \
+                {} AS title_en, {} AS title_en_norm, \
                 {} AS year, {} AS imdb_id, {} AS tmdb_id, {} AS aka, {} AS runtime_min, \
                 {} AS countries \
          FROM titles",
         col_or(&columns, "is_animation", "0"),
         col_or(&columns, "animation_type", "NULL"),
+        col_or(&columns, "is_anime", "0"),
+        col_or(&columns, "anime_type", "NULL"),
         col_or(&columns, "title_fa", "NULL"),
         col_or(&columns, "title_en", "NULL"),
         col_or(&columns, "title_en_norm", "NULL"),
@@ -265,8 +272,15 @@ async fn load_catalog(catalog_dir: &Path, with_assets: bool) -> Result<Vec<Catal
             continue;
         }
         let kind = opt_text(row, "type").unwrap_or_default();
-        let is_animation = flag(opt_text(row, "is_animation").as_deref());
         let animation_type = opt_text(row, "animation_type").unwrap_or_default();
+        let anime_type = opt_text(row, "anime_type").unwrap_or_default();
+        let is_anime = flag(opt_text(row, "is_anime").as_deref())
+            || anime_type.starts_with("anime_")
+            || animation_type == "anime_series"
+            || animation_type == "anime_movie";
+        let is_animation = flag(opt_text(row, "is_animation").as_deref())
+            || is_anime
+            || animation_type.starts_with("animation_");
         let mut norm_keys: Vec<String> = Vec::new();
         for column in ["title_fa", "title_en", "title_en_norm"] {
             let Some(raw) = opt_text(row, column) else {
@@ -302,10 +316,14 @@ async fn load_catalog(catalog_dir: &Path, with_assets: bool) -> Result<Vec<Catal
                 .and_then(|s| s.parse::<i64>().ok())
                 .filter(|n| *n > 0),
             is_series: matches!(kind.as_str(), "series" | "tv")
-                || animation_type == "animation_series",
+                || animation_type == "animation_series"
+                || anime_type == "anime_series",
             is_animation,
             animation_series: is_animation
-                && (kind == "series" || animation_type == "animation_series"),
+                && (kind == "series"
+                    || animation_type == "animation_series"
+                    || anime_type == "anime_series"),
+            is_anime,
             year: row.try_get::<Option<i64>, _>("year").ok().flatten(),
             tmdb_id: tmdb_id.filter(|value| *value > 0),
             imdb_id: opt_text(row, "imdb_id").map(|value| value.to_lowercase()),
@@ -353,6 +371,16 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
     } else {
         "'' AS overview"
     };
+    let is_anime_expr = if columns.contains("is_anime") {
+        "COALESCE(CAST(is_anime AS INTEGER), 0) AS is_anime"
+    } else {
+        "0 AS is_anime"
+    };
+    let override_expr = if columns.contains("classification_override") {
+        "CAST(classification_override AS TEXT) AS classification_override"
+    } else {
+        "NULL AS classification_override"
+    };
     let sql = format!(
         "SELECT CAST(id AS TEXT) AS id, CAST(media_type AS TEXT) AS media_type, \
                 CAST(animation_format AS TEXT) AS animation_format, CAST(title AS TEXT) AS title, \
@@ -361,7 +389,8 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
                 COALESCE(CAST(poster_path AS TEXT), '') AS poster_path, \
                 COALESCE(CAST(backdrop_url AS TEXT), '') AS backdrop_url, \
                 COALESCE(CAST(trailer_path AS TEXT), '') AS trailer_path, \
-                {series_expr}, {imdb_expr}, {genres_expr}, {countries_expr}, {overview_expr} \
+                {series_expr}, {imdb_expr}, {genres_expr}, {countries_expr}, {overview_expr}, \
+                {is_anime_expr}, {override_expr} \
          FROM media_items ORDER BY created_at ASC, id ASC"
     );
     let rows = sqlx::query(&sql).fetch_all(pool).await.map_err(db_error)?;
@@ -371,6 +400,14 @@ async fn load_library_rows(pool: &SqlitePool) -> Result<Vec<LibraryRow>, String>
             id: opt_text(row, "id").unwrap_or_default(),
             media_type: opt_text(row, "media_type").unwrap_or_default(),
             animation_format: opt_text(row, "animation_format"),
+            is_anime: row
+                .try_get::<Option<i64>, _>("is_anime")
+                .ok()
+                .flatten()
+                .unwrap_or(0) != 0,
+            has_is_anime_column: columns.contains("is_anime"),
+            classification_override: opt_text(row, "classification_override")
+                .and_then(|value| crate::models::MediaKind::from_db(&value)),
             title: opt_text(row, "title").unwrap_or_default(),
             original_title: opt_text(row, "original_title"),
             year: row.try_get::<Option<i64>, _>("year").ok().flatten(),
@@ -397,6 +434,9 @@ fn library_row_from_item(item: &MediaItem) -> LibraryRow {
         id: item.id.clone(),
         media_type: item.media_type.as_str().to_string(),
         animation_format: item.animation_format.map(|value| value.as_str().to_string()),
+        is_anime: item.is_anime,
+        has_is_anime_column: true,
+        classification_override: item.classification_override,
         title: item.title.clone(),
         original_title: item.original_title.clone(),
         year: item.year,
@@ -442,26 +482,21 @@ pub async fn enrich_library_view(catalog_dir: &Path, items: &mut [MediaItem]) ->
         } else {
             item.genres.clone()
         };
-        let format_signal = row
-            .animation_format
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
-        let catalog_animation = catalog_title.is_some_and(|title| title.is_animation);
-        if catalog_animation || super::media::is_animation_genre(&genres) || format_signal.is_some() {
-            let row_series = series_like(&row.media_type, row.animation_format.as_deref());
-            let is_series = match format_signal {
-                Some("series") => true,
-                Some("movie") => false,
-                _ => row_series,
-            };
-            item.media_type = MediaType::Animation;
-            item.animation_format = Some(if is_series {
-                AnimationFormat::Series
-            } else {
-                AnimationFormat::Movie
-            });
-        }
+        let classification = super::media::resolve_classification(
+            &super::media::ClassificationInput {
+                media_type: item.media_type.as_str(),
+                animation_format: item.animation_format.map(|format| format.as_str()),
+                is_anime: item.is_anime,
+                genres: &genres,
+                catalog_is_animation: catalog_title.is_some_and(|title| title.is_animation),
+                catalog_is_anime: catalog_title.is_some_and(|title| title.is_anime),
+                catalog_series: catalog_title.map(|title| title.animation_series).unwrap_or(false),
+                override_kind: item.classification_override,
+            },
+        );
+        item.media_type = classification.media_type;
+        item.animation_format = classification.animation_format;
+        item.is_anime = classification.is_anime;
         let Some(title) = catalog_title else {
             continue;
         };
@@ -685,46 +720,50 @@ fn build_plan(titles: &[CatalogTitle], rows: &[LibraryRow], dry_run: bool) -> Ba
                 }
             }
         }
-        // Animation classification uses the shared rule (animation/anime
-        // genre, explicit animation_format, or a unique catalog match). It
-        // never changes the movie/series identity: cinematic animation stays
-        // a movie work, series animation keeps seasons.
-        let catalog_animation = title.is_some_and(|title| title.is_animation);
-        let catalog_series = title.is_some_and(|title| title.animation_series);
-        let genre_animation = super::media::is_animation_genre(&row.genres);
-        let format_signal = row
-            .animation_format
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
-        if catalog_animation || genre_animation || format_signal.is_some() {
-            let row_series = series_like(&row.media_type, row.animation_format.as_deref());
-            let desired_format = match format_signal {
-                Some("series") => "series",
-                Some("movie") => "movie",
-                _ if catalog_animation => {
-                    if catalog_series {
-                        "series"
-                    } else {
-                        "movie"
-                    }
+        // Animation classification uses the shared rule (genre, explicit
+        // animation_format, sticky stored state, or a unique catalog match).
+        // Manual overrides win and are never rewritten. Stored animation/anime
+        // is sticky and never downgraded when metadata genres are incomplete.
+        if row.classification_override.is_none() {
+            let classification = super::media::resolve_classification(
+                &super::media::ClassificationInput {
+                    media_type: &row.media_type,
+                    animation_format: row.animation_format.as_deref(),
+                    is_anime: row.is_anime,
+                    genres: &row.genres,
+                    catalog_is_animation: title.is_some_and(|title| title.is_animation),
+                    catalog_is_anime: title.is_some_and(|title| title.is_anime),
+                    catalog_series: title.is_some_and(|title| title.animation_series),
+                    override_kind: None,
+                },
+            );
+            if classification.media_type == MediaType::Animation {
+                let desired_format = classification
+                    .animation_format
+                    .unwrap_or(AnimationFormat::Movie);
+                if row.media_type != "animation" {
+                    fields.push(BackfillField {
+                        field: "media_type",
+                        from: Some(row.media_type.clone()),
+                        to: "animation".to_string(),
+                    });
                 }
-                _ if row_series => "series",
-                _ => "movie",
-            };
-            if row.media_type != "animation" {
-                fields.push(BackfillField {
-                    field: "media_type",
-                    from: Some(row.media_type.clone()),
-                    to: "animation".to_string(),
-                });
-            }
-            if format_signal.is_none() {
-                fields.push(BackfillField {
-                    field: "animation_format",
-                    from: row.animation_format.clone(),
-                    to: desired_format.to_string(),
-                });
+                if AnimationFormat::from_db(row.animation_format.as_deref().unwrap_or(""))
+                    != Some(desired_format)
+                {
+                    fields.push(BackfillField {
+                        field: "animation_format",
+                        from: row.animation_format.clone(),
+                        to: desired_format.as_str().to_string(),
+                    });
+                }
+                if classification.is_anime && !row.is_anime && row.has_is_anime_column {
+                    fields.push(BackfillField {
+                        field: "is_anime",
+                        from: Some("0".to_string()),
+                        to: "1".to_string(),
+                    });
+                }
             }
         }
         if row.countries.is_empty() {
@@ -883,6 +922,15 @@ async fn apply_plan(pool: &SqlitePool, plan: &BackfillPlan) -> Result<(), String
             .await
             .map_err(db_error)?;
         }
+        if field_to(change, "is_anime").is_some() {
+            sqlx::query(
+                "UPDATE media_items SET is_anime = 1 WHERE id = ? AND COALESCE(is_anime, 0) = 0",
+            )
+            .bind(&change.media_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        }
         if let Some(value) = field_to(change, "countries") {
             sqlx::query(
                 "UPDATE media_items SET countries_json = ? WHERE id = ? \
@@ -1024,7 +1072,8 @@ mod tests {
         sqlx::raw_sql(
             "CREATE TABLE titles (
                 id TEXT PRIMARY KEY, type TEXT NOT NULL, is_animation INTEGER DEFAULT 0,
-                animation_type TEXT, title_fa TEXT, title_en TEXT, title_en_norm TEXT NOT NULL,
+                animation_type TEXT, is_anime INTEGER DEFAULT 0, anime_type TEXT,
+                title_fa TEXT, title_en TEXT, title_en_norm TEXT NOT NULL,
                 year INTEGER, imdb_id TEXT, tmdb_id TEXT
             );
              CREATE TABLE assets (id TEXT PRIMARY KEY, title_id TEXT, kind TEXT, file_path TEXT, status TEXT);
@@ -1034,9 +1083,10 @@ mod tests {
         .await
         .unwrap();
         sqlx::raw_sql(
-            "INSERT INTO titles (id, type, is_animation, animation_type, title_fa, title_en, title_en_norm, year, imdb_id, tmdb_id)
-             VALUES ('f2m-toy', 'movie', 1, 'animation_movie', 'توی', 'Toy Story', 'toy story', 2025, 'tt0114709', '862'),
-                    ('f2m-sample', 'movie', 1, 'animation_movie', 'نمونه', 'Sample Film', 'sample film', 2024, 'tt0000001', NULL);
+            "INSERT INTO titles (id, type, is_animation, animation_type, is_anime, anime_type, title_fa, title_en, title_en_norm, year, imdb_id, tmdb_id)
+             VALUES ('f2m-toy', 'movie', 1, 'animation_movie', 0, NULL, 'توی', 'Toy Story', 'toy story', 2025, 'tt0114709', '862'),
+                    ('f2m-sample', 'movie', 1, 'animation_movie', 0, NULL, 'نمونه', 'Sample Film', 'sample film', 2024, 'tt0000001', NULL),
+                    ('f2m-anime', 'series', 1, 'animation_series', 1, 'anime_series', 'ناروتو', 'Naruto', 'naruto', 2002, 'tt0409591', '46260');
              INSERT INTO assets (id, title_id, kind, file_path, status)
              VALUES ('a1', 'f2m-toy', 'poster', 'media/posters/poster-toy.png', 'ok'),
                     ('a2', 'f2m-toy', 'banner', 'media/banners/banner-toy.png', 'ok'),
@@ -1349,6 +1399,109 @@ mod tests {
         .unwrap();
         assert_eq!(opt_text(&row, "media_type").as_deref(), Some("animation"));
         assert_eq!(opt_text(&row, "animation_format").as_deref(), Some("series"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn anime_subtype_is_sticky_and_manual_override_is_respected() {
+        let root = temp_root("anime-override").await;
+        let pool = library_pool(&root).await;
+        sqlx::raw_sql(
+            "ALTER TABLE media_items ADD COLUMN is_anime INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE media_items ADD COLUMN classification_override TEXT;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let catalog = catalog_fixture(&root).await;
+        sqlx::raw_sql(
+            "INSERT INTO media_items (id, media_type, animation_format, is_anime, classification_override, title, original_title, year, tmdb_id, genres_json, created_at)
+             VALUES ('anime-row', 'series', NULL, 0, NULL, 'ناروتو', 'Naruto', 2002, 46260, '[]', 1),
+                    ('override-row', 'movie', NULL, 0, 'movie', 'Override Anime', 'Override Anime', 2002, NULL, '[\"انیمه\"]', 2),
+                    ('sticky-row', 'animation', 'movie', 1, NULL, 'Sticky Anime', 'Sticky Anime', 1999, NULL, '[]', 3);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let dry = backfill_impl(&pool, &catalog, &root, true).await.unwrap();
+        let by_id: HashMap<_, _> = dry
+            .changes
+            .iter()
+            .map(|change| (change.media_id.as_str(), change))
+            .collect();
+        let anime_change = by_id.get("anime-row").expect("catalog anime match must align");
+        let fields: Vec<&str> = anime_change.fields.iter().map(|f| f.field).collect();
+        assert!(fields.contains(&"media_type"));
+        assert!(fields.contains(&"animation_format"));
+        assert!(fields.contains(&"is_anime"));
+        assert!(
+            !by_id.contains_key("override-row"),
+            "manual override must block backfill classification"
+        );
+        assert!(
+            !by_id.contains_key("sticky-row"),
+            "stored anime must not be downgraded by missing genres"
+        );
+
+        backfill_impl(&pool, &catalog, &root, false).await.unwrap();
+        let row = sqlx::query(
+            "SELECT media_type, animation_format, is_anime FROM media_items WHERE id = 'anime-row'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(opt_text(&row, "media_type").as_deref(), Some("animation"));
+        assert_eq!(opt_text(&row, "animation_format").as_deref(), Some("series"));
+        assert_eq!(
+            row.try_get::<Option<i64>, _>("is_anime").ok().flatten(),
+            Some(1)
+        );
+        let override_row = sqlx::query(
+            "SELECT media_type, animation_format, is_anime FROM media_items WHERE id = 'override-row'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(opt_text(&override_row, "media_type").as_deref(), Some("movie"));
+        assert_eq!(opt_text(&override_row, "animation_format").as_deref(), None);
+        assert_eq!(
+            override_row
+                .try_get::<Option<i64>, _>("is_anime")
+                .ok()
+                .flatten(),
+            Some(0)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn enrich_library_view_applies_anime_and_respects_override() {
+        let root = temp_root("enrich-anime").await;
+        let catalog = catalog_fixture(&root).await;
+        let mut catalog_title = MediaItem {
+            id: "enrich-anime".into(),
+            media_type: MediaType::Series,
+            title: "Naruto".into(),
+            original_title: Some("Naruto".into()),
+            year: Some(2002),
+            tmdb_id: Some(46260),
+            ..Default::default()
+        };
+        let mut overridden = catalog_title.clone();
+        overridden.id = "enrich-override".into();
+        overridden.media_type = MediaType::Movie;
+        overridden.genres = vec!["انیمه".into()];
+        overridden.classification_override = Some(MediaKind::LiveActionMovie);
+        catalog_title.genres = Vec::new();
+        let mut items = vec![catalog_title, overridden];
+        enrich_library_view(&catalog, &mut items).await.unwrap();
+        assert_eq!(items[0].media_type, MediaType::Animation);
+        assert_eq!(items[0].animation_format, Some(AnimationFormat::Series));
+        assert!(items[0].is_anime);
+        assert_eq!(items[1].media_type, MediaType::Movie);
+        assert_eq!(items[1].animation_format, None);
+        assert!(!items[1].is_anime);
         let _ = std::fs::remove_dir_all(&root);
     }
 

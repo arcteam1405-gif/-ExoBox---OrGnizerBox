@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS media_items (
     id TEXT PRIMARY KEY,
     media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'series', 'animation')),
     animation_format TEXT CHECK (animation_format IN ('movie', 'series')),
+    is_anime INTEGER NOT NULL DEFAULT 0,
+    classification_override TEXT,
     title TEXT NOT NULL,
     original_title TEXT,
     year INTEGER,

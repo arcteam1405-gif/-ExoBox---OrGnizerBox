@@ -643,12 +643,11 @@ async fn schema5_upgrade_to_v6_preserves_values_and_takes_backup() {
     let pool = db::init(dir.path()).await.expect("ارتقای 5 به 6");
     let version: i32 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&pool).await.unwrap();
     assert_eq!(version, db::SCHEMA_VERSION);
-    assert_eq!(version, 6);
 
     let backups = db::backup::list_backups(dir.path());
     assert_eq!(backups.len(), 1);
     assert_eq!(backups[0].from_schema_version, 5);
-    assert_eq!(backups[0].to_schema_version, 6);
+    assert_eq!(backups[0].to_schema_version, db::SCHEMA_VERSION);
     assert!(backups[0].integrity_ok && backups[0].foreign_key_ok);
 
     let cols = sqlx::query("PRAGMA table_info('media_items')")
@@ -681,11 +680,11 @@ async fn schema4_upgrade_to_v6_preserves_values() {
 
     let pool = db::init(dir.path()).await.expect("ارتقای 4 به 6");
     let version: i32 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&pool).await.unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, db::SCHEMA_VERSION);
     let backups = db::backup::list_backups(dir.path());
     assert_eq!(backups.len(), 1);
     assert_eq!(backups[0].from_schema_version, 4);
-    assert_eq!(backups[0].to_schema_version, 6);
+    assert_eq!(backups[0].to_schema_version, db::SCHEMA_VERSION);
     assert_seeded_library_is_preserved(&pool).await;
     let cols = sqlx::query("PRAGMA table_info('media_items')")
         .fetch_all(&pool)
@@ -741,7 +740,7 @@ async fn legacy_scraper_only_database_is_upgraded_to_v6() {
 
     let pool = db::init(dir.path()).await.expect("پایگاه‌داده قدیمی فقط اسکرپر باید ارتقا یابد");
     let version: i32 = sqlx::query_scalar("PRAGMA user_version").fetch_one(&pool).await.unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, db::SCHEMA_VERSION);
     let title: String = sqlx::query_scalar("SELECT title FROM f2m_items WHERE id = 'f1'")
         .fetch_one(&pool)
         .await
