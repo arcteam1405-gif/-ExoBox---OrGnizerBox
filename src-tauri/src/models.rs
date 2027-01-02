@@ -48,10 +48,73 @@ impl AnimationFormat {
     }
 
     pub fn from_db(raw: &str) -> Option<Self> {
-        match raw {
+        match raw.trim() {
             "movie" => Some(AnimationFormat::Movie),
             "series" => Some(AnimationFormat::Series),
             _ => None,
+        }
+    }
+}
+
+/// شش کلاس نهایی کتابخانه؛ نمای مشتق از `media_type` + `animation_format` +
+/// `is_anime` و نه یک سیستم کلاس‌بندی دوم.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    #[serde(alias = "movie")]
+    LiveActionMovie,
+    #[serde(alias = "series")]
+    LiveActionSeries,
+    AnimatedMovie,
+    AnimatedSeries,
+    AnimeMovie,
+    AnimeSeries,
+}
+
+impl MediaKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            MediaKind::LiveActionMovie => "movie",
+            MediaKind::LiveActionSeries => "series",
+            MediaKind::AnimatedMovie => "animation_movie",
+            MediaKind::AnimatedSeries => "animation_series",
+            MediaKind::AnimeMovie => "anime_movie",
+            MediaKind::AnimeSeries => "anime_series",
+        }
+    }
+
+    pub fn from_db(raw: &str) -> Option<Self> {
+        match raw.trim().to_lowercase().as_str() {
+            "movie" | "live_action_movie" => Some(MediaKind::LiveActionMovie),
+            "series" | "live_action_series" => Some(MediaKind::LiveActionSeries),
+            "animation_movie" | "animated_movie" => Some(MediaKind::AnimatedMovie),
+            "animation_series" | "animated_series" => Some(MediaKind::AnimatedSeries),
+            "anime_movie" => Some(MediaKind::AnimeMovie),
+            "anime_series" => Some(MediaKind::AnimeSeries),
+            _ => None,
+        }
+    }
+
+    pub fn parts(self) -> (MediaType, Option<AnimationFormat>, bool) {
+        match self {
+            MediaKind::LiveActionMovie => (MediaType::Movie, None, false),
+            MediaKind::LiveActionSeries => (MediaType::Series, None, false),
+            MediaKind::AnimatedMovie => (
+                MediaType::Animation,
+                Some(AnimationFormat::Movie),
+                false,
+            ),
+            MediaKind::AnimatedSeries => (
+                MediaType::Animation,
+                Some(AnimationFormat::Series),
+                false,
+            ),
+            MediaKind::AnimeMovie => {
+                (MediaType::Animation, Some(AnimationFormat::Movie), true)
+            }
+            MediaKind::AnimeSeries => {
+                (MediaType::Animation, Some(AnimationFormat::Series), true)
+            }
         }
     }
 }
@@ -174,10 +237,34 @@ pub struct MediaItem {
     pub episode_title: Option<String>,
     /// `episode` | `movie` | `extra` | `unknown`.
     pub media_role: Option<String>,
+    /// زیرشاخه انیمه در کنار media_type=animation و animation_format.
+    #[serde(default)]
+    pub is_anime: bool,
+    /// اصلاح دستی کاربر؛ همیشه بر کلاس‌بندی خودکار اولویت دارد.
+    #[serde(default)]
+    pub classification_override: Option<MediaKind>,
     pub created_at: i64,
 }
 
 impl MediaItem {
+    /// شش کلاس نهایی را از فیلدهای موجود می‌سازد.
+    pub fn media_kind(&self) -> MediaKind {
+        if self.media_type == MediaType::Animation {
+            let series = self.animation_format == Some(AnimationFormat::Series)
+                || (self.animation_format.is_none() && !self.seasons.is_empty());
+            match (series, self.is_anime) {
+                (true, true) => MediaKind::AnimeSeries,
+                (true, false) => MediaKind::AnimatedSeries,
+                (false, true) => MediaKind::AnimeMovie,
+                (false, false) => MediaKind::AnimatedMovie,
+            }
+        } else if self.media_type == MediaType::Series {
+            MediaKind::LiveActionSeries
+        } else {
+            MediaKind::LiveActionMovie
+        }
+    }
+
     pub fn organization_status_or_default(&self) -> String {
         match self.organization_status.as_deref() {
             Some("ready") => "ready".to_string(),

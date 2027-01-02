@@ -67,6 +67,19 @@ def test_real_animation_genre_is_kept():
     assert derived["genres"] == ["انیمیشن", "کمدی"]
 
 
+def test_persian_and_english_animation_genres_normalize():
+    for genre in ["انیمیشن", "پویانمایی", "کارتون", "Animation", "Animated", "Cartoon"]:
+        row = _row(
+            title_fa="فیلم نمونه",
+            title_en="Sample Film",
+            meta_json=json.dumps({"fields": {"genres": [genre]}}, ensure_ascii=False),
+        )
+        derived = metadata.derive_fields(row)
+        assert derived["is_animation"] == 1, genre
+        assert derived["is_anime"] == 0, genre
+        assert derived["animation_kind"] == "cartoon", genre
+
+
 def test_zard_label_genres_are_recovered_without_animation():
     row = _row(
         title_fa="ایتلو آرجونا",

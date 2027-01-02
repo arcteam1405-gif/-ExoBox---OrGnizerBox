@@ -1925,6 +1925,190 @@ async fn persist_library_applies_shared_animation_and_country_rules() {
 }
 
 #[test]
+fn animation_genre_evidence_supports_persian_and_english_terms() {
+    for term in [
+        "انیمیشن",
+        "پویانمایی",
+        "کارتون",
+        "انیمه",
+        "Animation",
+        "Animated",
+        "Cartoon",
+        "Anime",
+    ] {
+        assert!(
+            media::is_animation_genre(&[term.to_string()]),
+            "genre {term} must mark animation"
+        );
+    }
+    for term in ["انیمه", "Anime", "anime"] {
+        assert!(
+            media::is_anime_genre(&[term.to_string()]),
+            "genre {term} must mark anime"
+        );
+    }
+    for term in ["انیمیشن", "پویانمایی", "کارتون", "Animation", "Cartoon"] {
+        assert!(
+            !media::is_anime_genre(&[term.to_string()]),
+            "genre {term} alone must not mark anime"
+        );
+    }
+    assert!(!media::is_animation_genre(&["درام".to_string()]));
+}
+
+#[tokio::test]
+async fn persist_library_covers_six_media_classes_from_structured_evidence() {
+    let dir = TempDir::new("six-classes");
+    let pool = pool_for(&dir).await;
+
+    let mut live_movie = sample_item("live-movie", "Japanese Drama");
+    live_movie.genres = vec!["درام".to_string()];
+    live_movie.countries = vec!["ژاپن".to_string()];
+
+    let mut live_series = sample_item("live-series", "Japanese Show");
+    live_series.media_type = MediaType::Series;
+    live_series.genres = vec!["درام".to_string()];
+    live_series.countries = vec!["ژاپن".to_string()];
+
+    let mut animated_movie = sample_item("anim-movie", "Pixar Film");
+    animated_movie.genres = vec!["پویانمایی".to_string()];
+    animated_movie.countries = vec!["ژاپن".to_string()];
+
+    let mut animated_series = sample_item("anim-series", "Cartoon Show");
+    animated_series.media_type = MediaType::Series;
+    animated_series.genres = vec!["Cartoon".to_string()];
+
+    let mut anime_movie = sample_item("anime-movie", "Anime Film");
+    anime_movie.genres = vec!["انیمه".to_string()];
+
+    let mut anime_series = sample_item("anime-series", "Anime Show");
+    anime_series.media_type = MediaType::Series;
+    anime_series.genres = vec!["Anime".to_string()];
+
+    let mut title_only = sample_item("title-only", "انیمه ناروتو");
+    title_only.genres = vec!["درام".to_string()];
+    title_only.overview = "an anime about ninjas".to_string();
+
+    media::persist_library(
+        &pool,
+        &[
+            live_movie,
+            live_series,
+            animated_movie,
+            animated_series,
+            anime_movie,
+            anime_series,
+            title_only,
+        ],
+    )
+    .await
+    .unwrap();
+    let rows: HashMap<String, MediaItem> = media::fetch_library(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|item| (item.id.clone(), item))
+        .collect();
+
+    assert_eq!(rows["live-movie"].media_type, MediaType::Movie);
+    assert_eq!(rows["live-movie"].animation_format, None);
+    assert!(!rows["live-movie"].is_anime);
+    assert_eq!(rows["live-movie"].media_kind(), MediaKind::LiveActionMovie);
+
+    assert_eq!(rows["live-series"].media_type, MediaType::Series);
+    assert!(!rows["live-series"].is_anime);
+    assert_eq!(rows["live-series"].media_kind(), MediaKind::LiveActionSeries);
+
+    assert_eq!(rows["anim-movie"].media_type, MediaType::Animation);
+    assert_eq!(rows["anim-movie"].animation_format, Some(AnimationFormat::Movie));
+    assert!(!rows["anim-movie"].is_anime, "Japan alone must not imply anime");
+    assert_eq!(rows["anim-movie"].media_kind(), MediaKind::AnimatedMovie);
+
+    assert_eq!(rows["anim-series"].media_type, MediaType::Animation);
+    assert_eq!(rows["anim-series"].animation_format, Some(AnimationFormat::Series));
+    assert!(!rows["anim-series"].is_anime);
+    assert_eq!(rows["anim-series"].media_kind(), MediaKind::AnimatedSeries);
+
+    assert_eq!(rows["anime-movie"].media_type, MediaType::Animation);
+    assert_eq!(rows["anime-movie"].animation_format, Some(AnimationFormat::Movie));
+    assert!(rows["anime-movie"].is_anime);
+    assert_eq!(rows["anime-movie"].media_kind(), MediaKind::AnimeMovie);
+
+    assert_eq!(rows["anime-series"].media_type, MediaType::Animation);
+    assert_eq!(rows["anime-series"].animation_format, Some(AnimationFormat::Series));
+    assert!(rows["anime-series"].is_anime);
+    assert_eq!(rows["anime-series"].media_kind(), MediaKind::AnimeSeries);
+
+    assert_eq!(
+        rows["title-only"].media_type,
+        MediaType::Movie,
+        "title and plot keywords alone must not classify animation or anime"
+    );
+    assert!(!rows["title-only"].is_anime);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn animation_and_anime_are_sticky_without_downgrade_but_manual_override_wins() {
+    let dir = TempDir::new("sticky");
+    let pool = pool_for(&dir).await;
+
+    let mut anime = sample_item("sticky-anime", "Naruto");
+    anime.media_type = MediaType::Series;
+    anime.genres = vec!["انیمه".to_string()];
+    media::persist_library(&pool, &[anime.clone()]).await.unwrap();
+
+    // A rescan with missing genres must not erase the verified anime classification.
+    let mut stale = anime.clone();
+    stale.media_type = MediaType::Movie;
+    stale.animation_format = None;
+    stale.is_anime = false;
+    stale.genres = Vec::new();
+    media::persist_library(&pool, &[stale.clone()]).await.unwrap();
+    let stored = media::load_item(&pool, "sticky-anime").await.unwrap();
+    assert_eq!(stored.media_type, MediaType::Animation);
+    assert_eq!(stored.animation_format, Some(AnimationFormat::Series));
+    assert!(stored.is_anime);
+    assert_eq!(stored.media_kind(), MediaKind::AnimeSeries);
+
+    // Even the upsert path keeps the existing animation classification.
+    media::upsert_item(&pool, &stale).await.unwrap();
+    let stored = media::load_item(&pool, "sticky-anime").await.unwrap();
+    assert_eq!(stored.media_type, MediaType::Animation);
+    assert!(stored.is_anime);
+
+    // A manual correction is persisted and outranks the animation genre evidence.
+    let mut corrected = sample_item("manual-anime", "Toy Story");
+    corrected.genres = vec!["انیمیشن".to_string()];
+    corrected.classification_override = Some(MediaKind::LiveActionMovie);
+    media::persist_library(&pool, &[corrected]).await.unwrap();
+    let stored = media::load_item(&pool, "manual-anime").await.unwrap();
+    assert_eq!(stored.media_type, MediaType::Movie);
+    assert_eq!(stored.animation_format, None);
+    assert!(!stored.is_anime);
+    assert_eq!(stored.classification_override, Some(MediaKind::LiveActionMovie));
+
+    // Later saves without the override field still respect the stored override.
+    let mut refreshed = sample_item("manual-anime", "Toy Story");
+    refreshed.genres = vec!["انیمیشن".to_string()];
+    media::persist_library(&pool, &[refreshed]).await.unwrap();
+    let stored = media::load_item(&pool, "manual-anime").await.unwrap();
+    assert_eq!(stored.media_type, MediaType::Movie);
+    assert_eq!(stored.classification_override, Some(MediaKind::LiveActionMovie));
+
+    // Manual anime override wins over live-action genres.
+    let mut forced_anime = sample_item("manual-anime-force", "Show");
+    forced_anime.genres = vec!["درام".to_string()];
+    forced_anime.classification_override = Some(MediaKind::AnimeSeries);
+    media::persist_library(&pool, &[forced_anime]).await.unwrap();
+    let stored = media::load_item(&pool, "manual-anime-force").await.unwrap();
+    assert_eq!(stored.media_type, MediaType::Animation);
+    assert_eq!(stored.animation_format, Some(AnimationFormat::Series));
+    assert!(stored.is_anime);
+    pool.close().await;
+}
+
+#[test]
 fn iran_inference_requires_production_evidence() {
     assert!(!crate::commands::media::has_iran_country_evidence(
         "Foreign Film",

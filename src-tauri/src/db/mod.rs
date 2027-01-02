@@ -14,7 +14,7 @@ pub const DB_FILE_NAME: &str = "cinematec.db";
 
 /// نسخه فعلی اسکیمای پایگاه‌داده (در `PRAGMA user_version` ذخیره می‌شود).
 /// پایگاه‌داده‌های قدیمی‌تر (نسخه 1.1.9 = 0) پیش از ارتقا بکاپ می‌گیرند.
-pub const SCHEMA_VERSION: i32 = 6;
+pub const SCHEMA_VERSION: i32 = 7;
 
 /// گزینه‌های راه‌اندازی پایگاه‌داده (برای تست نقاط شکست هم استفاده می‌شود).
 #[derive(Debug, Clone, Default)]
@@ -226,6 +226,8 @@ async fn migrate_path_indexes(pool: &SqlitePool) -> Result<(), String> {
         ("media_items", "episode_date", "episode_date TEXT"),
         ("media_items", "episode_title", "episode_title TEXT"),
         ("media_items", "media_role", "media_role TEXT"),
+        ("media_items", "is_anime", "is_anime INTEGER NOT NULL DEFAULT 0"),
+        ("media_items", "classification_override", "classification_override TEXT"),
         ("seasons", "folder_path", "folder_path TEXT"),
         // ستون‌های کاتالوگ کامل (فیلم‌۲مدیا + زردفیلم) برای نصب‌های قدیمی.
         ("f2m_items", "site", "site TEXT NOT NULL DEFAULT 'f2m'"),

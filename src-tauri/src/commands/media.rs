@@ -58,16 +58,117 @@ pub fn normalize_title(value: &str) -> String {
     out.trim().to_string()
 }
 
-const ANIMATION_GENRE_TERMS: [&str; 4] = ["انیمیشن", "انیمه", "animation", "anime"];
+const ANIMATION_GENRE_TERMS: [&str; 8] = [
+    "انیمیشن", "پویانمایی", "کارتون", "انیمه", "animation", "animated", "cartoon", "anime",
+];
+const ANIME_GENRE_TERMS: [&str; 2] = ["انیمه", "anime"];
 
-/// True when any genre marks the title as animation/anime (case-insensitive).
+fn normalize_genre_term(genre: &str) -> String {
+    genre
+        .trim()
+        .replace(['\u{064A}', '\u{0649}'], "ی")
+        .replace('\u{0643}', "ک")
+        .to_lowercase()
+}
+
+/// True when any structured genre marks the title as animation (Persian or
+/// English spelling variants included). Never consults titles or plot text.
 pub fn is_animation_genre(genres: &[String]) -> bool {
     genres.iter().any(|genre| {
-        let value = genre.trim().to_lowercase();
+        let value = normalize_genre_term(genre);
         ANIMATION_GENRE_TERMS
             .iter()
             .any(|term| value.contains(term))
     })
+}
+
+/// True when a structured genre explicitly marks the title as anime.
+pub fn is_anime_genre(genres: &[String]) -> bool {
+    genres.iter().any(|genre| {
+        let value = normalize_genre_term(genre);
+        ANIME_GENRE_TERMS.iter().any(|term| value.contains(term))
+    })
+}
+
+/// همه شواهد ساختاریافته‌ای که در کلاس‌بندی شش‌گانه استفاده می‌شوند.
+/// کشور مبدأ، نام فایل، عنوان و خلاصه داستان عمداً در این ساختار نیستند.
+#[derive(Debug, Clone, Default)]
+pub struct ClassificationInput<'a> {
+    pub media_type: &'a str,
+    pub animation_format: Option<&'a str>,
+    pub is_anime: bool,
+    pub genres: &'a [String],
+    pub catalog_is_animation: bool,
+    pub catalog_is_anime: bool,
+    pub catalog_series: bool,
+    pub override_kind: Option<MediaKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Classification {
+    pub media_type: MediaType,
+    pub animation_format: Option<AnimationFormat>,
+    pub is_anime: bool,
+    pub overridden: bool,
+}
+
+/// کلاس‌بندی نهایی شش‌گانه: اصلاح دستی بر همه چیز اولویت دارد؛ انیمیشن (و
+/// انیمه) قبلی هرگز با ژانر ناقص یا خالی به live-action تنزل نمی‌کند.
+pub fn resolve_classification(input: &ClassificationInput<'_>) -> Classification {
+    if let Some(kind) = input.override_kind {
+        let (media_type, animation_format, is_anime) = kind.parts();
+        return Classification {
+            media_type,
+            animation_format,
+            is_anime,
+            overridden: true,
+        };
+    }
+    let stored_type = input.media_type.trim().to_ascii_lowercase();
+    let explicit_format = input
+        .animation_format
+        .and_then(AnimationFormat::from_db);
+    let stored_animation =
+        stored_type == "animation" || explicit_format.is_some() || input.is_anime;
+    let genre_animation = is_animation_genre(input.genres);
+    let genre_anime = is_anime_genre(input.genres);
+    let is_animation = stored_animation
+        || genre_animation
+        || input.catalog_is_animation
+        || input.catalog_is_anime;
+    if !is_animation {
+        let media_type = if stored_type == "series" {
+            MediaType::Series
+        } else {
+            MediaType::Movie
+        };
+        return Classification {
+            media_type,
+            animation_format: None,
+            is_anime: false,
+            overridden: false,
+        };
+    }
+    let format = if let Some(format) = explicit_format {
+        format
+    } else if input.catalog_is_animation || input.catalog_is_anime {
+        if input.catalog_series {
+            AnimationFormat::Series
+        } else {
+            AnimationFormat::Movie
+        }
+    } else if stored_type == "series" {
+        AnimationFormat::Series
+    } else {
+        AnimationFormat::Movie
+    };
+    let is_anime = input.is_anime || genre_anime || input.catalog_is_anime;
+    Classification {
+        media_type: MediaType::Animation,
+        animation_format: Some(format),
+        is_anime,
+        overridden: false,
+    }
 }
 
 /// Single shared animation classifier used by persistence and backfill.
@@ -78,20 +179,23 @@ pub fn classify_animation(
     animation_format: Option<&str>,
     genres: &[String],
 ) -> Option<(String, String)> {
-    let format = animation_format
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let is_animation = is_animation_genre(genres) || format.is_some();
-    if !is_animation {
+    let resolved = resolve_classification(&ClassificationInput {
+        media_type,
+        animation_format,
+        genres,
+        ..Default::default()
+    });
+    if resolved.media_type != MediaType::Animation {
         return None;
     }
-    let resolved_format = match format {
-        Some("series") => "series",
-        Some("movie") => "movie",
-        _ if media_type == "series" => "series",
-        _ => "movie",
-    };
-    Some(("animation".to_string(), resolved_format.to_string()))
+    Some((
+        "animation".to_string(),
+        resolved
+            .animation_format
+            .unwrap_or(AnimationFormat::Movie)
+            .as_str()
+            .to_string(),
+    ))
 }
 
 pub fn normalize_media_kind(
@@ -99,17 +203,13 @@ pub fn normalize_media_kind(
     animation_format: Option<AnimationFormat>,
     genres: &[String],
 ) -> (MediaType, Option<AnimationFormat>) {
-    match classify_animation(
-        media_type.as_str(),
-        animation_format.map(|format| format.as_str()),
+    let resolved = resolve_classification(&ClassificationInput {
+        media_type: media_type.as_str(),
+        animation_format: animation_format.map(|format| format.as_str()),
         genres,
-    ) {
-        Some((_, format)) => (
-            MediaType::Animation,
-            AnimationFormat::from_db(&format),
-        ),
-        None => (media_type, animation_format),
-    }
+        ..Default::default()
+    });
+    (resolved.media_type, resolved.animation_format)
 }
 
 const COUNTRY_ALIASES: [(&str, &str); 20] = [
@@ -420,6 +520,10 @@ fn merge_media(base: &MediaItem, incoming: &MediaItem) -> MediaItem {
     merged.organization_status = base.organization_status.clone().or(merged.organization_status);
     merged.media_type = base.media_type;
     merged.animation_format = base.animation_format.or(merged.animation_format);
+    merged.is_anime = base.is_anime || merged.is_anime;
+    merged.classification_override = base
+        .classification_override
+        .or(merged.classification_override);
     if !base.title.trim().is_empty() { merged.title.clone_from(&base.title); }
     if base.original_title.is_some() { merged.original_title.clone_from(&base.original_title); }
     if base.rating > 0.0 { merged.rating = base.rating; }
@@ -736,6 +840,9 @@ pub fn row_to_media(row: &SqliteRow) -> MediaItem {
         episode_date: os(row, "episode_date"),
         episode_title: os(row, "episode_title"),
         media_role: os(row, "media_role"),
+        is_anime: i(row, "is_anime") != 0,
+        classification_override: os(row, "classification_override")
+            .and_then(|raw| MediaKind::from_db(&raw)),
         created_at: i(row, "created_at"),
     }
 }
@@ -876,6 +983,11 @@ struct StoredPaths {
     episode_number: Option<i64>,
     episode_title: Option<String>,
     media_role: Option<String>,
+    /// Existing classification stays sticky unless a manual override replaces it.
+    media_type: MediaType,
+    animation_format: Option<AnimationFormat>,
+    is_anime: bool,
+    classification_override: Option<MediaKind>,
     seasons: HashMap<i64, Option<String>>,
 }
 
@@ -916,7 +1028,8 @@ async fn load_stored_paths(
     let mut query = QueryBuilder::<Sqlite>::new(
         "SELECT id, organization_status, target_folder_path, primary_file_path, poster_path,
                 trailer_path, metadata_path, age_rating, is_kids, needs_review,
-                series_id, season_number, episode_number, episode_title, media_role
+                series_id, season_number, episode_number, episode_title, media_role,
+                media_type, animation_format, is_anime, classification_override
          FROM media_items");
     if let Some(id)=id {query.push(" WHERE id = ").push_bind(id);}
     let rows=query.build().fetch_all(&mut *conn)
@@ -940,6 +1053,12 @@ async fn load_stored_paths(
                 episode_number: oi(row, "episode_number"),
                 episode_title: os(row, "episode_title"),
                 media_role: os(row, "media_role"),
+                media_type: MediaType::from_db(&s(row, "media_type")),
+                animation_format: os(row, "animation_format")
+                    .and_then(|raw| AnimationFormat::from_db(&raw)),
+                is_anime: i(row, "is_anime") != 0,
+                classification_override: os(row, "classification_override")
+                    .and_then(|raw| MediaKind::from_db(&raw)),
                 seasons: HashMap::new(),
             },
         );
@@ -1051,8 +1170,33 @@ async fn insert_item(
     );
     let countries_json =
         serde_json::to_string(&normalized_countries).unwrap_or_else(|_| "[]".to_string());
-    let (effective_media_type, effective_animation_format) =
-        normalize_media_kind(item.media_type, item.animation_format, &item.genres);
+    let stored_animation = stored.is_some_and(|state| {
+        state.media_type == MediaType::Animation
+            || state.animation_format.is_some()
+            || state.is_anime
+    });
+    let incoming_type = if stored_animation {
+        "animation"
+    } else {
+        item.media_type.as_str()
+    };
+    let effective_format = item
+        .animation_format
+        .or_else(|| stored.and_then(|state| state.animation_format));
+    let override_kind = item
+        .classification_override
+        .or_else(|| stored.and_then(|state| state.classification_override));
+    let classification = resolve_classification(&ClassificationInput {
+        media_type: incoming_type,
+        animation_format: effective_format.map(|format| format.as_str()),
+        is_anime: item.is_anime || stored.is_some_and(|state| state.is_anime),
+        genres: &item.genres,
+        override_kind,
+        ..Default::default()
+    });
+    let effective_media_type = classification.media_type;
+    let effective_animation_format = classification.animation_format;
+    let effective_is_anime = classification.is_anime;
     let media_files = item.media_files.clone().unwrap_or_default();
     // مسیر مبدأ می‌تواند در `source_path` یا در متادیتای فایل (`sourcePathHint`) باشد.
     let effective_source_path = item
@@ -1193,11 +1337,14 @@ async fn insert_item(
             custom_order, tmdb_id, folder_name, source_html_name, media_format,
             primary_file_name, primary_file_path, poster_path, trailer_path, metadata_path,
             series_id, season_number, episode_number, episode_title, media_role,
-            notes, created_at, episode_numbers_json, episode_date
-         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            notes, created_at, episode_numbers_json, episode_date,
+            is_anime, classification_override
+         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET
             media_type = excluded.media_type,
             animation_format = excluded.animation_format,
+            is_anime = excluded.is_anime,
+            classification_override = excluded.classification_override,
             title = excluded.title,
             original_title = excluded.original_title,
             year = excluded.year,
@@ -1285,6 +1432,8 @@ async fn insert_item(
     .bind(item.created_at)
     .bind(item.episode_numbers.as_ref().map(|numbers|serde_json::to_string(numbers).expect("integer list")))
     .bind(item.episode_date.as_deref())
+    .bind(if effective_is_anime { 1i64 } else { 0i64 })
+    .bind(override_kind.map(|kind| kind.as_str()))
     .execute(&mut **tx)
     .await
     .map_err(db_error)?;
